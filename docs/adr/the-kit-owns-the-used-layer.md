@@ -22,8 +22,8 @@ Both of those stay as they are until the slices below land.
 
 Slice 1 has landed: `Paint<BackgroundColor>`, its derivation in
 `FinalPaint` (`headless_ui::used`), and neon's skins painting their fill.
-What it found is written into the slice, into settled question 7 and
-into the benchmarks below.
+What it found is written into the slice, into settled questions 2 and 7
+and into the benchmarks below.
 
 ## Context
 
@@ -553,7 +553,9 @@ accepted:
    such nodes without the kit recording their colours.
 2. **Detecting a game's write to a used component falls back to debug
    builds only**, if slice 1's benchmarks show an idle cost. Release
-   builds are then last-writer-wins.
+   builds are then last-writer-wins. Slice 1 measured
+   an idle cost of about 1% for the detection on fully painted lists,
+   and kept it in release builds (see "Benchmarks").
 3. **The cursor moves out of the hold model in a later slice.** It
    passes this decision's test for leaving the hold. It stays held now
    only to keep the first slices narrow.
@@ -730,31 +732,86 @@ This ADR claims no speed-up. Fewer records and observers, but one more
 component per coloured node and a per-frame change check, could come
 out either way. The numbers decide.
 
-**Slice 1's run** (base `origin/main` 11fe5b5 against slice 1's head:
-three alternating rounds, separate builds, binaries checked to differ;
-`just bench`'s `frames`, Criterion medians in µs). The machine was not
-quiet: Spotlight and XProtect each held a core through rounds 2 and 3,
-and the means of three moved by up to 30% from round to round. The
-least of three is the steadier reading:
+**Slice 1's run**, in two parts, each base `origin/main` against slice
+1's head: three alternating rounds, separate builds, binaries checked to
+differ (shasum), each run started with no `rustc` running; `just
+bench`'s `frames`, Criterion medians in µs, least of three. The machine
+was quiet (85-93% idle at each start, load falling from 7 to 1).
 
-| Bench | Base, least of three | Head, least of three | Change |
-|---|---|---|---|
-| `idle/neon/tea_party` | 22.4 | 21.4 | -4% |
-| `idle/pastel/tea_party` | 31.6 | 31.8 | +1% |
-| `fading/neon/100` | 105.7 | 107.8 | +2% |
-| `fading/pastel/100` | 132.8 | 132.2 | 0% |
-| `easing/pastel/100` | 106.5 | 106.0 | 0% |
-| `screen_appears/neon` | 269.0 | 261.8 | -3% |
-| `screen_appears/pastel` | 650.5 | 526.6 | (noise) |
+The full list, base 2867f9e against the head before #64 merged:
 
-- **Idle frames are not slower**, neon's included, where every skinned
-  widget has a paint and so a change check each frame. So the write
-  check stays in release builds, and settled question 2's fallback is
-  not taken.
-- **The derivation's cost under a fade is within the noise of this run**
-  (`fading/neon/100`, +2%). pastel's skins paint nothing yet, so its
-  rows are a control. A quieter run is due with slice 4, which removes
-  `ColourTracks`.
+| Bench | Base | Head | Change | Base rounds | Head rounds |
+|---|---|---|---|---|---|
+| `easing/neon/100` | 89.0 | 90.8 | +2.1% | 91.1, 89.3, 89.0 | 91.0, 97.3, 90.8 |
+| `easing/pastel/100` | 103.0 | 103.6 | +0.6% | 144.8, 108.2, 103.0 | 105.5, 119.2, 103.6 |
+| `fading/neon/100` | 104.1 | 108.5 | +4.2% | 122.1, 104.1, 104.7 | 109.2, 112.7, 108.5 |
+| `fading/pastel/100` | 128.1 | 131.2 | +2.5% | 136.8, 133.1, 128.1 | 131.2, 153.2, 131.2 |
+| `idle/bare` | 9.5 | 9.5 | -0.8% | 9.5, 9.8, 9.6 | 9.7, 9.5, 9.6 |
+| `idle/neon/10` | 19.3 | 19.2 | -0.7% | 19.6, 19.3, 19.4 | 19.5, 19.3, 19.2 |
+| `idle/neon/100` | 66.0 | 67.1 | +1.7% | 67.0, 66.1, 66.0 | 67.6, 67.8, 67.1 |
+| `idle/neon/1000` | 521.8 | 533.1 | +2.2% | 528.9, 521.8, 522.7 | 539.9, 570.0, 533.1 |
+| `idle/neon/tea_party` | 21.3 | 21.3 | -0.3% | 21.6, 21.3, 21.3 | 21.7, 21.3, 21.3 |
+| `idle/pastel/10` | 20.5 | 20.5 | -0.4% | 20.5, 20.5, 20.7 | 20.8, 20.9, 20.5 |
+| `idle/pastel/100` | 78.7 | 79.4 | +0.8% | 79.5, 79.3, 78.7 | 80.9, 80.7, 79.4 |
+| `idle/pastel/1000` | 655.3 | 655.2 | 0.0% | 658.9, 660.5, 655.3 | 669.5, 676.2, 655.2 |
+| `idle/pastel/tea_party` | 30.8 | 30.9 | +0.3% | 31.2, 31.1, 30.8 | 31.6, 31.5, 30.9 |
+| `idle/plain/10` | 15.2 | 15.2 | +0.4% | 15.6, 15.4, 15.2 | 15.6, 15.2, 15.2 |
+| `idle/plain/100` | 57.3 | 57.1 | -0.5% | 57.8, 58.8, 57.3 | 58.6, 57.1, 57.6 |
+| `idle/plain/1000` | 478.3 | 470.5 | -1.6% | 500.5, 479.7, 478.3 | 480.0, 475.7, 470.5 |
+| `palette_swaps/neon` | 24.2 | 24.1 | -0.2% | 24.3, 25.8, 24.2 | 24.6, 24.1, 24.1 |
+| `palette_swaps/pastel` | 33.4 | 33.5 | +0.3% | 34.5, 33.6, 33.4 | 34.3, 33.5, 33.7 |
+| `popup_spawns/neon` | 118.8 | 118.7 | 0.0% | 120.8, 124.3, 118.8 | 121.7, 118.7, 119.5 |
+| `screen_appears/neon` | 244.2 | 245.2 | +0.4% | 248.8, 256.1, 244.2 | 250.4, 245.2, 246.5 |
+| `screen_appears/pastel` | 518.1 | 514.9 | -0.6% | 1206.9, 663.4, 518.1 | 525.6, 514.9, 515.3 |
+
+Again after #64 merged, for what a hold change could move: base 5ff8080
+(the kits' code as at 8bd7050) against the head merged with it:
+
+| Bench | Base | Head | Change | Base rounds | Head rounds |
+|---|---|---|---|---|---|
+| `fading/neon/100` | 104.2 | 112.1 | +7.6% | 104.2, 105.4, 104.4 | 112.6, 112.1, 113.1 |
+| `fading/pastel/100` | 127.9 | 135.3 | +5.8% | 128.8, 128.0, 127.9 | 135.9, 135.3, 137.3 |
+| `idle/neon/tea_party` | 21.3 | 21.6 | +1.4% | 21.3, 21.5, 21.3 | 21.6, 21.6, 21.6 |
+| `idle/pastel/tea_party` | 31.1 | 31.4 | +1.0% | 31.4, 31.2, 31.1 | 31.4, 31.4, 31.4 |
+| `popup_spawns/neon` | 121.7 | 120.7 | -0.8% | 122.3, 121.7, 121.9 | 121.7, 121.6, 120.7 |
+| `screen_appears/neon` | 253.8 | 254.6 | +0.3% | 253.9, 253.8, 254.1 | 254.6, 255.1, 254.6 |
+| `screen_appears/pastel` | 530.3 | 530.7 | +0.1% | 530.3, 531.2, 535.2 | 530.7, 534.1, 532.6 |
+
+`just bench-memory` (after #64): each frame's allocations are the
+same; a moment's are within 4 of 800-2800; an app holds 15-45 KiB
+more, pastel's too (`neon, showing tea_party` 16142 → 16187 KiB, +0.3%),
+which is the new types and systems, not a component per node.
+
+- **Idle frames are slower only where every node is painted, and only
+  a little.** neon's lists, where every row is a skinned widget and so
+  painted, are +1.7% at 100 rows and +2.2% at 1000, in every round:
+  about 11 ns per painted node per frame. The tea party, the plain
+  lists and pastel's lists, nearly or wholly unpainted, are within
+  ±1.6%. That cost is the derivation's filter, checking each painted
+  node's change ticks every frame: for `Paint<C>`, which any
+  derivation needs, and for `C`, which is the write detection.
+- **Settled question 2, revisited.** Its trigger, an idle cost, is met
+  on painted lists. The fallback is still not taken: it would drop only
+  the `Changed<C>` half of that check, about 1% of a 1000-row idle
+  frame, and in exchange a game's write would stand on some frames and
+  not others, by executor order, which is the ambiguity this decision
+  exists to remove. This is a judgment against the question's letter,
+  recorded here for the deciders.
+- **The fade got dearer, in both kits.** `fading/*` is +4.2% and +2.5%
+  before #64, and +7.6% and +5.8% after it, steady across rounds.
+  pastel paints nothing, so the cost is the fade's own: its per-node
+  check of whether the kit draws the background, in a loop whose
+  inlining the fade's docs say is sensitive (`fading/*`). The review's
+  refactor moved it little: in one more session, the slice's first head
+  (b98d881's changes on 8bd7050) was +5.8% and +3.8%, and this head
+  +7.6% and +3.9% (least of three: 109.3 and 111.2 against 103.3 for
+  neon; 132.4 and 132.5 against 127.5 for pastel). Marking each colour
+  `#[inline(always)]` made it worse (+16%). Slice 4 deletes
+  `ColourTracks` and that check with it, and its run decides whether the
+  derivation under a fade costs what the fade did.
+- `easing/neon/100`, where each frame now writes the paint and the
+  derived colour, is +2.1%. `screen_appears/*`, `palette_swaps/*` and
+  `popup_spawns/neon` did not move.
 
 ## Consequences
 
