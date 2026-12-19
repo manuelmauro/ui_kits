@@ -20,8 +20,10 @@ Proposed
 The accepted ADR `the-kit-owns-the-used-layer` supersedes the colour and
 outline parts of this one, the fade's colours (`anim::ColourTracks`) and
 the focus ring's hold of `Outline` (`focus::Ringed`), as its slices land.
-Until then those two hold as below, but with no stand-ins: their limits
-with filtered clones are accepted (that ADR's "What happens to #64").
+Until then those two hold as below. The colours have no stand-ins, and
+their limits with filtered clones are accepted until its slice 4 (that
+ADR's "What happens to #64"). The outline keeps `Own<Outline>` until its
+slice 2 takes `Outline` out of the hold.
 
 ## Context
 
@@ -248,9 +250,10 @@ It holds by construction:
   - For the hidden flag, one beside a held node's accessibility node.
     It is needed only where the clone writes no record: under
     `InsertMode::Keep` over a held node, which keeps that node's record.
-  - None for the fade's colours or the ring's outline, which leave the
-    hold for a layer the kit derives (`the-kit-owns-the-used-layer`,
-    slices 2 and 4). The outline opts out (`Holdable::STANDS`).
+  - None for the fade's colours, which leave the hold for a layer the
+    kit derives (`the-kit-owns-the-used-layer`, slice 4). The ring's
+    outline, a whole component, has `Own<Outline>` like any other until
+    that ADR's slice 2 takes it out of the hold.
 
   A held node has its stand-ins from the first command flush after it
   lands, at which it is held (`hold_now`, `copy_now`): a node cloned
@@ -609,13 +612,13 @@ What a game sees:
   doesn't allow it, or `InsertMode::Keep` over what the node has, the
   copy leaves out of what is held as of the rest, held off or not: a
   copy of a page that denies its tab index has none. The fade's colours
-  and the ring's outline are the exceptions (the limits below).
+  are the exception (the limits below).
 - A node the game gives a component the kit can hold (the keys, a lock,
-  a tap, a cursor, a picking policy) has a stand-in of it, held or not;
-  a held node has one beside its accessibility node. They are sparse,
-  immutable and of no data, and none is public, so a game's query sees
-  them only by type name (in an archetype, a remote `list`, an
-  inspector). A copy that lands held, of a node holding a component off
+  a tap, a cursor, a picking policy, an outline) has a stand-in of it,
+  held or not; a held node has one beside its accessibility node. They
+  are sparse, immutable and of no data, and none is public, so a game's
+  query sees them only by type name (in an archetype, a remote `list`,
+  an inspector). A copy that lands held, of a node holding a component off
   whose game has it, over a held node whose game has none, has the
   game's put on and taken off again as it lands, which its `Add` and
   `Remove` observers see.
@@ -660,11 +663,6 @@ The limits of what a write can be seen as:
   left it on that node, for the one it fades from. The colours have no
   stand-ins, so a clone's filter and insert mode see what the fade
   shows; `the-kit-owns-the-used-layer` removes this in its slice 4.
-- The ring's outline has no stand-in either, so a clone's filter and
-  insert mode take the ring a widget shows for its own outline: a free
-  node with an outline copied with `InsertMode::Keep` onto a ringed
-  widget the game gave none leaves it none once the ring goes.
-  `the-kit-owns-the-used-layer` removes this in its slice 2.
 - A key a game takes off a held node can't be seen, because the node has
   none, so the one from before comes back. A key that comes with a
   component a game puts on a held node because that component requires
