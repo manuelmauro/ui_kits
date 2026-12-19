@@ -17,8 +17,8 @@ deciders: [manuelmauro]
 
 Proposed
 
-A proposed ADR, `the-kit-owns-the-used-layer`, would supersede the colour and
-outline parts of this one: the fade's colours (`anim::ColourTracks`) and
+The accepted ADR `the-kit-owns-the-used-layer` supersedes the colour and
+outline parts of this one, as its migration slices land: the fade's colours (`anim::ColourTracks`) and
 the focus ring's hold of `Outline` (`focus::Ringed`).
 
 ## Context

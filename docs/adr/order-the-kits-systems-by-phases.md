@@ -17,9 +17,9 @@ deciders: [manuelmauro]
 
 Proposed
 
-A proposed ADR, `the-kit-owns-the-used-layer`, would supersede part of
-this one: `BeforeLayout` would derive the outline, and `FinalPaint` every
-colour, instead of holding them back.
+The accepted ADR `the-kit-owns-the-used-layer` supersedes part of this
+one as its migration slices land: `BeforeLayout` derives the outline, and
+`FinalPaint` every colour, instead of holding them back.
 
 ## Context
 
