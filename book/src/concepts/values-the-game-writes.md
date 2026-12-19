@@ -1,0 +1,172 @@
+# Values the game writes
+
+Your game and the kit sometimes write the same component on the same
+node. A fade has to take every node under it off the pointer, your own
+nodes included. A scroll has to hold off the button a drag started on,
+even if your code locks and unlocks that button too. A focus ring is an
+`Outline`, and your game may have given the node an outline of its own.
+
+This page covers what the kit does in those cases today, which is the
+**hold-back model**, and the direction it has accepted for colours, in
+which **the kit owns the used layer**. That direction lands in slices,
+and the page says which slice each change comes in.
+
+## Today: the kit holds, and gives back
+
+When the kit needs a node to have a component its own way for a while,
+it *holds* the node. While the node is held, writes from anyone else are
+recorded and held back. Once the last holder lets go, the node gets the
+latest of those writes back. Nothing you write is thrown away, and you
+keep using Bevy's components as you normally would.
+
+Write them as usual, but don't read them back to learn your own state:
+while a node is held, the component shows the kit's value. Keep your own
+state, as the example does with `ShopLocked`.
+
+```rust,ignore
+{{#include ../../../crates/showcase/examples/book_values.rs:lock}}
+```
+
+The shop button sits in a `NeonScroll`. Once a finger that landed on it
+drags past `DRAG_SLOP`, the scroll holds the button off with
+`InteractionDisabled` until the drag ends, so lifting the finger doesn't
+activate it. Press `L` during the drag and your lock is recorded. When
+the drag lets go, the button stays locked, because yours was the latest
+write. Press `L` once more during the next drag and the button comes
+back unlocked when that drag ends. The scroll's hold alone doesn't make
+the button look disabled: it only looks disabled if it would be locked
+without the hold.
+
+### Holders and records
+
+Two words from the code are useful here:
+
+- A **holder** is a component the kit puts on each node it holds, such
+  as `grip::HeldByDragArea` on a control a drag area holds off, or the
+  fade's own holder on every node under a fade. Several holders can
+  hold the same thing on one node: a stepper key can be at the end of
+  its range *and* under a drag.
+- A **record** is kept per node for each thing held. It counts the
+  holders on the node and keeps what the node would have without them.
+  The node is let go only when the count reaches zero.
+
+You don't create either. You only need to know that the kit counts
+holders exactly, so a stepper key leaving the end of its range doesn't
+undo a drag's hold on it, or the other way round.
+
+### What is held, and by what
+
+| Component | Held by |
+| --- | --- |
+| `Pickable` | a fade, at `Pickable::IGNORE` |
+| `TabIndex`, `AutoDirectionalNavigation` | a fade, and a carousel page off the keys, which take them off |
+| the hidden flag of `AccessibilityNode` | a fade, a carousel page off the keys, and `HiddenFromScreenReaders` |
+| `InteractionDisabled` | drag areas, a stepper key at its end, a pager step with nowhere to turn, a locked choice, a locked dropdown, and a control pressed with another button than a pointer's primary, for that frame |
+| `ActivateOnPress` and `TapToActivate` | drag areas, so that controls in them activate on a tap |
+| `EntityCursor` | `interactive()` widgets, at "not allowed" while they look disabled |
+| `Outline` | a focus ring, while it shows |
+
+The table follows the
+[used-layer ADR](https://github.com/manuelmauro/ui_kits/blob/main/docs/adr/the-kit-owns-the-used-layer.md)'s
+inventory.
+
+### Colours today
+
+Colours work differently, in two ways.
+
+**On kit widgets, the look decides.** A skinned widget's fill, frame and
+glow come from its `Skin`. The text inside it comes from its
+`ContentInk`. If you write `BackgroundColor` on a skinned button, the
+skin's colour wins: restyle a kit widget by giving it a different
+`Skin`. To keep a different colour on text
+inside a widget, mark the text `OwnTextColor` and give it its own
+`TextColor`.
+
+**Under a fade, everything dims.** `FadeOut` dims every colour that
+Bevy's UI draws, on the node and everything under it: backgrounds,
+borders, outlines, gradients, shadows, image tints, text and its
+decorations. It keeps each colour as it would be without the fade, so a
+colour you write during the fade is faded too, and comes back undimmed
+when the fade is removed. It is also what makes the subtree inert from
+its first frame:
+
+```rust,ignore
+{{#include ../../../crates/showcase/examples/book_values.rs:fade}}
+```
+
+The fade tells its own writes apart from yours, by change tick or by
+value. It can't tell every case apart. `FadeOut`'s API docs list the
+ones it gets wrong, such as a shadow or gradient stop you write to
+exactly what the fade left it as.
+
+## In slices: the kit owns the used layer
+
+> **Accepted, landing in slices.** The ADR's
+> [slice list](https://github.com/manuelmauro/ui_kits/blob/main/docs/adr/the-kit-owns-the-used-layer.md#migration-in-vertical-slices)
+> says which slices have landed. Until the last colour slice (slice 4),
+> the fade keeps dimming the colours a node has without a `Paint<C>`, so
+> a game that colours its nodes with Bevy's own colour components sees no
+> change. Each change below names the slice it comes in, and what this
+> page says under "Today" holds until that slice.
+
+Holding colours has a cost. Every way Bevy can copy, move or remove an
+entity is a case the record has to handle, and each one has needed a fix
+of its own. The decision
+[The kit owns the used layer](https://github.com/manuelmauro/ui_kits/blob/main/docs/adr/the-kit-owns-the-used-layer.md)
+takes colours and the outline out of the hold model and splits them into
+three layers, named as in CSS:
+
+| Layer | Who writes it | What it is |
+| --- | --- | --- |
+| **Specified** | Your game | A kit widget's `Skin` and props; the `Palette`, `FocusRing`, `SkinEasing` and `OverscrollGlow` resources; and on any node, a `Paint<C>` for each colour component `C` it wants drawn |
+| **Computed** | The kit's look systems | `Paint<C>` on the parts the kit draws, resolved from the palette and eased between looks |
+| **Used** | The kit, and nothing else | Bevy's own `C`, worked out from `Paint<C>` and the focus ring, then dimmed by the fade |
+
+Slice by slice:
+
+- **From slice 1 on, `Paint<BackgroundColor>` exists**, and neon's skins
+  paint their fill through it. The other colour components get their
+  `Paint<C>` in later slices, so until then they are coloured as today.
+- **On a node with a `Paint<C>`, the kit wins** if you write `C`
+  anyway, in the same frame. A debug build warns once per entity and
+  component, naming the `Paint<C>` to write instead. From slice 1 on
+  that covers painted backgrounds.
+- **From slice 2 on, you give a focus indicator its own outline with
+  `Paint<Outline>`**, and a raw `Outline` there is replaced, with a
+  warning.
+- **From slice 3 on, text of your own inside a kit widget** gets
+  `OwnTextColor` and a `Paint<TextColor>`.
+- **In slice 4, the breaking one,** you colour nodes a fade may reach
+  through `Paint<C>`, such as `Paint<BackgroundColor>`, and not through
+  Bevy's colour components. The kits' `themed` and `tinted` helpers
+  produce paints from then on. A node under a fade that is coloured only
+  with raw Bevy components stops fading, and a debug build warns once
+  per such node.
+
+What doesn't change: restyling a kit widget is still done through its
+`Skin`. Pickability, keys, locks, taps, the screen readers' hidden flag
+and (for now) the cursor all stay held, as described above. Bevy reads
+those on each node directly, and the kit has to reach nodes it doesn't
+paint, so there is no layer for it to own there.
+
+## Recap
+
+- Today, the kit holds what it must override and gives you back your
+  latest write once it lets go. Write Bevy's components as usual.
+- On kit widgets, colours come from the `Skin` and the `ContentInk`.
+  Restyle through the skin.
+- A fade dims every colour under it and makes the subtree inert.
+- Slice by slice, colours move to `Paint<C>`, which the kit derives
+  Bevy's colours from. Interaction and accessibility state stays held.
+
+## Next steps
+
+- `FadeOut`'s API docs: everything a fade does, until
+  [Fades and inert subtrees](../contributing/planned-pages.md#fades-and-inert-subtrees)
+  is written.
+- The [drag-areas ADR](https://github.com/manuelmauro/ui_kits/blob/main/docs/adr/follow-one-finger-per-drag-area.md):
+  which controls a drag area holds off, and when, until
+  [Taps, drags and drag areas](../contributing/planned-pages.md#taps-drags-and-drag-areas)
+  is written.
+- The full model, with every edge case:
+  [Hold back what others write](https://github.com/manuelmauro/ui_kits/blob/main/docs/adr/hold-back-what-others-write.md).
