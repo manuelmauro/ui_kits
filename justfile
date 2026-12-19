@@ -99,3 +99,10 @@ web:
 # page tall enough for the whole screen: `just screenshot neon`
 screenshot kit="pastel" out="target/web/showcase.png" height="1080": web
     scripts/screenshot.sh {{kit}} {{out}} {{height}}
+
+# Writes to target/book; needs mdBook (`cargo install mdbook`). Its
+# examples are the showcase's `book_*` examples, which `just ci` builds.
+#
+# Build the book
+book:
+    mdbook build book
