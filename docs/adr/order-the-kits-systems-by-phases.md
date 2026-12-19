@@ -17,6 +17,10 @@ deciders: [manuelmauro]
 
 Proposed
 
+A proposed ADR, `the-kit-owns-the-used-layer`, would supersede part of
+this one: `BeforeLayout` would derive the outline, and `FinalPaint` every
+colour, instead of holding them back.
+
 ## Context
 
 The kits' systems were ordered one pair at a time, plus a handful of

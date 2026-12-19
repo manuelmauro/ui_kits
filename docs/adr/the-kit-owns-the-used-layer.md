@@ -1,0 +1,735 @@
+---
+type: Architecture Decision Record
+title: The kit owns the used layer
+description: 'Games colour nodes through components the kit defines (a widget''s Skin, a node''s Paint<C>), and the kit alone writes Bevy''s colour components and Outline, worked out from paint, focus ring and fade in BeforeLayout and FinalPaint. The hold model then keeps only what has to reach nodes the kit doesn''t paint, or what Bevy writes itself: keys, locks, taps, picking, the cursor and the screen readers'' hidden flag.'
+tags: [architecture, colour, focus]
+generated:
+  by: arkouda/0.8.0
+  at: 2026-12-19T19:43:06Z
+status: stable
+lifecycle: accepted
+deciders: [manuelmauro]
+---
+
+# The kit owns the used layer
+
+## Status
+
+Accepted. It supersedes the colour and outline parts of
+`hold-back-what-others-write`, and changes what two phases of
+`order-the-kits-systems-by-phases` do (`BeforeLayout`, `FinalPaint`).
+Both of those stay as they are until the slices below land.
+
+## Context
+
+### What the hold model costs
+
+Today the kit writes over components that the game also writes. It
+records the game's value and puts it back later
+(`hold-back-what-others-write`, `crates/headless_ui/src/hold.rs`). Two of
+the things it holds that way are colours:
+
+- **The fade** dims every colour Bevy's UI draws, on every node under a
+  `FadeOut`. It keeps each colour as it would be without the fade, in a
+  record of its own kind (`anim::ColourTracks`,
+  `crates/headless_ui/src/anim/colours.rs`). It tells another's write from
+  its own by change tick, or else by value, as it paints (`Shape`,
+  `Brush`). It handles 15 components: `BackgroundColor`, `OuterColor`,
+  `BorderColor`, `Outline`, `BackgroundGradient`, `BorderGradient`,
+  `BoxShadow`, the `ImageNode` tint (through `ImageRedraw`), `TextColor`,
+  `TextShadow`, `TextBackgroundColor`, `StrikethroughColor`,
+  `UnderlineColor`, `TextCursorStyle` and `InlineImage` (`Painted`,
+  `anim/colours.rs:527-548`). Three cases it can't tell apart are listed in
+  `FadeOut`'s doc (`anim/mod.rs:30-131`) and tracked in #44.
+- **The focus ring** holds a widget's `Outline` at `FocusRing` while it
+  shows (`focus::Ringed`, `Holdable for Outline`, `hold_rings_back`,
+  `crates/headless_ui/src/focus.rs:82-143`). The fade dims a held ring
+  through that hold (`Held::write_over`, `hold.rs:1044-1074`;
+  `anim/mod.rs:348-399`).
+
+The defects these PRs fixed share one source: the kit writes over an
+authored component and remembers what was there. Each fix closed one
+lifecycle edge:
+
+| PR | Edge | What it added |
+|---|---|---|
+| #55 (merged) | The game writes the component (a ring threw away the game's outline; a scroll never gave `ActivateOnPress` back) | `HeldAs::At(fn(&World))`; `Held::write_over`; `UiPhase::BeforeLayout`; two holds of the ring per frame |
+| #57 (merged) | A node despawned by the game's code that a hold's own write runs | `hold::Gone` through every step; the record goes on before the kit writes |
+| #60 (merged) | Observer re-entry: the record counted a holder that wasn't on the node yet | `hold::holder!`; counting by the holder's hooks; `Orphans`/`settle` |
+| #61 (merged) | Entity cloning: a copy was held for good | A clone behaviour per record (`copy_record`, `copy_now`); `ColourTracks` made a record kind |
+| #64 (open, `fix/filtered-clones`) | Filtered clones: a deny, an opt-in clone, `InsertMode::Keep`, a move | A stand-in component beside every part the kit may hold (`hold::Stand<K, P>`), on every node that has one, and one per colour on faded nodes |
+
+#64 is the newest step, and it is the most expensive. The validation run
+(base `origin/main` 5f3a4de against head c6ad067: three alternating
+rounds, separate builds, mean of three Criterion medians) measured:
+
+| Bench | Base (µs) | #64 (µs) | Change |
+|---|---|---|---|
+| `fading/neon/100` | 107.6 | 114.7 | +6.6% |
+| `fading/pastel/100` | 133.1 | 139.6 | +4.9% |
+| `screen_appears/neon` | 262.6 | 276.7 | +5.3% |
+| `screen_appears/pastel` | 559.5 | 577.7 | +3.3% |
+| `easing/pastel/100` | 108.1 | 107.6 | -0.5% |
+| `idle/pastel/tea_party` | 32.1 | 32.4 | +1.0% |
+
+On #64's head, `hold.rs` has 1959 non-test lines (1446 on main) and
+`anim/colours.rs` has 907 (725 on main). The colour stand-ins add two
+observers for each of the 15 colour components (`Stand::watch`, called
+for each in `colours.rs`' `each_colour!`). Bevy 0.20.1 still leaves
+cases the stand-ins can't cover (#45 item 11; the limits section of
+`hold-back-what-others-write`). One of them involves colours: a move
+under `Keep` onto a held node that has no colour of its own.
+
+### How other frameworks do it
+
+None of these frameworks lets a subtree effect rewrite what an author
+wrote on the nodes under it. The effect is a separate input, and the
+engine composes it into a value that only the engine writes.
+
+- **CSS** separates the values an author writes from the values the
+  engine works out. Authors write declarations, which give the specified
+  value (css-cascade-4 §4.3). The engine works out the computed value
+  (§4.4) and the used value (§4.5), and the author never writes those.
+  The subtree effects are their own properties, set on the ancestor:
+  - `opacity` composites an element and its descendants as a group. It
+    leaves their `color` alone.
+  - HTML's `inert` (HTML §6.3, "Inert subtrees") makes hit-testing act as
+    if `pointer-events` were `none`. Inert nodes generally can't be
+    focused, and they are not exposed to accessibility APIs.
+  - `aria-hidden="true"` hides an element from the accessibility API
+    (WAI-ARIA 1.2).
+  Copying or removing a node takes its declarations with it, and needs
+  no bookkeeping.
+- **Flutter** expresses each effect as a wrapper widget above the
+  subtree. `Opacity` makes its child partially transparent, at paint
+  time. `IgnorePointer` makes the subtree invisible to hit testing.
+  `ExcludeSemantics` drops the subtree's semantics.
+- **SwiftUI** applies the effect as a modifier on a container.
+  `.disabled(_:)` flows down the hierarchy as the `isEnabled`
+  environment value. `.opacity(_:)` and `.accessibilityHidden(_:)` are
+  modifiers too. (This is from Apple's documentation as remembered: its
+  pages need JavaScript and were not read for this ADR.)
+- **Godot** has two properties on `CanvasItem`. `modulate` affects the
+  node and its `CanvasItem` children. `self_modulate` affects only the
+  node itself. The engine composes both at draw time and keeps the
+  author's colours.
+- **Bevy** does this itself for visibility. `Visibility` is authored
+  (`bevy_camera-0.20.1/src/visibility/mod.rs:83`), and
+  `InheritedVisibility` is computed from it (`:164`, by
+  `visibility_propagate_system`, `:638`). Bevy has nothing like it for UI
+  opacity, picking, focus or screen-reader hiddenness (#45 items 1 and 6).
+
+### bevy_feathers 0.20.1
+
+bevy_feathers is Bevy's own widget kit. It splits authored colours from
+used ones, but only part of the way.
+
+- **Authored layer.** A game writes tokens:
+  - `ThemeBackgroundColor`, `ThemeBorderColor`, `ThemeTextColor` and
+    `InheritableThemeTextColor` are immutable components that each hold a
+    `ThemeToken` (`bevy_feathers-0.20.1/src/theme.rs:190-225`).
+  - The `UiTheme` resource (`theme.rs:170`) maps each token to a colour.
+  - `ThemeContext(SurfaceLevel)` (`theme.rs:41`) gives the token a
+    context, which can override that mapping.
+- **Derivation.**
+  - `update_theme` writes `BackgroundColor`, `BorderColor` and
+    `TextColor`, but only when the theme or a `ThemeContext` changes
+    (`theme.rs:233-284`). It runs in `UiSystems::Prepare`
+    (`lib.rs:107`).
+  - `Insert` observers derive a token's colour as the token is put on
+    (`theme.rs:286-347`).
+  - Inheritable text colour is propagated with Bevy's
+    `Propagate<TextColor>` (`theme.rs:345`, `lib.rs:82`).
+- **Where it falls short:**
+  - **A game's write isn't detected.** A game that writes
+    `BackgroundColor` on a themed node keeps its colour until the theme or
+    the context changes. At that point the theme silently wins.
+  - **The widget overwrites the game's token.** A button's visual state
+    changes the authored token itself: `set_button_styles` inserts
+    `ThemeBackgroundColor(bg_token)` on hover, press and disable
+    (`controls/button.rs:235-274`). The same function writes
+    `EntityCursor` every time (`button.rs:276-279`). A game's token on a
+    button is gone at the first hover.
+  - **The focus ring clobbers the game's outline.**
+    `manage_focus_indicators` inserts an `Outline` on each lit indicator
+    and removes `Outline` from every other one (`focus.rs:62-66, 77-81,
+    87-91`). So a game's outline on any indicator is gone at the first
+    focus change, even on an indicator that is never focused. This repo
+    had the same defect, and #55 fixed it with a hold.
+
+### How the kits colour widgets today
+
+- **Palettes and tints.** Each kit has a `Palette` resource of roles and
+  a `Tint` (a role or a fixed colour, optionally with a new alpha):
+  `neon_ui/src/theme/palette.rs:107, 213` and
+  `pastel_ui/src/theme/palette.rs:94, 174`. `themed` and `tinted` resolve
+  them into a raw Bevy component as the scene spawns
+  (`neon_ui/src/theme/palette.rs:318-331`). After that, only skins and
+  the kit's own updates follow a palette change
+  (`neon_ui/src/theme/mod.rs:10-15`).
+- **Skins.** A `Skin` gives a widget one `Look` per visual state, in
+  tints (`neon_ui/src/skin/mod.rs`, `skin/look.rs`). `animate_skins`
+  eases between the looks. It runs in `UiPhase::Looks` and writes the
+  widget's `BackgroundColor`, `BackgroundGradient`, `BorderColor`,
+  `BoxShadow` and `UiTransform` directly
+  (`neon_ui/src/skin/animate.rs:128-210`). pastel's skins also write
+  their pattern layers' tint through `ImageRedraw`
+  (`pastel_ui/src/skin/animate.rs:123, 200`).
+- **Content.** `ContentPainter` colours the text, `InkIcon`s and
+  `InkMark`s under a widget with its `ContentInk`. It stops at
+  `OwnTextColor` and at nested widgets (`headless_ui/src/paint.rs:64-110`).
+  So the kit already works out an inherited text colour, then writes
+  `TextColor` on every text entity and span under the widget.
+- **Other writers.** Several more systems write colour components
+  directly:
+  - the overscroll glow's `BackgroundGradient` (`overscroll.rs:234-238`);
+  - neon's checkbox (`controls/checkbox.rs:118-119`);
+  - neon's meter, dots and bar (`display/meter.rs:97`, `display/dots.rs:93`,
+    `display/bar.rs:77-78`);
+  - pastel's pattern layers (`pattern.rs:322`).
+
+So on kit widgets, the skin and the painter already decide the used
+colour, and a game's write to those components is overwritten whenever
+the look next eases. The kit's real authored layer for its own widgets
+already exists: `Skin`, `Look` and `Tint`. It is missing in two places:
+the fade and the ring, which are the two places that hold colours.
+
+## Decision
+
+### The rule
+
+There are three layers, named as in CSS:
+
+| Layer | Who writes it | What it is |
+|---|---|---|
+| **Specified** | The game | On a kit widget: its `Skin` and props, and the resources `Palette`, `FocusRing`, `SkinEasing` and `OverscrollGlow`. On any node: `Paint<C>` for each colour component `C` it wants drawn |
+| **Computed** | The kit's look systems | `Paint<C>` on the parts the kit draws (a skinned widget's fill, frame and glow; text and icons under a `ContentInk` widget, from the widget's ink), resolved from the palette and eased between looks |
+| **Used** | The kit's derivation, and nothing else | Bevy's `C`, worked out from `Paint<C>` and the focus ring, then dimmed by the fade |
+
+`Paint<C>` is one generic component in `headless_ui::paint`, the module
+that already holds `ContentInk`. It holds the value of the Bevy component
+`C` that a node is drawn in, before the fade and the ring. `C` is one of
+the 15 components the fade handles today, which are the components
+listed under `Painted` in `anim/colours.rs:527-548`.
+
+- **`Paint<C>` brings `C`.** Slice 1 checks whether Bevy's derive can
+  express a requirement on a type parameter. If it can't, `Paint<C>`'s
+  `on_add` hook inserts `C` instead.
+- **The image tint.** For the `ImageNode` tint, the paint is the tint
+  alone. A whole `ImageNode` would copy the handle, and a write to it makes
+  Bevy measure the image again (#45 item 5). The type is decided in
+  slice 4.
+
+The kit owns `C` on a node in two cases:
+
+- the node has `Paint<C>`;
+- `C` is `Outline` and the node is a `FocusIndicator` or a
+  `FocusWithinIndicator`.
+
+Once slice 4 lands, the kit writes a colour component nowhere else.
+Until then, the fade keeps tracking colour components that have no
+paint, as it does today.
+
+### The token contract
+
+**What a game writes:**
+
+- **To restyle a kit widget,** its `Skin` (looks in the kit's `Tint`s,
+  which follow the palette) or its props. This is the same as today.
+- **To give text inside a kit widget its own colour,** `OwnTextColor` and
+  `Paint<TextColor>` on that text. This replaces `OwnTextColor` with a raw
+  `TextColor`.
+- **To colour any other node that a fade or a ring may reach,**
+  `Paint<C>`. It can use a fixed colour, or the kit's `themed`/`tinted`
+  helpers. Those helpers then produce `Paint<C>` for a colour component,
+  resolved from the palette as the node spawns, as today.
+- **To give a focus indicator an outline of its own,** `Paint<Outline>`.
+
+**What a game must not write:**
+
+- a colour component `C` on a node that has `Paint<C>`;
+- `Outline` on a focus indicator;
+- `Paint<C>` on a part the kit paints: a skinned widget's own node for
+  the components its skin draws, or text under a `ContentInk` widget
+  that has no `OwnTextColor`.
+
+**What happens if it does:** the kit wins, in the same frame, and a
+debug build says so.
+
+- **Before `FinalPaint`.** The derivation finds `C` changed (Bevy's
+  `Changed<C>`, which ignores the derivation's own writes from its last
+  run). It works out the used value again from the inputs. If the value
+  found differs, it writes the derived one over it. So a write made
+  before `FinalPaint` never reaches extraction. A write to an outline's
+  width or offset made before layout is undone in `BeforeLayout`.
+- **After `FinalPaint`.** A write in `Last` after `FinalPaint` is drawn
+  for one frame, then overwritten.
+- **In a debug build,** the first such write on each entity and component
+  logs a warning. It names the entity, the component and the `Paint<C>`
+  to write instead. Release builds overwrite silently. `derive_outlines`
+  notes the outlines it wrote in the frame, in a set cleared each frame,
+  so that `derive_colours` doesn't count those writes as another's.
+- **A write to a skin's `Paint<C>`** (the third case above) is not
+  detected. The skin writes over it the next time the look eases. This
+  is documented on `Skin`.
+
+Why the kit wins, and not something else:
+
+- **Last-writer-wins would depend on timing.** The kit writes only on a
+  real change (the phases ADR's rule). So a game's write would stand on
+  some frames and be lost on others, depending on executor order and on
+  whether the node's look, ring or fade happened to change. That is the
+  ambiguity the hold model existed to remove, and the same thing
+  bevy_feathers does (above).
+- **A debug assert would panic on other code than the game's.** Code
+  that the game didn't write, and that is correct in its own terms, would
+  bring the app down. bevy_feathers in the same tree is one example: it
+  propagates `TextColor` (`bevy_feathers-0.20.1/src/lib.rs:82`) and
+  writes `BackgroundColor` (`theme.rs:244-262`). A colour drawn wrong for
+  one frame doesn't justify a panic.
+- **Detecting the write costs a change-tick check per painted component
+  per frame.** Slice 1 measures that cost (see the benchmarks below). If
+  idle frames get measurably slower, the fallback is to detect only in
+  debug builds. That would make release builds last-writer-wins again;
+  it is accepted as the fallback (see "Settled questions").
+
+**How specified values resolve:**
+
+- **headless_ui has no palette.** `Paint<C>` holds Bevy colours.
+- **Each kit resolves its own tints.** neon's or pastel's `Palette`
+  resolves a `Tint` into `Paint<C>`:
+  - at spawn, through `themed`/`tinted`, for static nodes;
+  - every frame the look eases, through the skin, for skinned parts.
+- **A palette change** recolours skinned widgets and the shared parts
+  (`light_shared_parts`, `neon_ui/src/theme/palette.rs:336`), and not
+  static themed nodes. That is the same as today
+  (`neon_ui/src/theme/mod.rs:13-15`).
+- **No surface context.** There is no equivalent of feathers'
+  `ThemeContext` or `SurfaceLevel`. No kit colours a widget by the
+  surface it sits on, so that is a feature for later, not part of this
+  contract.
+
+### How the used value is worked out
+
+For a node `n` and a colour component `C` the kit owns there:
+
+1. **Computed:** `n`'s `Paint<C>`, or nothing.
+   - The game writes it.
+   - Or the skin writes it in `Looks`, from the look for the widget's
+     `VisualState`, eased (`animate_skins`). The disabled look is one of
+     those looks, not a modifier on top of them.
+   - Or `ContentPainter` writes it in `Looks`, from the nearest widget's
+     ink.
+2. **Ring:**
+   - For `Outline` on an indicator that shows its ring (the plain marker
+     `Ringed`, put on and taken off in `FocusRings` by
+     `update_focus_rings`), the outline is `FocusRing`'s width, offset and
+     colour.
+   - Otherwise it is `Paint<Outline>`.
+   - With no `Paint<Outline>`, the node has no `Outline`.
+3. **Fade:** `left` is the product of `FadeOut::left` over every fade
+   above `n` in the `UiTree`. This is the same product as today's
+   `fade` (`anim/mod.rs:357-363`).
+4. **Used:** each colour of the value from steps 1 and 2 keeps `left` of
+   its alpha (`dim`, `anim/colours.rs:262`), and every other field is
+   copied as it is. It is written only if it differs from what the node
+   has.
+
+No step reads what the node had before. A copy, a move, a despawn, a
+deny or `InsertMode::Keep` therefore leaves the kit nothing to reconcile.
+At the next derivation, the node is drawn from whatever authored
+components it ended up with.
+
+### Which phase works it out
+
+The derivation is one module in headless_ui (named in slice 1). It has
+two systems, one owner per field:
+
+| System | Phase | Owns | Why there |
+|---|---|---|---|
+| `derive_outlines` | `UiPhase::BeforeLayout` | An `Outline`'s presence, `width` and `offset`, on indicators and on nodes with `Paint<Outline>`. A new `Outline` is inserted with `Color::NONE` | Layout reads the outline's width and offset (`ui_layout_system`). `BeforeLayout` runs after every system ordered before layout (`order-the-kits-systems-by-phases`, the `BeforeLayout` bullet), so a `Paint<Outline>` written before layout is laid out in that frame |
+| `derive_colours` | `UiPhase::FinalPaint` | Every colour field of the 15 components, including `Outline::color` | Bevy reads colours only to draw them. `FinalPaint` comes after everything that spawns, moves or colours nodes in `Update` and `PostUpdate`, as the fade does today (`crates/headless_ui/src/schedule.rs:121-133`) |
+
+**What each system goes over in a frame:**
+
+- every node under a fade (as the fade does today, `anim/mod.rs:348-399`);
+- nodes whose `Paint<C>` or `C` changed;
+- nodes that came out from under a fade;
+- the indicators, when the ring or `FocusRing` changed.
+
+**Moved out of the derivation:**
+
+- `update_focus_rings` stays in `FocusRings`. It now puts a marker on and
+  off instead of a holder.
+- The fade keeps ticking (`tick_fades`, `Behaviour`), along with what it
+  holds for inertness (`hold_back::<Pickable>` in `FinalPaint`), and lets
+  go of `Faded` where no fade is left.
+- The skins and the painter stay in `Looks` and write `Paint<C>`
+  instead of `C`.
+
+The phases ADR's rule, "nothing layout reads is written after
+`FocusRings`, except … to hold back what others wrote in
+`BeforeLayout`", becomes "… or to derive the outline in `BeforeLayout`".
+A system that reads a used colour after `Update` gets what the last
+`FinalPaint` wrote. This is the same caveat `FinalPaint` carries today
+(`schedule.rs:128-131`).
+
+### What stays held, and why
+
+The kit can own the used value of a component only if two things are
+true:
+
+- what the kit does to it never has to reach a node the kit doesn't
+  paint;
+- nothing outside the kit writes it as part of its own job.
+
+Colours and the outline pass both tests. A node the game didn't paint
+isn't faded. That is a visible flaw, but nothing breaks. Everything that
+stays held fails at least one of the tests:
+
+- **Inertness must reach every node under the subtree, and Bevy reads
+  each node's own component.** A fade, or a carousel page off the keys,
+  must make every node under it inert, the game's own nodes included. A
+  node that stayed focusable, pickable or visible to screen readers
+  would be a functional and accessibility defect. Bevy reads these per
+  node:
+  - picking reads each node's own `Pickable`
+    (`bevy_ui-0.20.1/src/picking_backend.rs:91`, #45 item 6);
+  - tab navigation reads each node's `TabIndex` (`gather_focusable`,
+    `bevy_input_focus-0.20.1/src/tab_navigation.rs:331`);
+  - Bevy's own UI accessibility systems write `AccessibilityNode`
+    (`sync_bounds_and_transforms`, `button_changed`, `image_changed` and `label_changed`, `bevy_ui-0.20.1/src/accessibility.rs:53-170`).
+- **Drag areas hold controls the kit doesn't own.** A drag area holds off
+  any control on its path, including the game's own Bevy `Button`s:
+  `InteractionDisabled` through `grip::HeldByDragArea` and
+  `grip::UnderAnotherButton`, and `ActivateOnPress` through
+  `grip::TapsInDragArea` (`crates/headless_ui/src/grip.rs:524, 611, 693`).
+- **Bevy and other crates write these components themselves:**
+  - `Tab` requires `TabIndex(-1)`, and `update_tablist_derived_state`
+    inserts `TabIndex` (`bevy_ui_widgets-0.20.1/src/tabs.rs:84-88, 337`);
+  - bevy_feathers inserts and removes `InteractionDisabled`
+    (`controls/color_swatch_grid.rs:387-389`) and writes `EntityCursor`
+    (`controls/button.rs:276-279`).
+
+The exact table:
+
+| Component | Held today by | After this decision |
+|---|---|---|
+| `BackgroundColor`, `OuterColor`, `BorderColor`, `BackgroundGradient`, `BorderGradient`, `BoxShadow`, `ImageNode` tint, `TextColor`, `TextShadow`, `TextBackgroundColor`, `StrikethroughColor`, `UnderlineColor`, `TextCursorStyle`, `InlineImage` | `anim::Faded`, as `ColourTracks` (dimmed) | **Derived** from `Paint<C>` and the fade. Not held |
+| `Outline` | `focus::Ringed`, held at `FocusRing`; and `Faded`'s `ColourTracks`, for its colour | **Derived** from the ring or `Paint<Outline>`, and the fade. Not held |
+| `Pickable` | `anim::Faded`, at `IGNORE` | Held |
+| `TabIndex`, `AutoDirectionalNavigation` (`hold::Keys`) | `anim::Faded` and `carousel::OnParkedPage`, off | Held |
+| `AccessibilityNode`'s hidden flag (`a11y::HiddenFlag`) | `anim::Faded`, `carousel::OnParkedPage` and `a11y::HiddenFromScreenReaders` | Held |
+| `InteractionDisabled` | `grip::HeldByDragArea`, `grip::UnderAnotherButton`, `stepper::AtItsEnd`, `pager::NowhereToTurn`, `choice::OfALockedChoice`, `dropdown::LockedDropdown` | Held |
+| `ActivateOnPress` (off) and `TapToActivate` (on) | `grip::TapsInDragArea` | Held |
+| `EntityCursor` | `interaction::LooksDisabled`, at "not allowed" | Held for now; moves out in a later slice (see "Settled questions") |
+
+The cursor is the one held component that might not need to be. It goes
+only on widgets built with the kit's `interactive()`
+(`interaction.rs:249`), and no Bevy system writes it. It stays held here
+so that this decision is about colours and the outline only. Moving it to
+the derived layer is left open.
+
+The rest of the hold model, the keys, locks, taps, picking and hidden
+flag, waits on Bevy:
+
+- inherited opacity and an inert subtree switch (#45 item 1);
+- inherited picking (item 6);
+- clone hooks that are told what a filter left out (item 11).
+
+### What this removes
+
+Counted on `origin/main` (5f3a4de), with `wc -l` and `grep`:
+
+| Where | Goes | Stays |
+|---|---|---|
+| `anim/colours.rs` (725 lines, no tests) | About 610 lines: `ColourTracks` and its `Thing`/`Kind` impls; the `Painting` resource; `Track`, `Shape`, `Stroke`, `Brush`, the `Canvas` trait and its two impls; the `Painted` query and its `paint`; the component numbers and `changed_since` | About 115 lines move to the derivation: `dim`, the `Colours` trait without `SHAPE`, and its 14 impls |
+| `anim/mod.rs` (422 non-test lines) | `fade` and `paint` (lines 334-421, 88 lines), which the derivation replaces; the `Dimmed` alias; `ColourTracks` in `Faded`'s holds (`anim/mod.rs:176`) | The fade's clock, its observers, and inertness |
+| `focus.rs` (210 non-test lines) | About 30 lines: `Holdable for Outline` (88-96), `hold_rings_back` (132-143), `hold::watch::<Ringed>` (109), `hold_back::<Outline>` in `FinalPaint` (125-128). `Ringed` becomes a plain marker, not a holder (82-86) | `update_focus_rings`, `FocusRing`, the indicators |
+| `hold.rs` (1446 non-test lines) | `Held::hold_at` and `Held::write_over` (1029-1074, 46 lines), which only the ring and the fade's ring path call | The rest. The remaining kinds still need records, stages, copies, orphans and `settle`. `HeldAs::At`'s read from the world served only the ring (`focus.rs:95`), so it could become a constant again |
+| Holders, records and hooks | `Ringed`'s two hooks; `Held<Outline>`'s record and hooks; `Record<ColourTracks>` on every faded node | |
+| Observers | On main: `taken::<Outline>` (from `Whole::watch`, `hold.rs:1147`). The colours have none on main, because the fade sees writes as it paints. On #64's head: the 30 colour stand-in observers and the two for `Own<Outline>` | |
+| Tests | In `anim/mod.rs` (57 tests), 15 pin how the fade tells another's write to a used colour from its own, and go (listed below). In `focus.rs` (10 tests), 9 pin the game's outline under the ring, and are rewritten against `Paint<Outline>` | The 14 "*fades and comes back*" tests, each rewritten through `Paint<C>` |
+
+These 15 `anim/mod.rs` tests go:
+
+- `a_write_to_one_shadow_leaves_the_others_dimmed_once`
+- `a_write_to_one_gradient_stop_leaves_the_others_dimmed_once`
+- `a_write_to_one_border_side_leaves_the_others_dimmed_once`
+- `a_shadow_taken_away_under_a_fade_leaves_the_rest_dimmed_once`
+- `a_component_taken_away_under_a_fade_leaves_the_rest_dimmed_once`
+- `colours_alike_but_for_alpha_come_back_each_as_it_was`
+- `a_colour_copied_from_another_as_shown_is_the_writers`
+- `a_side_copied_from_another_as_shown_is_the_writers`
+- `a_side_cleared_beside_one_the_fade_shows_so_stays_clear`
+- `a_stop_taken_away_under_a_fade_leaves_the_rest_dimmed_once`
+- `a_write_to_one_of_colours_alike_but_for_alpha_leaves_the_others_as_they_were`
+- `a_colour_written_as_the_fade_shows_it_is_the_writers`
+- `a_write_beside_a_colour_leaves_the_colour_as_the_fade_has_it`
+- `an_outline_written_just_before_the_fade_is_held_back_and_kept`
+- `a_colour_written_just_before_a_faded_node_is_copied_is_the_copys`
+
+Three of the nine focus tests write the used `Outline` directly:
+
+- `an_outline_written_as_the_ring_goes_is_the_widgets`
+- `a_ring_written_each_frame_before_layout_is_laid_out_as_the_ring`
+- `a_field_of_a_ring_written_under_a_fade_is_written_undimmed`
+
+They become tests that such a write is overwritten in its frame.
+
+The derivation and `Paint<C>` add code that isn't counted here. Each
+slice's PR reports what it adds and removes.
+
+### What happens to #64
+
+**Narrow it; don't close it.** Its fixes for held components are still
+needed, because those components stay held and this decision fixes
+nothing about them:
+
+- a deny, or an opt-in clone, of a part held off (keys);
+- `Keep` over a held node, and `Keep` from a free node onto a held one
+  (locks, `Pickable`, the cursor, the hidden flag);
+- a move under `Keep`, and a move that leaves a held-off part behind;
+- an opt-in copy of a game's holder and its part (the mark);
+- a record taken off with what it holds;
+- the stand-ins' lifecycle for those parts.
+
+Once this decision is accepted, these parts no longer apply:
+
+- the colour stand-ins (`Stand<ColourTracks, C>` for the 15 colour
+  components) and their observers;
+- `Own<Outline>`, which goes once `Outline` is no longer `Holdable`
+  (slice 2);
+- six colour tests, which become the red tests of slices 1 and 4,
+  rewritten through `Paint<C>`:
+  - `anim::a_faded_node_that_loses_a_colour_loses_its_stand_in`
+  - `anim::a_faded_node_whose_record_a_move_took_is_copied_as_the_game_had_it`
+  - `anim::a_colour_the_clone_left_out_is_the_faded_nodes_own`
+  - `anim::a_keep_clone_over_a_faded_node_gives_it_the_colours_it_lacks`
+  - `anim::a_keep_clone_takes_only_the_colours_it_wrote`
+  - `anim::a_copy_dims_each_colour_it_wrote_as_the_fade_it_lands_under`
+
+The narrowed #64 is benchmarked again before it merges. This ADR doesn't
+claim it costs less: the per-part stand-ins for keys, locks, taps,
+picking and the cursor stay.
+
+The colour defects #64 fixes are on main today. If #64 lands narrowed,
+they stay on main until slice 4 removes `ColourTracks`. If this decision
+is rejected, #64 merges as it is.
+
+### Settled questions
+
+Questions this decision raised, and how they were settled when it was
+accepted:
+
+1. **A node under a fade that has raw colours and no `Paint<C>` stops
+   fading from slice 4 on.** The other two options each bring back what
+   this decision removes. Adopting the raw colours into a paint as the
+   fade starts records what the node had, which is the hold, and brings
+   back #61's copy defect. Keeping `ColourTracks` for those nodes keeps
+   the whole mechanism. Debug builds warn once per such node, naming
+   `Paint<C>`. Only subtree opacity in Bevy (#45, item 1) would fade
+   such nodes without the kit recording their colours.
+2. **Detecting a game's write to a used component falls back to debug
+   builds only**, if slice 1's benchmarks show an idle cost. Release
+   builds are then last-writer-wins.
+3. **The cursor moves out of the hold model in a later slice.** It
+   passes this decision's test for leaving the hold. It stays held now
+   only to keep the first slices narrow.
+4. **#64 is narrowed first.** The colour defects with filtered clones
+   that it fixes stay on main until slice 4 removes them by design.
+5. **One generic `Paint<C>`, no role tokens and no surface context.**
+   Static themed nodes still don't follow a palette change, as today.
+6. **A clone that denies `Paint<C>` but copies `C` copies the drawn
+   colour**, dimmed or ringed, as a raw colour. This is documented
+   behaviour, not a defect: the clone was told to copy the used value
+   and not the specified one.
+7. **Whether `Paint<C>` can require `C` through its type parameter** is
+   checked first in slice 1. If Bevy can't, a hook inserts `C`, and the
+   consequence (denying `C` then no longer denies the paint) is written
+   here when slice 1 lands.
+
+### Migration, in vertical slices
+
+Each slice works end to end, is test-first, and passes `just ci`. The
+benchmarks below are run before and after on one machine. Until slice
+4, the fade keeps tracking any colour component that a node has without
+its `Paint<C>`. So no slice before the last changes what a game that
+writes raw colours sees.
+
+1. **`Paint<BackgroundColor>`, the fade and the neon skin's fill.**
+   - What it delivers: `Paint<C>`; `derive_colours` in `FinalPaint` for
+     `BackgroundColor` only; neon's `animate_skins` writes
+     `Paint<BackgroundColor>`; and `ColourTracks` skips a component that
+     has its paint.
+   - Why first: it retires the unknown that most needs answering, which
+     is the cost of a per-frame derivation and of one more component per
+     coloured node, over a fading list and a screen as it appears.
+   - Red tests:
+     - a painted node fades from its paint and comes back. Nearest wrong
+       answer: a derivation that runs only on `Changed<Paint<C>>`. Ruled
+       out because the frame the fade ends has no paint change;
+     - a paint written under a fade fades from the new value;
+     - a copy of a faded painted node, outside the fade, is drawn in full;
+     - a clone that denies `BackgroundColor` copies no paint, if
+       `Paint<C>` requires `C` (Bevy's `deny` also denies what requires
+       the denied component). With the hook fallback, the copy is painted
+       again. The slice pins whichever holds, and the ADR is updated to
+       match;
+     - a game's write to `BackgroundColor` on a painted node is undone in
+       its frame, with a paired node that has no paint and keeps the
+       write;
+     - the settled-screen count test (`measure-performance-in-three-layers`)
+       still finds no change.
+   - What a game sees: nothing, unless it writes `BackgroundColor` on a
+     skinned widget, which the skin already overwrote.
+2. **The outline and the ring.**
+   - What it delivers: `Paint<Outline>`, `derive_outlines` in
+     `BeforeLayout`, and the outline's colour in `derive_colours`. It
+     deletes `Ringed` as a holder, `Holdable for Outline`,
+     `hold_rings_back`, `hold_back::<Outline>`, `Held::hold_at`,
+     `Held::write_over` and the fade's ring path.
+   - Red tests: the 9 focus tests above, ported. Nearest wrong answer: a
+     ring that removes `Outline` from every unlit indicator, as feathers'
+     does. Ruled out by an unfocused indicator that keeps its
+     `Paint<Outline>`.
+   - What a game sees: an outline on an indicator is given as
+     `Paint<Outline>`. A raw `Outline` there is replaced, with a warning.
+3. **Text.**
+   - What it delivers: `ContentPainter` writes `Paint<TextColor>` on each
+     text and span under a widget, including newcomers (`paint_newcomers`).
+     The kits' text helpers spawn text with its paint already on, so it
+     doesn't move archetype.
+   - Red tests:
+     - a span added to a kit label under a fade fades in its frame;
+     - text under `OwnTextColor` keeps its own paint, with a sibling
+       without `OwnTextColor` as the control.
+   - What a game sees: text of its own inside a widget is given
+     `OwnTextColor` and `Paint<TextColor>`.
+4. **Every other colour component, and every other kit writer.**
+   - What it delivers: borders, gradients, shadows, the image tint (a
+     tint-only paint, written through `ImageRedraw`), the text extras,
+     `InlineImage`, and `TextCursorStyle`, plus pastel's skins and pattern
+     layers, the glow, neon's checkbox and displays, and `themed`/`tinted`
+     producing paints. It deletes `ColourTracks` and the rest of
+     `anim/colours.rs` (above), and the 15 tests listed.
+   - What a game sees: **this is the breaking slice.** A node under a
+     fade that is coloured only with raw components is no longer faded.
+     A debug build warns once per node.
+5. **The records.**
+   - What it delivers: `hold-back-what-others-write` is marked
+     superseded in its colour and outline parts, and the phases ADR's
+     `BeforeLayout` and `FinalPaint` rows are rewritten. It is docs only,
+     and could go with slice 4.
+
+### Benchmarks
+
+Each slice runs these on one machine, base against head, in three
+alternating rounds from separate builds:
+
+- `just bench` for `fading/neon/100`, `fading/pastel/100`,
+  `easing/neon/100`, `easing/pastel/100`, `idle/neon/tea_party`,
+  `idle/pastel/tea_party`, `idle/neon/1000`, `idle/pastel/1000` and
+  `idle/plain/*` (the cost of detection on a
+  screen with nothing painted);
+- the moments `screen_appears/*`, `palette_swaps/*` and
+  `popup_spawns/neon`;
+- `just bench-memory`;
+- after slice 4, `just bench-render` (the showcase's scripted session).
+
+This ADR claims no speed-up. Fewer records and observers, but one more
+component per coloured node and a per-frame change check, could come
+out either way. The numbers decide.
+
+## Consequences
+
+- **Copies, moves, despawns and filtered clones of coloured nodes
+  become correct by construction.** The kit keeps nothing of the node, so
+  there is nothing to copy, settle or put back. Five PRs' worth of
+  lifecycle handling for colours and the outline goes, along with the
+  dimension of #64 that costs the most.
+- **One limit replaces the hold's limits for colours.** A clone that
+  denies `Paint<C>` but copies `C` copies the used value as it is shown:
+  dimmed, or the ring. The copy has a raw `C`, which the kit doesn't own.
+  Denying the paint is the game saying "not this declaration", and it gets
+  the drawn value, much as copying a computed style would.
+- **Games have a contract to follow.** They colour through `Skin` and
+  `Paint<C>`, not through Bevy's colour components, on every node a fade
+  or a ring may reach. Bevy's own examples and third-party UI crates
+  write raw components. Such nodes under a kit fade don't fade (slice 4
+  onwards), and writing raw components on kit-painted nodes is undone and
+  warned about. This is the biggest cost, and it is the user-visible
+  change.
+- **Text colour across spans.** Each span has its own `TextColor` in
+  Bevy (`bevy_text-0.20.1/src/text.rs:186-193`), so each span gets its
+  own `Paint<TextColor>`. One more component per text entity is a memory
+  and archetype cost, which `screen_appears` and `bench-memory` measure.
+  Inheritance stays the kit's `ContentInk` walk, run when the ink
+  changes, not at every derivation. bevy_feathers' `Propagate<TextColor>`
+  and this kit's derivation would fight over a node that has both. That
+  is documented, not supported.
+- **Per-widget styles** are still a widget's `Skin`. A one-off colour on
+  one widget is a `Skin` with that look, not a paint on the skinned
+  node, which the skin would overwrite. A per-subtree theme (feathers'
+  `ThemeContext`) is not provided.
+- **The phases.** `BeforeLayout` derives the outline instead of holding
+  it back, and `FinalPaint` derives every colour instead of the fade
+  dimming over the game's. "One owner per field" holds: the outline's
+  geometry belongs to `derive_outlines`, every colour field belongs to
+  `derive_colours`, and each `Paint<C>` has one writer per node (the
+  game, the skin or the painter).
+- **The hold model stays** for keys, locks, taps, picking, the cursor
+  and the hidden flag. So does its documentation, and so does #64,
+  narrowed. It shrinks to those parts until Bevy gives what #45 asks for.
+
+## Alternatives considered
+
+- **Keep the hold model for everything, with #64 as it is.**
+  - For it: games keep writing Bevy's components directly, and a node
+    coloured only with raw components still fades.
+  - Against it:
+    - #64's cost (+3 to 7% on `fading/*` and `screen_appears/*`);
+    - the 30 colour stand-in observers;
+    - the cases Bevy 0.20.1 still leaves out (#45 item 11), one of them
+      for colours;
+    - the three cases the fade can't tell apart (#44).
+  - Every Bevy release that adds a way to change an entity is a new
+    lifecycle edge. Each edge has needed a PR so far (#55, #57, #60, #61,
+    #64).
+- **Wait for Bevy.** An inherited UI opacity (#45 item 1) would let the
+  fade stop rewriting colours with no contract at all. That is better
+  than this decision for nodes the kit doesn't paint, and it would make
+  slice 4's break unnecessary. There is no timeline for it. Dimming at
+  draw time from a plugin is blocked too, because gradient and text
+  extraction are private in `bevy_ui_render` (#45 items 2 and 3, #44).
+  Waiting leaves the colour edges in place, and #64's cost in front of
+  them. If item 1 lands, the fade's step in the derivation becomes Bevy's
+  and `Paint<C>` stays the authored layer, so this decision doesn't stand
+  in the way.
+- **Tokens for everything: focus, picking, keys, screen readers, locks
+  and taps.** This is impossible with Bevy 0.20.1. Bevy's systems read
+  these components on each node directly, and Bevy and other crates
+  write them themselves (see "What stays held, and why"). A token would
+  only take effect on nodes that have one, and inertness and a drag
+  area's hold must reach nodes that don't. To make them reach those
+  nodes, the kit would have to write over the game's component on them,
+  which is the hold again. It would also ask games to stop using Bevy's
+  own APIs (`InteractionDisabled`, `TabIndex`, `Pickable`) on anything
+  near a kit widget.
+- **bevy_feathers' model as it is:** immutable tokens, derived by `Insert`
+  observers and a sweep when the theme changes, and nothing else. It
+  doesn't detect a game's write, its widgets overwrite the game's token
+  for every state change, and its ring clobbers the outline (see above).
+  This decision takes its split between authored and used values and
+  leaves out those three things.
+- **Adopt a node's raw colours into its paint as it comes under a fade.**
+  This would keep raw-coloured nodes fading. But the kit would again be
+  recording what a node had, which is the hold. A copy of a faded node
+  whose paint the clone denied would adopt the dimmed colour as its own,
+  which is #61's defect back.
+- **Per-role token components** (`ThemeBackgroundColor(token)`-style,
+  one type per role) instead of one generic `Paint<C>`. The fade has to
+  reach all 15 components, gradients, shadows and the image tint
+  included. A role per field of each would be a much larger API than one
+  wrapper per component. The kits' `Tint` already plays the role of a
+  token, resolved into the paint.
