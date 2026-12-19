@@ -6,8 +6,8 @@ tags: [architecture, colour, focus]
 generated:
   by: arkouda/0.8.0
   at: 2026-12-19T19:43:06Z
-status: draft
-lifecycle: proposed
+status: stable
+lifecycle: accepted
 deciders: [manuelmauro]
 ---
 
@@ -15,9 +15,10 @@ deciders: [manuelmauro]
 
 ## Status
 
-Proposed. If accepted, it supersedes the colour and outline parts of
+Accepted. It supersedes the colour and outline parts of
 `hold-back-what-others-write`, and changes what two phases of
 `order-the-kits-systems-by-phases` do (`BeforeLayout`, `FinalPaint`).
+Both of those stay as they are until the slices below land.
 
 ## Context
 
@@ -289,8 +290,8 @@ Why the kit wins, and not something else:
 - **Detecting the write costs a change-tick check per painted component
   per frame.** Slice 1 measures that cost (see the benchmarks below). If
   idle frames get measurably slower, the fallback is to detect only in
-  debug builds. That would make release builds last-writer-wins again,
-  so it is an open question for the user, not a default.
+  debug builds. That would make release builds last-writer-wins again;
+  it is accepted as the fallback (see "Settled questions").
 
 **How specified values resolve:**
 
@@ -421,7 +422,7 @@ The exact table:
 | `AccessibilityNode`'s hidden flag (`a11y::HiddenFlag`) | `anim::Faded`, `carousel::OnParkedPage` and `a11y::HiddenFromScreenReaders` | Held |
 | `InteractionDisabled` | `grip::HeldByDragArea`, `grip::UnderAnotherButton`, `stepper::AtItsEnd`, `pager::NowhereToTurn`, `choice::OfALockedChoice`, `dropdown::LockedDropdown` | Held |
 | `ActivateOnPress` (off) and `TapToActivate` (on) | `grip::TapsInDragArea` | Held |
-| `EntityCursor` | `interaction::LooksDisabled`, at "not allowed" | Held (see the open questions) |
+| `EntityCursor` | `interaction::LooksDisabled`, at "not allowed" | Held for now; moves out in a later slice (see "Settled questions") |
 
 The cursor is the one held component that might not need to be. It goes
 only on widgets built with the kit's `interactive()`
@@ -515,6 +516,38 @@ picking and the cursor stay.
 The colour defects #64 fixes are on main today. If #64 lands narrowed,
 they stay on main until slice 4 removes `ColourTracks`. If this decision
 is rejected, #64 merges as it is.
+
+### Settled questions
+
+Questions this decision raised, and how they were settled when it was
+accepted:
+
+1. **A node under a fade that has raw colours and no `Paint<C>` stops
+   fading from slice 4 on.** The other two options each bring back what
+   this decision removes. Adopting the raw colours into a paint as the
+   fade starts records what the node had, which is the hold, and brings
+   back #61's copy defect. Keeping `ColourTracks` for those nodes keeps
+   the whole mechanism. Debug builds warn once per such node, naming
+   `Paint<C>`. Only subtree opacity in Bevy (#45, item 1) would fade
+   such nodes without the kit recording their colours.
+2. **Detecting a game's write to a used component falls back to debug
+   builds only**, if slice 1's benchmarks show an idle cost. Release
+   builds are then last-writer-wins.
+3. **The cursor moves out of the hold model in a later slice.** It
+   passes this decision's test for leaving the hold. It stays held now
+   only to keep the first slices narrow.
+4. **#64 is narrowed first.** The colour defects with filtered clones
+   that it fixes stay on main until slice 4 removes them by design.
+5. **One generic `Paint<C>`, no role tokens and no surface context.**
+   Static themed nodes still don't follow a palette change, as today.
+6. **A clone that denies `Paint<C>` but copies `C` copies the drawn
+   colour**, dimmed or ringed, as a raw colour. This is documented
+   behaviour, not a defect: the clone was told to copy the used value
+   and not the specified one.
+7. **Whether `Paint<C>` can require `C` through its type parameter** is
+   checked first in slice 1. If Bevy can't, a hook inserts `C`, and the
+   consequence (denying `C` then no longer denies the paint) is written
+   here when slice 1 lands.
 
 ### Migration, in vertical slices
 
