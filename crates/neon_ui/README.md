@@ -134,7 +134,7 @@ the controls only add the look.
 ## Use
 
 ```rust
-use bevy::prelude::*;
+use bevy::{prelude::*, ui_widgets::Activate};
 use neon_ui::{NeonUiPlugins, containers, controls::NeonTextButton, skin, theme::{self, Tint}};
 
 app.add_plugins(NeonUiPlugins);

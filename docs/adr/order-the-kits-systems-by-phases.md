@@ -17,10 +17,10 @@ deciders: [manuelmauro]
 
 Proposed
 
-An accepted ADR, `the-kit-owns-the-used-layer`, supersedes part of this
-one as its slices land: `BeforeLayout` will derive the outline, and
-`FinalPaint` every colour, instead of holding them back. Since its slice
-1, `FinalPaint` draws a node's `BackgroundColor` from its
+The accepted ADR `the-kit-owns-the-used-layer` supersedes part of this
+one as its migration slices land: `BeforeLayout` derives the outline, and
+`FinalPaint` every colour, instead of holding them back. Slice 1 has
+landed: `FinalPaint` draws a node's `BackgroundColor` from its
 `Paint<BackgroundColor>` (`used::derive_colours`, before the fades).
 
 ## Context
