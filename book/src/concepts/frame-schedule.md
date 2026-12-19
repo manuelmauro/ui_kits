@@ -4,8 +4,9 @@ Bevy runs systems in parallel and, unless you say otherwise, in any
 order. A UI can't work like that. A pager turned from code has to be
 turned before its label is written. A fade has to dim what was coloured
 that frame, not the frame before. headless_ui settles this with one
-public set enum, `UiPhase`. Every system of every kit runs in exactly
-one phase of its schedule, and the kits order phases, not pairs of
+public set enum, `UiPhase`. Every system of every kit runs in a phase
+of its schedule (in exactly one, except the release of focus under a
+fade, which runs in two), and the kits order phases, not pairs of
 systems.
 
 The phases are public so that you can order your own systems against
@@ -30,7 +31,7 @@ In the order they run in a frame:
 | `BeforeLayout` | `PostUpdate` | Inside Bevy's `UiSystems::Layout`, just before layout reads the nodes. The kit has the last word over what layout reads that it holds at a value, such as a focus ring's outline. |
 | *layout* | `PostUpdate` | Bevy's `ui_layout_system`. |
 | `AfterLayout` | `PostUpdate` | After layout and Bevy's post-layout work, before the accessibility tree is built. Only what is drawn or read by screen readers is written here: pattern layers are fitted to their nodes, and nodes held hidden from screen readers stay hidden. |
-| `FinalPaint` | `Last` | The fades dim what the frame draws, however late in the frame it was coloured. |
+| `FinalPaint` | `Last` | The holds that must have the last word: focus rings are held back from writes made after layout, and the fades hold `Pickable` again. Then the fades dim what the frame draws, however late in the frame it was coloured. |
 
 [`UiPhase`](../reference/ui-phase.md) in the reference lists the Bevy
 sets each phase is ordered against.
@@ -39,7 +40,9 @@ sets each phase is ordered against.
 
 `UiPhase` is in headless_ui's `schedule` module, which the kits don't
 re-export. To order against it, depend on `headless_ui` at the same
-revision as your kit:
+revision as your kit. If the revisions differ, Cargo builds two
+`headless_ui`s, and `.before(UiPhase::Parts)` still compiles but orders
+against a set nothing configures, so it silently does nothing:
 
 ```rust,ignore
 {{#include ../../../crates/showcase/examples/book_phases.rs:imports}}
@@ -69,8 +72,8 @@ Three more cases are rarer:
 
 - **It spawns, despawns or moves kit widgets or their parts in
   `PostUpdate`** (a carousel's pages, a skinned widget): put it
-  `.before(UiPhase::Structure)`. A page spawned after `Structure` gets its
-  shield, and a skin is dressed, a frame late. Spawning in `Update`, as
+  `.before(UiPhase::Structure)`. A page spawned after `Structure` is
+  shielded from taps, and a skin is dressed, a frame late. Spawning in `Update`, as
   most games do, is already early enough.
 - **It writes what layout reads in `PostUpdate`**, a widget's `Outline`
   included: put it before Bevy's `UiSystems::Layout`, as Bevy itself
@@ -81,24 +84,6 @@ Three more cases are rarer:
 A system that isn't ordered against any of them may run on either side
 of any phase in its schedule, and that can change from frame to frame.
 If the order matters to you, state it.
-
-## The rules the phases keep
-
-The kits hold themselves to four rules. Knowing them tells you what you
-can rely on:
-
-- **Nothing that layout or visibility propagation reads is written after
-  `FocusRings`.** There are two exceptions: writes made past change
-  detection (as `ImageRedraw` does), and holding back what others wrote,
-  in `BeforeLayout`. After layout, the kits write only what is drawn or
-  read by the accessibility tree.
-- **A pass that needs the last word goes at a schedule boundary.** The
-  fades run in `Last`, after everything `Update` and `PostUpdate` spawn,
-  move or colour.
-- **Each field has one owner**, which writes it only when it really
-  changes, so a settled screen doesn't keep rewriting itself.
-- **Invariants are kept in structure**, through relationships, required
-  components and children, not by systems that patch them up afterwards.
 
 ## What changes slice by slice
 
@@ -119,7 +104,7 @@ slices have landed, and what each one means for your code.
 
 ## Recap
 
-- Every kit system is in one `UiPhase`. Order your systems against the
+- Every kit system is in a `UiPhase`. Order your systems against the
   phases, not against the kits' systems.
 - Change widgets before `Parts`. Read the kits' results after `Looks`.
 - In `PostUpdate`, spawn kit widgets before `Structure`. In `Last`, colour
@@ -129,5 +114,6 @@ slices have landed, and what each one means for your code.
 
 - [Values the game writes](values-the-game-writes.md): what happens when
   your system writes a component the kit writes too.
-- The decision behind the phases, and why each one sits where it does:
+- The decision behind the phases, why each one sits where it does, and
+  the rules the kits' systems keep in them:
   [Order the kits' systems by phases](https://github.com/manuelmauro/ui_kits/blob/main/docs/adr/order-the-kits-systems-by-phases.md).
