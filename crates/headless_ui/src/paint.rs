@@ -16,6 +16,7 @@
 use bevy::{
     ecs::{component::Mutable, system::SystemParam},
     prelude::*,
+    reflect::{GetTypeRegistration, Typed},
 };
 
 use crate::redraw::ImageRedraw;
@@ -183,7 +184,8 @@ pub(crate) fn paint_newcomers(
 /// The components a node can be painted in are the implementors of
 /// [`Paintable`]; the fade dims every other as it finds it, as it does a
 /// paintable component a node has without its paint.
-#[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Component, Reflect, Clone, Copy, Debug, Default, PartialEq)]
+#[reflect(Component, Clone, Default, PartialEq, Debug)]
 #[require(C)]
 pub struct Paint<C: Paintable>(pub C);
 
@@ -192,7 +194,16 @@ pub struct Paint<C: Paintable>(pub C);
 /// kit derives, and for no other, so that a paint the kit would ignore
 /// doesn't compile.
 pub trait Paintable:
-    Component<Mutability = Mutable> + Clone + Default + PartialEq + std::fmt::Debug + sealed::Colours
+    Component<Mutability = Mutable>
+    + Clone
+    + Default
+    + PartialEq
+    + std::fmt::Debug
+    + FromReflect
+    + TypePath
+    + GetTypeRegistration
+    + Typed
+    + sealed::Colours
 {
 }
 

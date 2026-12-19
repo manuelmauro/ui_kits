@@ -72,10 +72,11 @@ impl Plugin for UsedPlugin {
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Derive;
 
-/// Makes `C` drawn from its paint: its derivation in
+/// Makes `C` drawn from its paint: its paint reflected, its derivation in
 /// [`Derive`].
 fn paintable<C: Paintable>(app: &mut App) {
-    app.add_systems(Last, derive_colours::<C>.in_set(Derive));
+    app.register_type::<Paint<C>>()
+        .add_systems(Last, derive_colours::<C>.in_set(Derive));
 }
 
 /// The painted nodes the derivation goes over in a frame: under a fade,
@@ -463,5 +464,18 @@ mod tests {
         assert!(!copy.contains::<Paint<BackgroundColor>>(), "no paint");
         assert!(!copy.contains::<BackgroundColor>(), "no colour");
         assert!(!copy.contains::<Node>(), "no node, which requires it");
+    }
+
+    /// A paint is reflected, as every component of the kit's: an
+    /// inspector or a scene sees what a node is painted, not only what it
+    /// is drawn in.
+    #[test]
+    fn a_paint_is_reflected() {
+        let app = app();
+        let registry = app.world().resource::<AppTypeRegistry>().read();
+        let paint = registry
+            .get(std::any::TypeId::of::<Paint<BackgroundColor>>())
+            .expect("registered");
+        assert!(paint.data::<ReflectComponent>().is_some());
     }
 }
