@@ -175,7 +175,7 @@ pub(crate) fn paint_newcomers(
 ///   undone: one made in the same frame before `FinalPaint` (by a system
 ///   ordered before it, in `Last`) is never drawn; one made after it is
 ///   drawn for that frame and undone in the next. A debug build warns of
-///   the first such write on each node. A `C` the
+///   the first such write on each node while it has its paint. A `C` the
 ///   node had before its paint came, or given along with it, is the
 ///   paint's to draw over, and nothing is said of it.
 /// - **Taking the paint away** leaves the node its paint's colours,

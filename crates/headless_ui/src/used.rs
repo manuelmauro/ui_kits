@@ -120,14 +120,21 @@ type Repainted<'w, 's, C> = Query<
 /// `C` changed, in its paint, dimmed by the fades around it: only its
 /// colours, and marked as changed only if one of them changes. A `C`
 /// someone else wrote is written over, and a debug build warns of the
-/// first such write on each node.
+/// first such write on each node while it has its paint.
 fn derive_colours<C: Paintable>(
     mut nodes: Repainted<C>,
     fades: Fades,
     mut drawn: ResMut<Drawn<C>>,
     ticks: SystemChangeTick,
     #[cfg(debug_assertions)] mut warned: Local<EntityHashSet>,
+    #[cfg(debug_assertions)] mut unpainted: RemovedComponents<Paint<C>>,
 ) {
+    // A node is warned of again once painted again, and nothing is kept
+    // of one gone.
+    #[cfg(debug_assertions)]
+    for entity in unpainted.read() {
+        warned.remove(&entity);
+    }
     for (entity, paint, mut used, faded) in &mut nodes {
         let left = if faded { fades.left(entity) } else { None };
         let left = left.unwrap_or(1.0);
@@ -626,6 +633,45 @@ mod tests {
         assert_eq!(found.len(), 1, "{found:?}");
         #[cfg(not(debug_assertions))]
         assert_eq!(found, Vec::<String>::new());
+    }
+
+    /// A node warned of once is warned of again only once it has been
+    /// given its paint again: what is noted of a node goes with its paint,
+    /// so nothing is kept of nodes gone.
+    ///
+    /// Wrong answer: a note kept for good (ruled out by the warning after
+    /// the paint comes again); and none kept (ruled out by one warning for
+    /// two writes).
+    #[test]
+    fn a_node_painted_again_is_warned_of_again() {
+        let mut app = app();
+        single_threaded(&mut app);
+        app.init_resource::<Overwrite>()
+            .add_systems(Update, overwrite::<false>);
+        let warnings = Warnings::default();
+        let node = app.world_mut().spawn((Node::default(), paint(RED))).id();
+        app.update();
+        let write = Overwrite {
+            update: Some(GREEN),
+            last: None,
+        };
+        let count = |app: &mut App| {
+            app.insert_resource(write);
+            let n = warnings.in_a_frame(app).len();
+            app.insert_resource(Overwrite::default());
+            app.update();
+            n
+        };
+        let expected = if cfg!(debug_assertions) { 1 } else { 0 };
+        assert_eq!(count(&mut app), expected, "the first");
+        assert_eq!(count(&mut app), 0, "once");
+        app.world_mut()
+            .entity_mut(node)
+            .remove::<Paint<BackgroundColor>>();
+        app.update();
+        app.world_mut().entity_mut(node).insert(paint(RED));
+        app.update();
+        assert_eq!(count(&mut app), expected, "painted again");
     }
 
     /// A paint is reflected, as every component of the kit's: an
