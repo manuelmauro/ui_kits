@@ -44,13 +44,13 @@ the things it holds that way are colours:
   `BoxShadow`, the `ImageNode` tint (through `ImageRedraw`), `TextColor`,
   `TextShadow`, `TextBackgroundColor`, `StrikethroughColor`,
   `UnderlineColor`, `TextCursorStyle` and `InlineImage` (`Painted`,
-  `anim/colours.rs:527-548`). Three cases it can't tell apart are listed in
+  `anim/colours.rs:527-546`). Three cases it can't tell apart are listed in
   `FadeOut`'s doc (`anim/mod.rs:30-131`) and tracked in #44.
 - **The focus ring** holds a widget's `Outline` at `FocusRing` while it
   shows (`focus::Ringed`, `Holdable for Outline`, `hold_rings_back`,
   `crates/headless_ui/src/focus.rs:82-143`). The fade dims a held ring
   through that hold (`Held::write_over`, `hold.rs:1044-1074`;
-  `anim/mod.rs:348-399`).
+  `anim::fade`, `anim/mod.rs:379-420`).
 
 The defects these PRs fixed share one source: the kit writes over an
 authored component and remembers what was there. Each fix closed one
@@ -215,7 +215,7 @@ There are three layers, named as in CSS:
 that already holds `ContentInk`. It holds the value of the Bevy component
 `C` that a node is drawn in, before the fade and the ring. `C` is one of
 the 15 components the fade handles today, which are the components
-listed under `Painted` in `anim/colours.rs:527-548`.
+listed under `Painted` in `anim/colours.rs:527-546`.
 
 - **`Paint<C>` brings `C`.** It requires `C` through its type parameter
   (`#[require(C)]`), which Bevy's derive can express (settled question
@@ -343,9 +343,9 @@ For a node `n` and a colour component `C` the kit owns there:
    - With no `Paint<Outline>`, the node has no `Outline`.
 3. **Fade:** `left` is the product of `FadeOut::left` over every fade
    above `n` in the `UiTree`. This is the same product as today's
-   `fade` (`anim/mod.rs:357-363`).
+   `fade` (`anim::Fades::left`, `anim/mod.rs:356-362`).
 4. **Used:** each colour of the value from steps 1 and 2 keeps `left` of
-   its alpha (`dim`, `anim/colours.rs:262`), and every other field is
+   its alpha (`paint::sealed::dim`), and every other field is
    copied as it is. It is written only if it differs from what the node
    has.
 
@@ -362,11 +362,11 @@ has two systems, one owner per field:
 | System | Phase | Owns | Why there |
 |---|---|---|---|
 | `derive_outlines` | `UiPhase::BeforeLayout` | An `Outline`'s presence, `width` and `offset`, on indicators and on nodes with `Paint<Outline>`. A new `Outline` is inserted with `Color::NONE` | Layout reads the outline's width and offset (`ui_layout_system`). `BeforeLayout` runs after every system ordered before layout (`order-the-kits-systems-by-phases`, the `BeforeLayout` bullet), so a `Paint<Outline>` written before layout is laid out in that frame |
-| `derive_colours` | `UiPhase::FinalPaint` | Every colour field of the 15 components, including `Outline::color` | Bevy reads colours only to draw them. `FinalPaint` comes after everything that spawns, moves or colours nodes in `Update` and `PostUpdate`, as the fade does today (`crates/headless_ui/src/schedule.rs:121-133`) |
+| `derive_colours::<C>`, one system per paintable `C`, in `used::Derive` | `UiPhase::FinalPaint` | Every colour field of the 15 components, including `Outline::color`. Each writes only `C`'s colours, in place, so the systems share no component and run side by side | Bevy reads colours only to draw them. `FinalPaint` comes after everything that spawns, moves or colours nodes in `Update` and `PostUpdate`, as the fade does today (`crates/headless_ui/src/schedule.rs:121-133`) |
 
 **What each system goes over in a frame:**
 
-- every node under a fade (as the fade does today, `anim/mod.rs:348-399`);
+- every node under a fade (as the fade does today, `anim/mod.rs:379-420`);
 - nodes whose `Paint<C>` or `C` changed;
 - nodes that came out from under a fade;
 - the indicators, when the ring or `FocusRing` changed.
@@ -464,7 +464,7 @@ Counted on `origin/main` (5f3a4de), with `wc -l` and `grep`:
 
 | Where | Goes | Stays |
 |---|---|---|
-| `anim/colours.rs` (725 lines, no tests) | About 610 lines: `ColourTracks` and its `Thing`/`Kind` impls; the `Painting` resource; `Track`, `Shape`, `Stroke`, `Brush`, the `Canvas` trait and its two impls; the `Painted` query and its `paint`; the component numbers and `changed_since` | About 115 lines move to the derivation: `dim`, the `Colours` trait without `SHAPE`, and its 14 impls |
+| `anim/colours.rs` (725 lines, no tests) | About 610 lines: `ColourTracks` and its `Thing`/`Kind` impls; the `Painting` resource; `Track`, `Shape`, `Stroke`, `Brush`, the `Canvas` trait and its two impls; the `Painted` query and its `paint`; the component numbers and `changed_since` | About 115 lines move to the derivation: `dim`, the `Colours` trait without `SHAPE`, and its 14 impls. Slice 1 moved them to `paint::sealed`; the fade keeps `SHAPE` as `Shaped` |
 | `anim/mod.rs` (422 non-test lines) | `fade` and `paint` (lines 334-421, 88 lines), which the derivation replaces; the `Dimmed` alias; `ColourTracks` in `Faded`'s holds (`anim/mod.rs:176`) | The fade's clock, its observers, and inertness |
 | `focus.rs` (210 non-test lines) | About 30 lines: `Holdable for Outline` (88-96), `hold_rings_back` (132-143), `hold::watch::<Ringed>` (109), `hold_back::<Outline>` in `FinalPaint` (125-128). `Ringed` becomes a plain marker, not a holder (82-86) | `update_focus_rings`, `FocusRing`, the indicators |
 | `hold.rs` (1446 non-test lines) | `Held::hold_at` and `Held::write_over` (1029-1074, 46 lines), which only the ring and the fade's ring path call | The rest. The remaining kinds still need records, stages, copies, orphans and `settle`. `HeldAs::At`'s read from the world served only the ring (`focus.rs:95`), so it could become a constant again |
@@ -573,7 +573,11 @@ accepted:
    generic `impl<C: …> Component for Paint<C>` (`:360-369`), so each
    `Paint<C>` registers its own `C`. No hook is needed. So a clone that
    denies `C` denies the paint too, as `deny` adds what requires a denied
-   component (`filter_deny`, `entity/clone_entities.rs:1157-1163`). Pinned
+   component (`filter_deny`, `entity/clone_entities.rs:1157-1163`). That
+   is the default (`attach_required_by_components`, `:1121`). A clone
+   made `without_required_by_components` (`:910-915`) copies the paint,
+   and `C` comes back by the requirement, so the copy is drawn from its
+   paint. Pinned
    by `used::tests::a_paint_brings_its_colour` and
    `a_clone_that_denies_the_colour_copies_no_paint`. One more thing the
    source shows: Bevy's `Node` requires `BackgroundColor` and
@@ -616,11 +620,23 @@ writes raw colours sees.
    - What a game sees: nothing, unless it writes `BackgroundColor` on a
      skinned widget, which the skin already overwrote.
    - **What landed.**
-     - `paint::Paint<C>` and the sealed `paint::Paintable`, for
-       `BackgroundColor`; `used::derive_colours::<BackgroundColor>`,
-       before `anim::fade` in `FinalPaint`; the fade's `Painted` leaves a
-       background out where the node has its paint; neon's `skinned`
-       spawns `Paint<BackgroundColor>` and `animate_skins` writes it.
+     - `paint::Paint<C>`, reflected, and the sealed `paint::Paintable`,
+       for `BackgroundColor`; `used::derive_colours::<BackgroundColor>`,
+       in the crate-private `used::Derive` set, before `anim::fade` in
+       `FinalPaint`; the fade's `Painted` leaves a background out where
+       the node has its paint (`unpainted`); neon's `skinned` spawns
+       `Paint<BackgroundColor>` and `animate_skins` writes it.
+     - The shape the later slices build on. A component's colours have
+       one description, `paint::sealed::Colours`, which the fade dims and
+       the derivation draws a paint's into: in place, the colours only,
+       and `C` marked as changed only if one changes. So
+       `derive_colours::<Outline>` will leave width and offset to
+       `derive_outlines`, and an image's tint can be drawn beside its
+       handle. A component is made paintable by naming it once, in
+       `used`'s `derived!`, which implements `Paintable` and registers
+       its system, its paint's reflection and its removal observer.
+       `used::UsedPlugin` is added by `HeadlessUiPlugin` and
+       `AnimPlugin`.
      - The red tests, in `headless_ui/src/used.rs` unless named:
        `a_paint_brings_its_colour`,
        `a_painted_node_fades_from_its_paint_and_comes_back`,
@@ -635,6 +651,13 @@ writes raw colours sees.
        `phases::every_kit_system_is_in_one_phase` now also looks for
        `derive_colours`, and `a_settled_screen_writes_nothing` still
        finds no change.
+     - From the review: `a_paint_taken_away_under_a_fade_fades_once_and_comes_back_in_full`,
+       `a_paint_put_on_a_colour_the_fade_wrote_is_drawn_without_a_warning`,
+       `a_write_after_the_paint_came_in_its_frame_is_warned_of`,
+       `a_write_after_the_paint_is_drawn_is_undone_in_the_next_frame`,
+       `a_painted_node_under_two_fades_takes_both_shares`,
+       `a_node_painted_again_is_warned_of_again` and
+       `a_paint_is_reflected`.
      - One count changed: as a neon button eases, each frame writes its
        `Paint<BackgroundColor>` as well as its `BackgroundColor`
        (`counts::a_press_repaints_only_its_button_from_the_frame_it_lands`).
