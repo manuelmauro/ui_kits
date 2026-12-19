@@ -9,8 +9,10 @@ iOS: when the finger lifts on the control, with sliding off cancelling.
 
 **Controlled widget.** A widget that doesn't change its own value. It
 triggers a `ValueChange`, and the game applies it, or a `*_self_update`
-observer applies every change. Checkboxes, steppers and dropdowns are
-controlled.
+observer applies every change. Checkboxes and steppers are controlled
+(and headless_ui's `Dropdown`). A kit's choices and dropdowns choose
+themselves and trigger `ChoiceChanged`, which an observer may refuse by
+setting the choice back.
 
 **Control.** A kit's interactive widget, such as `NeonTextButton`,
 `PastelCheckbox` or `NeonStepper`: a scene component with props, drawn

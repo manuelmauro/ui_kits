@@ -76,7 +76,9 @@ There are four things to notice:
   It is on the `Stepper` part the control comes with, and you patch that
   part in the same scene: `Stepper { value: 3, min: 1, max: 5 }`. Pagers
   (`Pager { pages: 4 }`) and choices (`Choice { selected: 1 }`) work the
-  same way.
+  same way. neon's dropdown is the exception: its choice is a field of
+  the control, `NeonDropdown { selected }`, which the kit keeps in step
+  with the headless `Dropdown` it comes with.
 - **Buttons trigger `Activate`** when tapped. `on(...)` adds an observer
   for it to that button. `@skin: skin::ROW_ACCENT` dresses the button in
   one of the kit's skins.
