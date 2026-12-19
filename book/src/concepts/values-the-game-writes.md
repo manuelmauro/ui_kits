@@ -61,7 +61,7 @@ undo a drag's hold on it, or the other way round.
 | `Pickable` | a fade, at `Pickable::IGNORE` |
 | `TabIndex`, `AutoDirectionalNavigation` | a fade, and a carousel page off the keys, which take them off |
 | the hidden flag of `AccessibilityNode` | a fade, a carousel page off the keys, and `HiddenFromScreenReaders` |
-| `InteractionDisabled` | drag areas, a stepper key at its end, a pager step with nowhere to turn, a locked choice, a locked dropdown |
+| `InteractionDisabled` | drag areas, a stepper key at its end, a pager step with nowhere to turn, a locked choice, a locked dropdown, and a control pressed with another button than a pointer's primary, for that frame |
 | `ActivateOnPress` and `TapToActivate` | drag areas, so that controls in them activate on a tap |
 | `EntityCursor` | `interactive()` widgets, at "not allowed" while they look disabled |
 | `Outline` | a focus ring, while it shows |
