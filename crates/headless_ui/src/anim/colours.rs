@@ -206,12 +206,19 @@ impl Kind for ColourTracks {
         }
     }
 
+    /// No stand-ins: a filtered clone's colours are left to the derived
+    /// layer, which needs none (`the-kit-owns-the-used-layer`, slice 4).
+    fn stand(_node: &mut EntityWorldMut) -> Result<(), Gone> {
+        Ok(())
+    }
+
     /// The clone wrote the copy's colours as the fade left the node's, at
     /// `landed`: as the fade's own. A component it left out, the node's
     /// own, is told by its value.
-    fn came_with(copy: &mut Self, _world: &World, _node: Entity, landed: Tick) -> bool {
-        copy.ours = landed;
-        true
+    fn copied(copy: crate::hold::Copied<Self>, _world: &World, _node: Entity) -> Option<Self> {
+        let mut of = copy.of;
+        of.ours = copy.landed;
+        Some(of)
     }
 }
 
