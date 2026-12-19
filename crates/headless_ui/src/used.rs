@@ -73,9 +73,10 @@ impl Plugin for UsedPlugin {
 pub(crate) struct Derive;
 
 /// Makes `C` drawn from its paint: its paint reflected, its derivation in
-/// [`Derive`].
+/// [`Derive`], and its colours left to a node as its paint is taken away.
 fn paintable<C: Paintable>(app: &mut App) {
     app.register_type::<Paint<C>>()
+        .add_observer(unpaint::<C>)
         .add_systems(Last, derive_colours::<C>.in_set(Derive));
 }
 
@@ -126,6 +127,27 @@ fn derive_colours<C: Paintable>(
                 );
             }
         }
+        used.set_changed();
+    }
+}
+
+/// Leaves a node whose paint is taken away its paint's colours, undimmed,
+/// as its own: under a fade, the fade dims them from there, and puts them
+/// back in full, instead of taking the colours as last drawn, dimmed, for
+/// the node's own.
+fn unpaint<C: Paintable>(remove: On<Remove<Paint<C>>>, mut nodes: Query<(&Paint<C>, &mut C)>) {
+    let Ok((paint, mut used)) = nodes.get_mut(remove.entity) else {
+        return;
+    };
+    let mut changed = false;
+    used.bypass_change_detection()
+        .each(Some(&paint.0), |colour, painted| {
+            if let Some(painted) = painted {
+                changed |= *colour != painted;
+                *colour = painted;
+            }
+        });
+    if changed {
         used.set_changed();
     }
 }
@@ -464,6 +486,44 @@ mod tests {
         assert!(!copy.contains::<Paint<BackgroundColor>>(), "no paint");
         assert!(!copy.contains::<BackgroundColor>(), "no colour");
         assert!(!copy.contains::<Node>(), "no node, which requires it");
+    }
+
+    /// Taking a paint away under a fade leaves the node its paint, as a
+    /// colour of its own, which the fade dims once from there: in full
+    /// once the fade is taken away. A painted sibling that keeps its paint
+    /// is the control.
+    ///
+    /// Wrong answer: the node left the colour as last drawn, dimmed, which
+    /// the fade then takes for the node's own, so dims twice and puts back
+    /// dimmed for good (ruled out by the node exactly the root's share of
+    /// the paint under the fade, and the paint in full after it): #61's
+    /// defect, which the ADR rejects.
+    #[test]
+    fn a_paint_taken_away_under_a_fade_fades_once_and_comes_back_in_full() {
+        let mut app = app();
+        let (root, node) = painted_under_a_root(&mut app, RED);
+        let kept = app
+            .world_mut()
+            .spawn((Node::default(), paint(GREEN), ChildOf(root)))
+            .id();
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(1.0, AfterFade::Stay));
+        for _ in 0..3 {
+            app.update();
+        }
+        app.world_mut()
+            .entity_mut(node)
+            .remove::<Paint<BackgroundColor>>();
+        app.update();
+        let left = drawn(&app, root).alpha();
+        assert!(0.0 < left && left < 1.0, "fading: {left}");
+        assert_eq!(drawn(&app, node), faded(RED, left), "dimmed once");
+        assert_eq!(drawn(&app, kept), faded(GREEN, left), "the control");
+        app.world_mut().entity_mut(root).remove::<FadeOut>();
+        app.update();
+        assert_eq!(drawn(&app, node), RED, "back in full");
+        assert_eq!(drawn(&app, kept), GREEN, "the control, back");
     }
 
     /// A paint is reflected, as every component of the kit's: an

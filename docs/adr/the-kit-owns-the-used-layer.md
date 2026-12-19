@@ -636,9 +636,14 @@ writes raw colours sees.
      - Two details the slice settled. A `C` that comes with the node, as
        the paint's requirement brings it or as a spawn gives it with the
        paint, is drawn over without a warning: no one wrote it over the
-       paint. Taking the paint away leaves `C` as it was last drawn, the
-       node's own from then on, which the fade then tracks as a raw
-       colour.
+       paint. Taking the paint away leaves the node the paint's colours,
+       undimmed, as its own from then on (an observer on
+       `Remove<Paint<C>>`), which a fade then dims from there and puts
+       back in full. Leaving `C` as it was last drawn would have the
+       fade take the dimmed colour for the node's own, dim it again and
+       put it back dimmed for good: #61's defect, which "Alternatives
+       considered" rejects. Pinned by
+       `a_paint_taken_away_under_a_fade_fades_once_and_comes_back_in_full`.
 2. **The outline and the ring.**
    - What it delivers: `Paint<Outline>`, `derive_outlines` in
      `BeforeLayout`, and the outline's colour in `derive_colours`. It

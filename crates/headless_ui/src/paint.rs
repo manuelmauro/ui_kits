@@ -178,8 +178,9 @@ pub(crate) fn paint_newcomers(
 ///   the first such write on each node. `C` given
 ///   along with the paint as the node is spawned is taken for the
 ///   paint's and left unsaid.
-/// - **Taking the paint away** leaves `C` as it was last drawn, the
-///   node's own from then on.
+/// - **Taking the paint away** leaves the node its paint's colours,
+///   undimmed, as colours of its own from then on: under a fade, the fade
+///   dims them from there, and puts them back in full.
 ///
 /// The components a node can be painted in are the implementors of
 /// [`Paintable`]; the fade dims every other as it finds it, as it does a
