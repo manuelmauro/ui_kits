@@ -661,7 +661,10 @@ The limits of what a write can be seen as:
   write.
 - A copy over a node under a fade takes the copied node's colours for
   its own, and a colour component the clone leaves out, as the fade
-  left it on that node, for the one it fades from. The colours have no
+  left it on that node, for the one it fades from. A Keep clone onto a
+  node under a fade writes the colours that node lacks as the copied
+  node's fade left them, and they are recorded dimmed as the node's
+  own. Onto a node no fade holds, it writes them as the game set them. The colours have no
   stand-ins, so a clone's filter and insert mode see what the fade
   shows; `the-kit-owns-the-used-layer` removes this in its slice 4.
 - A key a game takes off a held node can't be seen, because the node has
