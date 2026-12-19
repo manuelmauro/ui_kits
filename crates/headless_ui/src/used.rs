@@ -635,6 +635,85 @@ mod tests {
         assert_eq!(found, Vec::<String>::new());
     }
 
+    /// A write to a painted colour made in `Last` after the paint is drawn
+    /// is drawn for that frame, and undone in the next, which warns of it.
+    ///
+    /// Wrong answer: a derivation that goes over only the nodes whose
+    /// paint changed (ruled out by the paint in the next frame).
+    #[test]
+    fn a_write_after_the_paint_is_drawn_is_undone_in_the_next_frame() {
+        let mut app = app();
+        single_threaded(&mut app);
+        app.init_resource::<Overwrite>()
+            .add_systems(Last, overwrite::<true>.after(UiPhase::FinalPaint));
+        let warnings = Warnings::default();
+        let node = app.world_mut().spawn((Node::default(), paint(RED))).id();
+        app.update();
+        app.insert_resource(Overwrite {
+            update: None,
+            last: Some(GREEN),
+        });
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        assert_eq!(drawn(&app, node), GREEN, "drawn for a frame");
+        app.insert_resource(Overwrite::default());
+        let next = warnings.in_a_frame(&mut app);
+        assert_eq!(drawn(&app, node), RED, "undone");
+        #[cfg(debug_assertions)]
+        assert_eq!(next.len(), 1, "{next:?}");
+        #[cfg(not(debug_assertions))]
+        assert_eq!(next, Vec::<String>::new());
+    }
+
+    /// A painted node under two fades takes the share of both, then of the
+    /// one left, then none: as a white raw node between them shows.
+    ///
+    /// Wrong answer: the nearest fade's share alone (ruled out by both
+    /// fades under way, of unlike lengths).
+    #[test]
+    fn a_painted_node_under_two_fades_takes_both_shares() {
+        let mut app = app();
+        let (root, mid) = {
+            let root = app
+                .world_mut()
+                .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+                .id();
+            let mid = app
+                .world_mut()
+                .spawn((
+                    Node::default(),
+                    BackgroundColor(Color::WHITE),
+                    ChildOf(root),
+                ))
+                .id();
+            (root, mid)
+        };
+        let node = app
+            .world_mut()
+            .spawn((Node::default(), paint(RED), ChildOf(mid)))
+            .id();
+        app.update();
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(1.0, AfterFade::Stay));
+        app.world_mut()
+            .entity_mut(mid)
+            .insert(FadeOut::new(2.0, AfterFade::Stay));
+        for _ in 0..4 {
+            app.update();
+        }
+        let (outer, both) = (drawn(&app, root).alpha(), drawn(&app, mid).alpha());
+        assert!(0.0 < both && both < outer && outer < 1.0, "{both} {outer}");
+        assert_eq!(drawn(&app, node), faded(RED, both), "both");
+        app.world_mut().entity_mut(root).remove::<FadeOut>();
+        app.update();
+        let inner = drawn(&app, mid).alpha();
+        assert!(both < inner && inner < 1.0, "{inner}");
+        assert_eq!(drawn(&app, node), faded(RED, inner), "the inner");
+        app.world_mut().entity_mut(mid).remove::<FadeOut>();
+        app.update();
+        assert_eq!(drawn(&app, node), RED, "none");
+    }
+
     /// A node warned of once is warned of again only once it has been
     /// given its paint again: what is noted of a node goes with its paint,
     /// so nothing is kept of nodes gone.
