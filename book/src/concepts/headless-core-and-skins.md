@@ -96,7 +96,9 @@ comes first, then pressed, then hovered. A control a scroll holds off
 still *looks* enabled: the scroll is only borrowing it.
 
 **`ContentInk`** is the colour a widget paints what is inside it with:
-its text, its `InkIcon`s and its `InkMark`s. The core's `ContentPainter`
+its text, its `InkIcon`s and its `InkMark`s (re-exported by the kits
+as `skin::SkinIcon`, and `skin::SkinStripe` in neon or `skin::SkinMark`
+in pastel). The core's `ContentPainter`
 walks down from the widget and colours each one, stopping at nested
 widgets (they paint their own content) and at `OwnTextColor`, which
 keeps the colour of the node it is on and everything under it.
