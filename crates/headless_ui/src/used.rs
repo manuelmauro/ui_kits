@@ -562,6 +562,41 @@ mod tests {
         assert_eq!(drawn(&app, kept), GREEN, "the control, back");
     }
 
+    /// Taking a paint away marks the colour as written only if handing
+    /// the paint's colours back changes it: off a fade it is the paint
+    /// already, and under one it was dimmed.
+    ///
+    /// Wrong answers: the colour marked as written whatever it was (ruled
+    /// out by the node off the fade), and never (by the one under it).
+    #[test]
+    fn a_paint_taken_away_marks_its_colour_only_if_it_changes() {
+        let mut app = app();
+        let (root, under) = painted_under_a_root(&mut app, RED);
+        let off = app.world_mut().spawn((Node::default(), paint(GREEN))).id();
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(1.0, AfterFade::Stay));
+        for _ in 0..3 {
+            app.update();
+        }
+        let written = |app: &mut App, node: Entity| {
+            let before = app.world_mut().increment_change_tick();
+            app.world_mut()
+                .entity_mut(node)
+                .remove::<Paint<BackgroundColor>>();
+            let now = app.world().read_change_tick();
+            let colour = app
+                .world()
+                .entity(node)
+                .get_ref::<BackgroundColor>()
+                .unwrap();
+            colour.last_changed().is_newer_than(before, now)
+        };
+        assert!(!written(&mut app, off), "off the fade: no change");
+        assert!(written(&mut app, under), "under the fade: undimmed");
+        assert_eq!(drawn(&app, under), RED);
+    }
+
     /// A paint put on a node whose own colour the kit wrote just before,
     /// the fade dimming it, or putting it back as the fade went, is drawn
     /// and nothing is warned of: no one wrote over a paint. Over a whole
