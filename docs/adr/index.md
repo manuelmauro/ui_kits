@@ -12,6 +12,7 @@ okf_version: "0.2"
 * [Order the kits' systems by phases](order-the-kits-systems-by-phases.md) - One public UiPhase set enum in headless_ui, configured once, files every kit system into one phase of the frame, from reading input to the fades' final paint; the kits order phases, not pairs of systems.
 * [Popups are roots under their owner](popups-are-roots-under-their-owner.md) - A popup layer stays a UI root of its own, tied to its owner by PopupOf, and what headless_ui applies to all under a node (a fade, a focus-within ring) follows PopupOf as it follows ChildOf. A root popup's UiTargetCamera is the kit's, kept to its owner's camera over any the game writes, as a child is drawn by its parent's.
 * [Kits share a headless core](shared-headless-core.md) - Split the repository into a workspace: headless_ui holds all behaviour that does not depend on a look, and neon_ui and pastel_ui are looks drawn over it.
+* [The kit owns the used layer](the-kit-owns-the-used-layer.md) - Games colour nodes through components the kit defines (a widget's Skin, a node's Paint<C>), and the kit alone writes Bevy's colour components and Outline, worked out from paint, focus ring and fade in BeforeLayout and FinalPaint. The hold model then keeps only what has to reach nodes the kit doesn't paint, or what Bevy writes itself: keys, locks, taps, picking, the cursor and the screen readers' hidden flag.
 
 ## Accepted
 
