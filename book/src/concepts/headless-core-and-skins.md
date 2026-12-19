@@ -120,9 +120,9 @@ them. Then, in each frame, the kit:
 
 And it keeps `FocusRing` and `OverscrollGlow` in step with its palette,
 as above. A third kit would follow the same steps. headless_ui's README
-lists them, and
-[Building a kit on headless_ui](../guides/building-a-kit.md) will walk
-through them.
+lists them, and a guide that walks through them,
+[Building a kit on headless_ui](../contributing/planned-pages.md#building-a-kit-on-headless_ui),
+is planned.
 
 ## Skins follow the palette
 

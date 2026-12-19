@@ -161,8 +161,12 @@ paint, so there is no layer for it to own there.
 
 ## Next steps
 
-- [Fades and inert subtrees](fades.md): everything a fade does.
-- [Taps, drags and drag areas](drag-areas.md): which controls a drag area
-  holds off, and when.
+- `FadeOut`'s API docs: everything a fade does, until
+  [Fades and inert subtrees](../contributing/planned-pages.md#fades-and-inert-subtrees)
+  is written.
+- The [drag-areas ADR](https://github.com/manuelmauro/ui_kits/blob/main/docs/adr/follow-one-finger-per-drag-area.md):
+  which controls a drag area holds off, and when, until
+  [Taps, drags and drag areas](../contributing/planned-pages.md#taps-drags-and-drag-areas)
+  is written.
 - The full model, with every edge case:
   [Hold back what others write](https://github.com/manuelmauro/ui_kits/blob/main/docs/adr/hold-back-what-others-write.md).

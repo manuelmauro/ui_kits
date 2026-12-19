@@ -33,8 +33,9 @@ In the order they run in a frame:
 | `AfterLayout` | `PostUpdate` | After layout and Bevy's post-layout work, before the accessibility tree is built. Only what is drawn or read by screen readers is written here: pattern layers are fitted to their nodes, and nodes held hidden from screen readers stay hidden. |
 | `FinalPaint` | `Last` | The holds that must have the last word: focus rings are held back from writes made after layout, and the fades hold `Pickable` again. Then the fades dim what the frame draws, however late in the frame it was coloured. |
 
-[`UiPhase`](../reference/ui-phase.md) in the reference lists the Bevy
-sets each phase is ordered against.
+`UiPhase`'s API docs give the Bevy sets each phase is ordered against.
+A [reference page](../contributing/planned-pages.md#uiphase) for them is
+planned.
 
 ## Where your systems go
 

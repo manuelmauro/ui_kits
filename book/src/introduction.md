@@ -36,9 +36,9 @@ decided for you:
   the kits' tests hold them to it.
 
 If you want only the behaviour and plan to draw your own look,
-headless_ui works on its own, and the
-[guide to building a kit](guides/building-a-kit.md) covers what a look
-has to do.
+headless_ui works on its own. Its README lists what a look has to do,
+and a [guide to building a kit](contributing/planned-pages.md#building-a-kit-on-headless_ui)
+is planned.
 
 The kits aren't on crates.io yet. Games depend on them by git revision
 until their API settles, so expect breaking changes between revisions.
@@ -74,6 +74,8 @@ until their API settles, so expect breaking changes between revisions.
 - **[Decisions](decisions/index.md)** points to the architecture decision
   records that explain why things are the way they are.
 
-Pages marked **Planned** are stubs. Each one says what it will cover.
+The book is being written. Pages that aren't written yet are greyed out
+in the sidebar, and [Planned pages](contributing/planned-pages.md) says
+what each will cover.
 
 [Bevy]: https://bevy.org

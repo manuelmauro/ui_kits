@@ -129,5 +129,6 @@ neon.
   what a control is made of, and why both kits behave alike.
 - [The frame schedule](../concepts/frame-schedule.md): where to put the
   systems that change these widgets from code.
-- [Adding a kit to a game](adding-a-kit.md): fonts, palettes and the
-  plugin group in a real game.
+- Adding a kit to a game (planned, see
+  [its plan](../contributing/planned-pages.md#adding-a-kit-to-a-game)):
+  fonts, palettes and the plugin group in a real game.
