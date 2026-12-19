@@ -57,7 +57,7 @@ names, the same mobile-first tokens. Only the look differs.
 ## Use
 
 ```rust
-use bevy::prelude::*;
+use bevy::{prelude::*, ui_widgets::Activate};
 use pastel_ui::{
     PastelUiPlugins,
     containers::{heading, rule, screen_root, tape},
