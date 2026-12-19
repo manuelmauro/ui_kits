@@ -93,6 +93,12 @@ hold::holder!(Ringed, Outline, kit);
 /// readers' hidden flag has.
 impl Holdable for Outline {
     const HELD: HeldAs<Self> = HeldAs::at(|world| world.resource::<FocusRing>().outline());
+
+    /// No stand-in: the outline leaves the hold for the derived layer,
+    /// which needs none (`the-kit-owns-the-used-layer`, slice 2). Until
+    /// then a filtered clone of a ringed widget copies its outline as the
+    /// hold leaves it, as the ADR accepts.
+    const STANDS: bool = false;
 }
 
 /// The systems in [`UiPhase::FocusRings`] that let go of focus that can't

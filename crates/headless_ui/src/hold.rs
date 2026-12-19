@@ -114,6 +114,11 @@ pub(crate) trait Holdable: Component<Mutability = Mutable> + Clone {
     /// How a node held has it.
     const HELD: HeldAs<Self>;
 
+    /// Whether a node that, as the game set it, has one has its stand-in
+    /// ([`Own`]), so that a clone's filter and insert mode decide on what
+    /// the hold hides as on the game's.
+    const STANDS: bool = true;
+
     /// Called once the last holder has put one back on `node`.
     fn put_back(_node: &mut EntityWorldMut) {}
 
@@ -1393,7 +1398,9 @@ impl<T: Holdable> Kind for Whole<T> {
             }
             HeldAs::Off => {}
         }
-        Own::<T>::watch(app);
+        if T::STANDS {
+            Own::<T>::watch(app);
+        }
     }
 
     const STANDS_UNHELD: bool = true;
@@ -1405,6 +1412,9 @@ impl<T: Holdable> Kind for Whole<T> {
     /// held, and taken off again: a stand-in goes on only beside what it
     /// stands for.
     fn stand(node: &mut EntityWorldMut) -> Result<(), Gone> {
+        if !T::STANDS {
+            return Ok(());
+        }
         let Some(held) = node.get::<Held<T>>().and_then(Record::held) else {
             let has = node.contains::<T>();
             return Own::<T>::put(node, has);
@@ -1603,8 +1613,8 @@ type Own<T> = Stand<Whole<T>, T>;
 ///   with it: the part's stand-in, which the node lacks too, comes with
 ///   it, and lands the copy over that record ([`land_over`]).
 ///
-/// The fade's colours have none: they leave the hold for a layer the kit
-/// derives (`the-kit-owns-the-used-layer`, slice 4).
+/// The fade's colours and the focus ring's outline have none: they leave
+/// the hold for a layer the kit derives (`the-kit-owns-the-used-layer`).
 ///
 /// It requires `P`, so a deny of `P`, which denies what requires it too,
 /// denies it; `InsertMode::Keep` skips it onto a node that has one, as it
@@ -1935,9 +1945,10 @@ pub(crate) fn hold_back<T: Holdable + PartialEq>(
         // No one reads a record's change: only the component's is marked.
         let record = record.bypass_change_detection();
         record.hold_back(&mut found);
-        if record
-            .held()
-            .is_some_and(|held| held.without.is_some() != stands)
+        if T::STANDS
+            && record
+                .held()
+                .is_some_and(|held| held.without.is_some() != stands)
         {
             commands.queue(move |world: &mut World| restand::<Whole<T>>(world, entity));
         }
