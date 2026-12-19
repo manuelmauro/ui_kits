@@ -20,6 +20,11 @@ Accepted. It supersedes the colour and outline parts of
 `order-the-kits-systems-by-phases` do (`BeforeLayout`, `FinalPaint`).
 Both of those stay as they are until the slices below land.
 
+Slice 1 has landed: `Paint<BackgroundColor>`, its derivation in
+`FinalPaint` (`headless_ui::used`), and neon's skins painting their fill.
+What it found is written into the slice, into settled question 7 and
+into the benchmarks below.
+
 ## Context
 
 ### What the hold model costs
@@ -212,9 +217,13 @@ that already holds `ContentInk`. It holds the value of the Bevy component
 the 15 components the fade handles today, which are the components
 listed under `Painted` in `anim/colours.rs:527-548`.
 
-- **`Paint<C>` brings `C`.** Slice 1 checks whether Bevy's derive can
-  express a requirement on a type parameter. If it can't, `Paint<C>`'s
-  `on_add` hook inserts `C` instead.
+- **`Paint<C>` brings `C`.** It requires `C` through its type parameter
+  (`#[require(C)]`), which Bevy's derive can express (settled question
+  7).
+- **Only what is derived can be painted.** `C` is bound by a sealed
+  trait, `paint::Paintable`, implemented for each component as its slice
+  derives it: after slice 1, `BackgroundColor` alone. A `Paint<TextColor>`
+  doesn't compile until slice 3, rather than being accepted and ignored.
 - **The image tint.** For the `ImageNode` tint, the paint is the tint
   alone. A whole `ImageNode` would copy the handle, and a write to it makes
   Bevy measure the image again (#45 item 5). The type is decided in
@@ -342,8 +351,8 @@ components it ended up with.
 
 ### Which phase works it out
 
-The derivation is one module in headless_ui (named in slice 1). It has
-two systems, one owner per field:
+The derivation is one module in headless_ui, `used` (crate-private). It
+has two systems, one owner per field:
 
 | System | Phase | Owns | Why there |
 |---|---|---|---|
@@ -356,6 +365,13 @@ two systems, one owner per field:
 - nodes whose `Paint<C>` or `C` changed;
 - nodes that came out from under a fade;
 - the indicators, when the ring or `FocusRing` changed.
+
+`derive_colours` runs before the fade's own system in `FinalPaint`
+(`anim::fade`). A node no fade covers any more is still marked `Faded`
+then, since the fade lets go of it only as it runs. So the derivation
+goes over it with the other faded nodes, finds no fade around it, and
+draws it in its paint, in the frame the fade is taken away or the node
+moved out. It needs no list of the nodes that came out.
 
 **Moved out of the derivation:**
 
@@ -544,10 +560,21 @@ accepted:
    colour**, dimmed or ringed, as a raw colour. This is documented
    behaviour, not a defect: the clone was told to copy the used value
    and not the specified one.
-7. **Whether `Paint<C>` can require `C` through its type parameter** is
-   checked first in slice 1. If Bevy can't, a hook inserts `C`, and the
-   consequence (denying `C` then no longer denies the paint) is written
-   here when slice 1 lands.
+7. **`Paint<C>` requires `C` through its type parameter**, as slice 1
+   checked in bevy_ecs 0.20.1's source and pinned in tests. The derive
+   emits `required_components.register_required::<C>(<C as
+   Default>::default)` for `#[require(C)]`
+   (`bevy_ecs_macro_logic-0.20.1/src/component.rs:276-289`), inside the
+   generic `impl<C: …> Component for Paint<C>` (`:360-369`), so each
+   `Paint<C>` registers its own `C`. No hook is needed. So a clone that
+   denies `C` denies the paint too, as `deny` adds what requires a denied
+   component (`filter_deny`, `entity/clone_entities.rs:1157-1163`). Pinned
+   by `used::tests::a_paint_brings_its_colour` and
+   `a_clone_that_denies_the_colour_copies_no_paint`. One more thing the
+   source shows: Bevy's `Node` requires `BackgroundColor` and
+   `BorderColor` (`bevy_ui-0.20.1/src/ui_node.rs:463-477`), so on a UI
+   node, denying either denies the `Node` as well. For those two, the
+   paint's requirement matters only on an entity that is not a node.
 
 ### Migration, in vertical slices
 
@@ -583,6 +610,35 @@ writes raw colours sees.
        still finds no change.
    - What a game sees: nothing, unless it writes `BackgroundColor` on a
      skinned widget, which the skin already overwrote.
+   - **What landed.**
+     - `paint::Paint<C>` and the sealed `paint::Paintable`, for
+       `BackgroundColor`; `used::derive_colours::<BackgroundColor>`,
+       before `anim::fade` in `FinalPaint`; the fade's `Painted` leaves a
+       background out where the node has its paint; neon's `skinned`
+       spawns `Paint<BackgroundColor>` and `animate_skins` writes it.
+     - The red tests, in `headless_ui/src/used.rs` unless named:
+       `a_paint_brings_its_colour`,
+       `a_painted_node_fades_from_its_paint_and_comes_back`,
+       `a_paint_written_under_a_fade_fades_from_the_new_value`,
+       `a_raw_coloured_node_still_fades_beside_a_painted_one`,
+       `a_write_to_a_painted_colour_is_undone_in_its_frame` (its debug
+       warning too), `a_clone_copies_the_paint_and_draws_its_own_colour`
+       (the copy of a faded painted node, outside the fade, drawn in
+       full), `a_clone_that_denies_the_colour_copies_no_paint`, and
+       neon's `skin_motion::a_skin_paints_its_fill_and_the_kit_draws_it`
+       (one writer of a skinned fill's `BackgroundColor`).
+       `phases::every_kit_system_is_in_one_phase` now also looks for
+       `derive_colours`, and `a_settled_screen_writes_nothing` still
+       finds no change.
+     - One count changed: as a neon button eases, each frame writes its
+       `Paint<BackgroundColor>` as well as its `BackgroundColor`
+       (`counts::a_press_repaints_only_its_button_from_the_frame_it_lands`).
+     - Two details the slice settled. A `C` that comes with the node, as
+       the paint's requirement brings it or as a spawn gives it with the
+       paint, is drawn over without a warning: no one wrote it over the
+       paint. Taking the paint away leaves `C` as it was last drawn, the
+       node's own from then on, which the fade then tracks as a raw
+       colour.
 2. **The outline and the ring.**
    - What it delivers: `Paint<Outline>`, `derive_outlines` in
      `BeforeLayout`, and the outline's colour in `derive_colours`. It
@@ -640,6 +696,32 @@ alternating rounds from separate builds:
 This ADR claims no speed-up. Fewer records and observers, but one more
 component per coloured node and a per-frame change check, could come
 out either way. The numbers decide.
+
+**Slice 1's run** (base `origin/main` 11fe5b5 against slice 1's head:
+three alternating rounds, separate builds, binaries checked to differ;
+`just bench`'s `frames`, Criterion medians in µs). The machine was not
+quiet: Spotlight and XProtect each held a core through rounds 2 and 3,
+and the means of three moved by up to 30% from round to round. The
+least of three is the steadier reading:
+
+| Bench | Base, least of three | Head, least of three | Change |
+|---|---|---|---|
+| `idle/neon/tea_party` | 22.4 | 21.4 | -4% |
+| `idle/pastel/tea_party` | 31.6 | 31.8 | +1% |
+| `fading/neon/100` | 105.7 | 107.8 | +2% |
+| `fading/pastel/100` | 132.8 | 132.2 | 0% |
+| `easing/pastel/100` | 106.5 | 106.0 | 0% |
+| `screen_appears/neon` | 269.0 | 261.8 | -3% |
+| `screen_appears/pastel` | 650.5 | 526.6 | (noise) |
+
+- **Idle frames are not slower**, neon's included, where every skinned
+  widget has a paint and so a change check each frame. So the write
+  check stays in release builds, and settled question 2's fallback is
+  not taken.
+- **The derivation's cost under a fade is within the noise of this run**
+  (`fading/neon/100`, +2%). pastel's skins paint nothing yet, so its
+  rows are a control. A quieter run is due with slice 4, which removes
+  `ColourTracks`.
 
 ## Consequences
 
