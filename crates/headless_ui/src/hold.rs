@@ -391,15 +391,6 @@ pub(crate) trait Kind: Clone + Send + Sync + 'static {
     /// none of it, so the node is as the clone left it.
     fn copied(copy: Copied<Self>, world: &World, node: Entity) -> Option<Self>;
 
-    /// Called as a copy lands on `node`, before [`Kind::copied`]: what is
-    /// to be done to the copy there and then, in place (the fade's
-    /// colours, as the clone wrote them, are made the node's fade's). From
-    /// the record's `on_insert` hook, which runs before any `Insert`
-    /// observer of the clone, though after the `Add` observers of what it
-    /// newly put on the node; or, where the clone kept the node's own
-    /// record, at the command flush it makes ([`land_over`]).
-    fn landing(_copy: &mut Copied<Self>, _world: &mut DeferredWorld, _node: Entity) {}
-
     /// Puts the stand-ins of what a record of this kind keeps on `node`
     /// ([`Stand`]), or takes them off, as the node is now: [`Gone`] if
     /// that left the node despawned.
@@ -771,7 +762,7 @@ fn land_over<K: Kind>(world: &mut World, copy: Entity) -> Result<(), Gone> {
     let Some(Pending {
         node,
         moving,
-        mut copied,
+        copied,
     }) = copies.0.remove(&copy)
     else {
         return Ok(());
@@ -785,7 +776,6 @@ fn land_over<K: Kind>(world: &mut World, copy: Entity) -> Result<(), Gone> {
     if !node.get::<Record<K>>().is_some_and(Record::holding) {
         return Ok(());
     }
-    node.world_scope(|world| K::landing(&mut copied, &mut world.into(), copy));
     let Some(kept) = K::copied(copied, node.world(), copy) else {
         return Ok(());
     };
@@ -864,10 +854,7 @@ fn queue_copy_now<K: Kind>(world: &mut DeferredWorld, entity: Entity) {
 /// copy is written over ([`settle`]). Copied over a record of the node's
 /// own, kept aside as it was written over ([`orphaned`]), it takes that
 /// record's holders, which are still on the node. A holder's hook, which
-/// runs before, counts itself in it already ([`count`]). What is to be
-/// done to the copy as it lands is done here ([`Kind::landing`]), before
-/// any `Insert` observer of the clone sees it, though after the `Add`
-/// observers of what it newly put on the node.
+/// runs before, counts itself in it already ([`count`]).
 fn landed<K: Kind>(mut world: DeferredWorld, context: HookContext) {
     let entity = context.entity;
     let Some(landed) = world
@@ -887,7 +874,6 @@ fn landed<K: Kind>(mut world: DeferredWorld, context: HookContext) {
         .expect("a copy's record lands after what it keeps is read");
     debug_assert!(copy.wrote_record, "a record lands where the clone wrote it");
     copy.landed = landed;
-    K::landing(&mut copy, &mut world, entity);
     let orphan = take_orphan::<K>(&mut world, entity);
     let mut record = world
         .get_mut::<Record<K>>(entity)
@@ -1610,12 +1596,15 @@ type Own<T> = Stand<Whole<T>, T>;
 ///   the filter can't see the game's: its stand-in, on a node that would
 ///   have it, is the one thing of the kit's it decides on as on that
 ///   component ([`Own`]).
-/// - Where the hold leaves a part on the node, but Bevy's
-///   `InsertMode::Keep` keeps the record of a held node it lands on (a
-///   fade's), the clone writes, of the parts the node lacks, what the
-///   copied node shows held, and no record of the kit's lands with them:
-///   the stand-in of each part, which the node lacks too, comes with it,
-///   and lands the copy over that record ([`land_over`]).
+/// - Where the hold leaves a part on the node (an accessibility node held
+///   hidden), but Bevy's `InsertMode::Keep` keeps the record of a held
+///   node it lands on, the clone writes the part, if the node lacks it,
+///   as the copied node shows it held, and no record of the kit's lands
+///   with it: the part's stand-in, which the node lacks too, comes with
+///   it, and lands the copy over that record ([`land_over`]).
+///
+/// The fade's colours have none: they leave the hold for a layer the kit
+/// derives (`the-kit-owns-the-used-layer`, slice 4).
 ///
 /// It requires `P`, so a deny of `P`, which denies what requires it too,
 /// denies it; `InsertMode::Keep` skips it onto a node that has one, as it
