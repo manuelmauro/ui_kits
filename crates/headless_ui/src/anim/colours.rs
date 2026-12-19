@@ -14,7 +14,7 @@ use bevy::{
 };
 
 use crate::{
-    hold::{Copied, Gone, Held, Kind, Record, Thing},
+    hold::{Gone, Held, Kind, Record, Thing},
     redraw::{ImageRedraw, ImageRedrawItem},
 };
 
@@ -215,7 +215,7 @@ impl Kind for ColourTracks {
     /// The clone wrote the copy's colours as the fade left the node's, at
     /// `landed`: as the fade's own. A component it left out, the node's
     /// own, is told by its value.
-    fn copied(copy: Copied<Self>, _world: &World, _node: Entity) -> Option<Self> {
+    fn copied(copy: crate::hold::Copied<Self>, _world: &World, _node: Entity) -> Option<Self> {
         let mut of = copy.of;
         of.ours = copy.landed;
         Some(of)
