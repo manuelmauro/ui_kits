@@ -156,60 +156,192 @@ pub(crate) fn paint_newcomers(
 /// dims it: the specified value, which the game (or a kit's look) writes.
 /// The kit alone writes the node's `C`, the used value, worked out from
 /// the paint and the fades around the node in
-/// [`UiPhase::FinalPaint`](crate::schedule::UiPhase::FinalPaint): the
-/// paint as it is, or, under a fade, each of its colours with the share
-/// of its alpha the fades leave it. Nothing is kept of what the node had,
-/// so a copy, a move or a despawn leaves the kit nothing to put back.
+/// [`UiPhase::FinalPaint`](crate::schedule::UiPhase::FinalPaint): each
+/// colour of the paint, with the share of its alpha the fades leave it
+/// (all of it with no fade). Only the colours are written, and `C` is
+/// marked as changed only if one of them changes. Nothing is kept of what
+/// the node had, so a copy, a move or a despawn leaves the kit nothing to
+/// put back.
 ///
 /// It requires `C`, so a node given a paint has its colour component, and
-/// a clone that denies `C` denies the paint too (Bevy's `deny` denies
-/// what requires what it denies). A clone that denies the paint but copies
-/// `C` copies the colour as it was drawn, dimmed or not, as a colour of
-/// the copy's own.
+/// a clone that denies `C` denies the paint too, as Bevy's `deny` by
+/// default denies what requires what it denies (a clone made
+/// `without_required_by_components` copies the paint, which draws the
+/// copy). A clone that denies the paint but copies `C` copies the colour
+/// as it was drawn, dimmed or not, as a colour of the copy's own.
 ///
 /// - **Write the paint, not `C`.** A write to `C` on a painted node is
-///   undone: one made before `FinalPaint`, wherever, in the same frame, so
-///   it is never drawn; one made after it in `Last`, in the next. A debug
-///   build warns of the first such write on each node. `C` given along
-///   with the paint as the node is spawned is taken for the paint's and
-///   left unsaid.
+///   undone: one made in the same frame before `FinalPaint` (by a system
+///   ordered before it, in `Last`) is never drawn; one made after it is
+///   drawn for that frame and undone in the next. A debug build warns of
+///   the first such write on each node. `C` given
+///   along with the paint as the node is spawned is taken for the
+///   paint's and left unsaid.
 /// - **Taking the paint away** leaves `C` as it was last drawn, the
 ///   node's own from then on.
 ///
-/// Only [`BackgroundColor`] is painted so far: the fade dims every other
-/// colour component as it finds it, as it does a `BackgroundColor` a node
-/// has without its paint.
+/// The components a node can be painted in are the implementors of
+/// [`Paintable`]; the fade dims every other as it finds it, as it does a
+/// paintable component a node has without its paint.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
 #[require(C)]
 pub struct Paint<C: Paintable>(pub C);
 
 /// A colour component a node can be given as a [`Paint`], whose used
-/// value the kit works out from it.
+/// value the kit works out from it. Implemented for each component the
+/// kit derives, and for no other, so that a paint the kit would ignore
+/// doesn't compile.
 pub trait Paintable:
-    Component<Mutability = Mutable> + Clone + Default + PartialEq + sealed::Dim
+    Component<Mutability = Mutable> + Clone + Default + PartialEq + std::fmt::Debug + sealed::Colours
 {
 }
 
-impl Paintable for BackgroundColor {}
-
-/// How the kit dims a paint, kept out of reach so that only the
-/// components it derives are paintable.
+/// The colours Bevy's UI draws a component in, kept out of reach so that
+/// only the components the kit derives are paintable.
 pub(crate) mod sealed {
-    use bevy::prelude::*;
+    use bevy::{
+        ecs::component::Mutable,
+        prelude::*,
+        text::{StrikethroughColor, TextCursorStyle, UnderlineColor},
+    };
 
-    pub trait Dim {
-        /// The component's name, for the warning of a write to it.
-        const NAME: &'static str;
-
-        /// The component with `left` of the alpha of each of its colours.
-        fn dimmed(&self, left: f32) -> Self;
+    /// `colour` with `left` of its alpha.
+    pub(crate) fn dim(colour: Color, left: f32) -> Color {
+        colour.with_alpha(colour.alpha() * left)
     }
 
-    impl Dim for BackgroundColor {
-        const NAME: &'static str = "BackgroundColor";
+    /// The colours Bevy's UI draws from a component, and nothing else of
+    /// it: one description of them, which the fade dims and the kit draws
+    /// a paint's into.
+    pub trait Colours: Component<Mutability = Mutable> {
+        /// Hands each of them to `draw`, in an order that holds while the
+        /// component keeps its shape, with the colour in the same place of
+        /// `paint`, if it is given and has one there.
+        fn each(&mut self, paint: Option<&Self>, draw: impl FnMut(&mut Color, Option<Color>));
+    }
 
-        fn dimmed(&self, left: f32) -> Self {
-            BackgroundColor(self.0.with_alpha(self.0.alpha() * left))
+    /// A component that is one colour.
+    macro_rules! one_colour {
+        ($($component:ty),+) => {$(
+            impl Colours for $component {
+                fn each(&mut self, paint: Option<&Self>, mut draw: impl FnMut(&mut Color, Option<Color>)) {
+                    draw(&mut self.0, paint.map(|p| p.0));
+                }
+            }
+        )+};
+    }
+
+    one_colour!(
+        BackgroundColor,
+        OuterColor,
+        TextColor,
+        TextBackgroundColor,
+        StrikethroughColor,
+        UnderlineColor
+    );
+
+    impl Colours for BorderColor {
+        fn each(&mut self, paint: Option<&Self>, mut draw: impl FnMut(&mut Color, Option<Color>)) {
+            draw(&mut self.top, paint.map(|p| p.top));
+            draw(&mut self.right, paint.map(|p| p.right));
+            draw(&mut self.bottom, paint.map(|p| p.bottom));
+            draw(&mut self.left, paint.map(|p| p.left));
+        }
+    }
+
+    impl Colours for Outline {
+        fn each(&mut self, paint: Option<&Self>, mut draw: impl FnMut(&mut Color, Option<Color>)) {
+            draw(&mut self.color, paint.map(|p| p.color));
+        }
+    }
+
+    impl Colours for TextShadow {
+        fn each(&mut self, paint: Option<&Self>, mut draw: impl FnMut(&mut Color, Option<Color>)) {
+            draw(&mut self.color, paint.map(|p| p.color));
+        }
+    }
+
+    impl Colours for InlineImage {
+        fn each(&mut self, paint: Option<&Self>, mut draw: impl FnMut(&mut Color, Option<Color>)) {
+            draw(&mut self.color, paint.map(|p| p.color));
+        }
+    }
+
+    impl Colours for TextCursorStyle {
+        fn each(&mut self, paint: Option<&Self>, mut draw: impl FnMut(&mut Color, Option<Color>)) {
+            draw(&mut self.color, paint.map(|p| p.color));
+            draw(&mut self.selection_color, paint.map(|p| p.selection_color));
+            draw(
+                &mut self.unfocused_selection_color,
+                paint.map(|p| p.unfocused_selection_color),
+            );
+            if let Some(colour) = &mut self.selected_text_color {
+                draw(colour, paint.and_then(|p| p.selected_text_color));
+            }
+        }
+    }
+
+    impl Colours for BoxShadow {
+        fn each(&mut self, paint: Option<&Self>, mut draw: impl FnMut(&mut Color, Option<Color>)) {
+            for (i, shadow) in self.0.iter_mut().enumerate() {
+                draw(
+                    &mut shadow.color,
+                    paint.and_then(|p| p.0.get(i)).map(|p| p.color),
+                );
+            }
+        }
+    }
+
+    /// Each stop of each gradient, gradient after gradient, with the stop
+    /// in the same place of `paint`'s, in a gradient of the same kind.
+    fn each_stop(
+        gradients: &mut [Gradient],
+        paint: Option<&[Gradient]>,
+        mut draw: impl FnMut(&mut Color, Option<Color>),
+    ) {
+        for (i, gradient) in gradients.iter_mut().enumerate() {
+            let painted = paint.and_then(|p| p.get(i));
+            match gradient {
+                Gradient::Linear(g) => {
+                    let p = match painted {
+                        Some(Gradient::Linear(p)) => Some(&p.stops),
+                        _ => None,
+                    };
+                    for (j, stop) in g.stops.iter_mut().enumerate() {
+                        draw(&mut stop.color, p.and_then(|p| p.get(j)).map(|p| p.color));
+                    }
+                }
+                Gradient::Radial(g) => {
+                    let p = match painted {
+                        Some(Gradient::Radial(p)) => Some(&p.stops),
+                        _ => None,
+                    };
+                    for (j, stop) in g.stops.iter_mut().enumerate() {
+                        draw(&mut stop.color, p.and_then(|p| p.get(j)).map(|p| p.color));
+                    }
+                }
+                Gradient::Conic(g) => {
+                    let p = match painted {
+                        Some(Gradient::Conic(p)) => Some(&p.stops),
+                        _ => None,
+                    };
+                    for (j, stop) in g.stops.iter_mut().enumerate() {
+                        draw(&mut stop.color, p.and_then(|p| p.get(j)).map(|p| p.color));
+                    }
+                }
+            }
+        }
+    }
+
+    impl Colours for BackgroundGradient {
+        fn each(&mut self, paint: Option<&Self>, draw: impl FnMut(&mut Color, Option<Color>)) {
+            each_stop(&mut self.0, paint.map(|p| &p.0[..]), draw);
+        }
+    }
+
+    impl Colours for BorderGradient {
+        fn each(&mut self, paint: Option<&Self>, draw: impl FnMut(&mut Color, Option<Color>)) {
+            each_stop(&mut self.0, paint.map(|p| &p.0[..]), draw);
         }
     }
 }

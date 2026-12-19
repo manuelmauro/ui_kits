@@ -207,8 +207,8 @@ impl Plugin for AnimPlugin {
         // Watching what a fade holds watches the mark's hidden flag too, so
         // this plugin is enough for the mark.
         hold::watch::<Faded>(app);
-        crate::used::derive(app);
-        app.add_plugins(crate::popup::PopupPlugin)
+        // The fade leaves painted colours to the derivation.
+        app.add_plugins((crate::popup::PopupPlugin, crate::used::UsedPlugin))
             .register_type::<FadeOut>()
             .add_observer(start_fade)
             .add_observer(stop_fade)
@@ -231,10 +231,12 @@ impl Plugin for AnimPlugin {
             )
             // A `Pickable` written by someone else is held back before
             // `fade` takes a node no fade covers any more off the fade's
-            // books, so a write made along with the removal stands.
+            // books, so a write made along with the removal stands. The
+            // painted nodes are drawn before it too, as they are still
+            // marked as faded.
             .add_systems(
                 Last,
-                (hold_back::<Pickable>, fade)
+                (hold_back::<Pickable>, fade.after(crate::used::Derive))
                     .chain()
                     .in_set(UiPhase::FinalPaint),
             );
@@ -374,7 +376,7 @@ impl Fades<'_, '_> {
 /// Ringed nodes are gone over apart, so that every other node, nearly
 /// all of them, is painted as it was before rings were held (`fading/*`
 /// in the benches).
-pub(crate) fn fade(
+fn fade(
     fades: Fades,
     mut nodes: Query<(Entity, &mut Dimmed, Painted), Without<Held<Outline>>>,
     mut rings: Query<(Entity, &mut Dimmed, Painted, &mut Held<Outline>)>,

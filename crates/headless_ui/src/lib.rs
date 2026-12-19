@@ -125,6 +125,7 @@ impl Plugin for HeadlessUiPlugin {
                 ),
             )
             .add_plugins((
+                used::UsedPlugin,
                 anim::AnimPlugin,
                 headless::HeadlessPlugin,
                 focus::FocusPlugin,

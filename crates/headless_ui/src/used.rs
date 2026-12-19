@@ -1,12 +1,12 @@
 //! The used layer: the colour components Bevy draws a painted node in,
 //! worked out from its [`Paint`] and the fades around it, by the kit and
 //! no one else (the ADR *The kit owns the used layer*).
-
 //!
-//! For a node and a colour component `C` it has a [`Paint`] of, the used
-//! `C` is the paint, each colour of it with the share of its alpha the
-//! fades around the node leave it (none dimmed with no fade). Nothing
-//! the node had is read, so there is nothing to put back.
+//! For a node and a colour component `C` it has a [`Paint`] of, each
+//! colour of the used `C` is the paint's, with the share of its alpha the
+//! fades around the node leave it (all of it with no fade). Only the
+//! colours are written. Nothing the node had is read, so there is nothing
+//! to put back.
 //!
 //! The derivation runs in [`UiPhase::FinalPaint`], after everything that
 //! spawns, moves or colours nodes in `Update` and `PostUpdate`, as the
@@ -15,26 +15,67 @@
 //! changed. A node no fade covers any more is still marked as faded as it
 //! goes, before the fade lets go of it, so it is drawn in its paint in
 //! that frame.
+//!
+//! Each paintable component has a system of its own, in [`Derive`]: they
+//! write no component in common, so they run side by side.
 
 #[cfg(debug_assertions)]
 use bevy::ecs::entity::EntityHashSet;
 use bevy::prelude::*;
 
 use crate::anim::{Faded, Fades};
-use crate::paint::{Paint, Paintable};
+use crate::paint::{Paint, Paintable, sealed::dim};
 use crate::schedule::UiPhase;
 
-/// Works out the used colours of painted nodes, in each frame's
-/// [`UiPhase::FinalPaint`].
-pub(crate) fn derive(app: &mut App) {
-    // Before the fade lets go of the nodes no fade covers any more: still
-    // marked as faded, they are gone over, and drawn in their paint.
-    app.add_systems(
-        Last,
-        derive_colours::<BackgroundColor>
-            .before(crate::anim::fade)
-            .in_set(UiPhase::FinalPaint),
-    );
+/// The components the kit derives, each paintable and drawn from its
+/// paint: a component is made paintable here, by naming it, which
+/// registers its derivation with it.
+macro_rules! derived {
+    ($($component:ty),+ $(,)?) => {
+        $(impl Paintable for $component {})+
+
+        fn derive_each(app: &mut App) {
+            $(paintable::<$component>(app);)+
+        }
+    };
+}
+
+derived!(BackgroundColor);
+
+/// The derivation of every painted node's used colours, in each frame's
+/// [`UiPhase::FinalPaint`]. Part of
+/// [`HeadlessUiPlugin`](crate::HeadlessUiPlugin) and of
+/// [`AnimPlugin`](crate::anim::AnimPlugin), whose fade leaves painted
+/// colours to it: added more than once, it sets up once.
+pub(crate) struct UsedPlugin;
+
+impl Plugin for UsedPlugin {
+    fn build(&self, app: &mut App) {
+        // While a plugin builds it isn't counted as added yet, so this
+        // finds only an earlier one.
+        if app.is_plugin_added::<UsedPlugin>() {
+            return;
+        }
+        crate::schedule::add_phases(app);
+        app.configure_sets(Last, Derive.in_set(UiPhase::FinalPaint));
+        derive_each(app);
+    }
+
+    fn is_unique(&self) -> bool {
+        false
+    }
+}
+
+/// The systems that write the used colours of painted nodes, in
+/// [`UiPhase::FinalPaint`]. The fade runs after them, so a node no fade
+/// covers any more is still marked as faded as they go over it.
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Derive;
+
+/// Makes `C` drawn from its paint: its derivation in
+/// [`Derive`].
+fn paintable<C: Paintable>(app: &mut App) {
+    app.add_systems(Last, derive_colours::<C>.in_set(Derive));
 }
 
 /// The painted nodes the derivation goes over in a frame: under a fade,
@@ -48,7 +89,8 @@ type Repainted<'w, 's, C> = Query<
 >;
 
 /// Draws every painted node under a fade, and every one whose paint or
-/// `C` changed, in its paint, dimmed by the fades around it. A `C` that
+/// `C` changed, in its paint, dimmed by the fades around it: only its
+/// colours, and marked as changed only if one of them changes. A `C`
 /// someone else wrote is written over, and a debug build warns of the
 /// first such write on each node.
 fn derive_colours<C: Paintable>(
@@ -58,24 +100,32 @@ fn derive_colours<C: Paintable>(
 ) {
     for (entity, paint, mut used, faded) in &mut nodes {
         let left = if faded { fades.left(entity) } else { None };
-        let derived = match left {
-            Some(left) => paint.0.dimmed(left),
-            None => paint.0.clone(),
-        };
-        if *used == derived {
+        let left = left.unwrap_or(1.0);
+        let mut changed = false;
+        used.bypass_change_detection()
+            .each(Some(&paint.0), |colour, painted| {
+                if let Some(painted) = painted {
+                    let to = dim(painted, left);
+                    changed |= *colour != to;
+                    *colour = to;
+                }
+            });
+        if !changed {
             continue;
         }
         // Changed since this system last ran, so by someone else; a `C`
         // that came with the node was the paint's to bring.
         #[cfg(debug_assertions)]
-        if used.is_changed() && !used.is_added() && warned.insert(entity) {
-            warn!(
-                "{entity}: its {name} was written, but the kit draws it from \
-                 its Paint<{name}>: write that instead",
-                name = C::NAME,
-            );
+        {
+            if used.is_changed() && !used.is_added() && warned.insert(entity) {
+                warn!(
+                    "{entity}: its {name} was written, but the kit draws it from \
+                     its Paint<{name}>: write that instead",
+                    name = ShortName::of::<C>(),
+                );
+            }
         }
-        *used = derived;
+        used.set_changed();
     }
 }
 
