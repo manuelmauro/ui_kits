@@ -25,12 +25,13 @@ keep using Bevy's components as you normally would.
 
 The shop button sits in a `NeonScroll`. Once a finger that landed on it
 drags past `DRAG_SLOP`, the scroll holds the button off with
-`InteractionDisabled` until the drag ends. Press `L` during the drag and
-your lock is recorded. When the drag
-lets go, the button stays locked, because yours was the latest write.
-Press `L` again during a drag and the button comes back unlocked. A
-control held off this way still *looks* enabled. The scroll is only
-borrowing it.
+`InteractionDisabled` until the drag ends, so lifting the finger doesn't
+activate it. Press `L` during the drag and your lock is recorded. When
+the drag lets go, the button stays locked, because yours was the latest
+write. Press `L` once more during the next drag and the button comes
+back unlocked when that drag ends. The scroll's hold alone doesn't make
+the button look disabled: it only looks disabled if it would be locked
+without the hold.
 
 ### Holders and records
 
@@ -38,9 +39,9 @@ Two words from the code are useful here:
 
 - A **holder** is a component the kit puts on each node it holds, such
   as `grip::HeldByDragArea` on a control a drag area holds off, or the
-  fade's own holder on every node under a fade. Several holders can hold the same thing on one
-  node: a control can be at the end of a stepper's range *and* under a
-  drag.
+  fade's own holder on every node under a fade. Several holders can
+  hold the same thing on one node: a stepper key can be at the end of
+  its range *and* under a drag.
 - A **record** is kept per node for each thing held. It counts the
   holders on the node and keeps what the node would have without them.
   The node is let go only when the count reaches zero.
