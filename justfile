@@ -32,8 +32,9 @@ clippy:
 # snapshots` to see and take the change. The showcase's tests play what
 # `just bench-render` times, with no window. They build Bevy again with all
 # of its features, as `just clippy` only checks it: a long first build.
+# They also check the book's includes and links (`just book-check`).
 #
-# Run the tests of the kits, the benchmarks and the showcase
+# Run the tests of the kits, the benchmarks, the showcase and the book
 test:
     INSTA_UPDATE=no cargo test
     cargo test -p showcase
@@ -99,3 +100,17 @@ web:
 # page tall enough for the whole screen: `just screenshot neon`
 screenshot kit="pastel" out="target/web/showcase.png" height="1080": web
     scripts/screenshot.sh {{kit}} {{out}} {{height}}
+
+# Writes to target/book; needs mdBook (`cargo install mdbook`). Its
+# examples are the showcase's `book_*` examples, which `just ci` builds,
+# and `just ci` also checks its includes and links (`just book-check`),
+# so neither needs mdBook.
+#
+# Build the book
+book: book-check
+    @command -v mdbook >/dev/null || { echo "mdbook isn't installed: cargo install mdbook"; exit 1; }
+    mdbook build book
+
+# Check that every include, anchor and link in the book resolves (no mdBook needed)
+book-check:
+    cargo test -p showcase --test book
