@@ -17,6 +17,10 @@ deciders: [manuelmauro]
 
 Proposed
 
+A proposed ADR, `the-kit-owns-the-used-layer`, would supersede the colour and
+outline parts of this one: the fade's colours (`anim::ColourTracks`) and
+the focus ring's hold of `Outline` (`focus::Ringed`).
+
 ## Context
 
 Some widgets need a node they don't own to have a component their own

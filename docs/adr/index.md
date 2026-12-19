@@ -16,3 +16,4 @@ okf_version: "0.2"
 ## Accepted
 
 * [Mobile-first UI in real dp with responsive layout](mobile-first-dp-layout.md) - Author every size in density-independent pixels at UiScale 1, adapt layouts to window size classes, scale down only as a bounded fallback, and scale type with the OS text size.
+* [The kit owns the used layer](the-kit-owns-the-used-layer.md) - Games colour nodes through components the kit defines (a widget's Skin, a node's Paint<C>), and the kit alone writes Bevy's colour components and Outline, worked out from paint, focus ring and fade in BeforeLayout and FinalPaint. The hold model then keeps only what has to reach nodes the kit doesn't paint, or what Bevy writes itself: keys, locks, taps, picking, the cursor and the screen readers' hidden flag.
