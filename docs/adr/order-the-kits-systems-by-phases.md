@@ -17,9 +17,11 @@ deciders: [manuelmauro]
 
 Proposed
 
-A proposed ADR, `the-kit-owns-the-used-layer`, would supersede part of
-this one: `BeforeLayout` would derive the outline, and `FinalPaint` every
-colour, instead of holding them back.
+An accepted ADR, `the-kit-owns-the-used-layer`, supersedes part of this
+one as its slices land: `BeforeLayout` will derive the outline, and
+`FinalPaint` every colour, instead of holding them back. Since its slice
+1, `FinalPaint` draws a node's `BackgroundColor` from its
+`Paint<BackgroundColor>` (`used::derive_colours`, before the fades).
 
 ## Context
 
@@ -96,7 +98,7 @@ The phases, in the order they run:
 | `BeforeLayout` | `PostUpdate`, in `UiSystems::Layout`, before `ui_layout_system` | the last word over what layout reads that the kit holds at a value: a game's writes to a focus ring's outline are held back, and the rings restyled |
 | *Layout* | Bevy's `ui_layout_system`, in `UiSystems::Layout` | |
 | `AfterLayout` | `PostUpdate`, after `UiSystems::Layout` and `UiSystems::PostLayout`, before `AccessibilitySystems::Update` | writes only for drawing or the accessibility tree, past layout's change detection: pattern layers cut and fitted to their laid-out nodes, a node held hidden from screen readers (`a11y::hide_again`) hidden again |
-| `FinalPaint` | `Last` | focus rings held back from writes made after layout, and the fades: what a frame draws under a fade is dimmed, however late it came |
+| `FinalPaint` | `Last` | focus rings held back from writes made after layout, painted backgrounds drawn from their paint, and the fades: what a frame draws under a fade is dimmed, however late it came |
 | *Extraction* | Bevy's render extraction | |
 
 The rules every phase keeps:
