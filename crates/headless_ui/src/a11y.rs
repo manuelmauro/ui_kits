@@ -1015,4 +1015,36 @@ mod tests {
         app.update();
         assert!(!hidden(&app, other), "shown, as the game had it");
     }
+
+    /// A held node that the game takes its accessibility node off loses
+    /// the node's stand-in with it, so a held node copied over it with
+    /// `InsertMode::Keep` gives it the copied node's accessibility node as
+    /// the game set it: shown, once every holder lets go of it.
+    ///
+    /// Wrong answer: the stand-in left behind, which Keep then keeps as
+    /// the node's own, so that the clone tells the kit nothing and the
+    /// accessibility node it writes, hidden as the copied node shows it,
+    /// is taken for the node's (ruled out by shown after).
+    #[test]
+    fn a_held_node_that_loses_its_accessibility_node_loses_its_stand_in() {
+        use bevy::ecs::{bundle::InsertMode, entity::EntityCloner};
+        let mut app = layout_app(400, 800, HeadlessUiPlugin);
+        let node = app.world_mut().spawn((Node::default(), button())).id();
+        holding(&mut app, node, 0, true);
+        let other = app.world_mut().spawn((Node::default(), button())).id();
+        holding(&mut app, other, 1, true);
+        app.update();
+        app.world_mut()
+            .entity_mut(other)
+            .remove::<AccessibilityNode>();
+        app.update();
+        EntityCloner::build_opt_out(app.world_mut())
+            .insert_mode(InsertMode::Keep)
+            .clone_entity(node, other);
+        app.world_mut().flush();
+        app.update();
+        holding(&mut app, other, 1, false);
+        app.update();
+        assert!(!hidden(&app, other), "shown, as the game had it");
+    }
 }
