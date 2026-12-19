@@ -275,9 +275,14 @@ debug build says so.
   for one frame, then overwritten.
 - **In a debug build,** the first such write on each entity and component
   logs a warning. It names the entity, the component and the `Paint<C>`
-  to write instead. Release builds overwrite silently. `derive_outlines`
-  notes the outlines it wrote in the frame, in a set cleared each frame,
-  so that `derive_colours` doesn't count those writes as another's.
+  to write instead. Release builds overwrite silently. What counts as
+  another's write is a fact, not a guess: every kit system that writes
+  a painted node's `C` runs in `used::Derive` and stamps the tick it
+  drew at (`used::Drawn<C>`). A `C` changed after the last such tick,
+  and after its paint came, was written by someone else. So
+  `derive_outlines`' writes in `BeforeLayout` are the kit's, and a
+  raw colour the fade dimmed before a paint was put on is the paint's
+  to draw over.
 - **A write to a skin's `Paint<C>`** (the third case above) is not
   detected. The skin writes over it the next time the look eases. This
   is documented on `Skin`.

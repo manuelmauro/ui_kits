@@ -19,9 +19,14 @@
 //! Each paintable component has a system of its own, in [`Derive`]: they
 //! write no component in common, so they run side by side.
 
+use std::marker::PhantomData;
+
 #[cfg(debug_assertions)]
 use bevy::ecs::entity::EntityHashSet;
-use bevy::prelude::*;
+use bevy::{
+    ecs::{change_detection::Tick, system::SystemChangeTick},
+    prelude::*,
+};
 
 use crate::anim::{Faded, Fades};
 use crate::paint::{Paint, Paintable, sealed::dim};
@@ -76,8 +81,29 @@ pub(crate) struct Derive;
 /// [`Derive`], and its colours left to a node as its paint is taken away.
 fn paintable<C: Paintable>(app: &mut App) {
     app.register_type::<Paint<C>>()
+        .init_resource::<Drawn<C>>()
         .add_observer(unpaint::<C>)
         .add_systems(Last, derive_colours::<C>.in_set(Derive));
+}
+
+/// The tick the kit last drew `C` at, on any node. Every system of the
+/// kit's that writes a painted node's `C` is in [`Derive`] and stamps it
+/// as it runs (the fade leaves painted colours out), so a `C` changed
+/// since, and since its paint came, was written by someone else: that is
+/// what the derivation warns of.
+#[derive(Resource)]
+struct Drawn<C> {
+    at: Tick,
+    of: PhantomData<fn() -> C>,
+}
+
+impl<C> Default for Drawn<C> {
+    fn default() -> Self {
+        Drawn {
+            at: Tick::new(0),
+            of: PhantomData,
+        }
+    }
 }
 
 /// The painted nodes the derivation goes over in a frame: under a fade,
@@ -86,7 +112,7 @@ fn paintable<C: Paintable>(app: &mut App) {
 type Repainted<'w, 's, C> = Query<
     'w,
     's,
-    (Entity, &'static Paint<C>, &'static mut C, Has<Faded>),
+    (Entity, Ref<'static, Paint<C>>, &'static mut C, Has<Faded>),
     Or<(With<Faded>, Changed<Paint<C>>, Changed<C>)>,
 >;
 
@@ -98,6 +124,8 @@ type Repainted<'w, 's, C> = Query<
 fn derive_colours<C: Paintable>(
     mut nodes: Repainted<C>,
     fades: Fades,
+    mut drawn: ResMut<Drawn<C>>,
+    ticks: SystemChangeTick,
     #[cfg(debug_assertions)] mut warned: Local<EntityHashSet>,
 ) {
     for (entity, paint, mut used, faded) in &mut nodes {
@@ -115,11 +143,16 @@ fn derive_colours<C: Paintable>(
         if !changed {
             continue;
         }
-        // Changed since this system last ran, so by someone else; a `C`
-        // that came with the node was the paint's to bring.
+        // Written since the kit last drew it, and since its paint came:
+        // what the node had before its paint is the paint's to draw over.
         #[cfg(debug_assertions)]
         {
-            if used.is_changed() && !used.is_added() && warned.insert(entity) {
+            let since = if paint.is_added_after(drawn.at) {
+                paint.added()
+            } else {
+                drawn.at
+            };
+            if used.is_changed_after(since) && warned.insert(entity) {
                 warn!(
                     "{entity}: its {name} was written, but the kit draws it from \
                      its Paint<{name}>: write that instead",
@@ -129,6 +162,7 @@ fn derive_colours<C: Paintable>(
         }
         used.set_changed();
     }
+    drawn.at = ticks.this_run();
 }
 
 /// Leaves a node whose paint is taken away its paint's colours, undimmed,
@@ -381,12 +415,7 @@ mod tests {
     #[test]
     fn a_write_to_a_painted_colour_is_undone_in_its_frame() {
         let mut app = app();
-        // On this thread, which the warnings are listened for on.
-        for label in [Update.intern(), Last.intern()] {
-            app.edit_schedule(label, |schedule| {
-                schedule.set_executor(SingleThreadedExecutor::new());
-            });
-        }
+        single_threaded(&mut app);
         app.init_resource::<Overwrite>()
             .add_systems(Update, overwrite::<false>)
             .add_systems(Last, overwrite::<true>.before(UiPhase::FinalPaint));
@@ -526,6 +555,79 @@ mod tests {
         assert_eq!(drawn(&app, kept), GREEN, "the control, back");
     }
 
+    /// A paint put on a node whose own colour the kit wrote just before,
+    /// the fade dimming it, or putting it back as the fade went, is drawn
+    /// and nothing is warned of: no one wrote over a paint. Over a whole
+    /// fade, nothing is.
+    ///
+    /// Wrong answer: any write since the derivation last ran taken for
+    /// someone else's, so the fade's own dimming of a raw colour, made
+    /// after the derivation in the frame before, warned of (ruled out by
+    /// no warning in the frame each paint comes).
+    #[test]
+    fn a_paint_put_on_a_colour_the_fade_wrote_is_drawn_without_a_warning() {
+        let mut app = app();
+        single_threaded(&mut app);
+        let warnings = Warnings::default();
+        let (root, _) = painted_under_a_root(&mut app, GREEN);
+        let under = app
+            .world_mut()
+            .spawn((Node::default(), BackgroundColor(BLUE), ChildOf(root)))
+            .id();
+        let after = app
+            .world_mut()
+            .spawn((Node::default(), BackgroundColor(BLUE), ChildOf(root)))
+            .id();
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(1.0, AfterFade::Stay));
+        for _ in 0..3 {
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        }
+        app.world_mut().entity_mut(under).insert(paint(RED));
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new(), "under");
+        let left = drawn(&app, root).alpha();
+        assert!(0.0 < left && left < 1.0, "fading: {left}");
+        assert_eq!(drawn(&app, under), faded(RED, left));
+        app.world_mut().entity_mut(root).remove::<FadeOut>();
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        assert_eq!(drawn(&app, under), RED);
+        assert_eq!(drawn(&app, after), BLUE, "put back");
+        app.world_mut().entity_mut(after).insert(paint(RED));
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new(), "after");
+        assert_eq!(drawn(&app, after), RED);
+    }
+
+    /// A write to a node's colour after its paint came, in the frame it
+    /// came, is someone else's over the paint: undone, and warned of.
+    ///
+    /// Wrong answer: every write in the frame a paint comes taken for one
+    /// made before it (ruled out by the warning).
+    #[test]
+    fn a_write_after_the_paint_came_in_its_frame_is_warned_of() {
+        let mut app = app();
+        single_threaded(&mut app);
+        app.init_resource::<Overwrite>()
+            .add_systems(Update, overwrite::<false>);
+        let warnings = Warnings::default();
+        let node = app
+            .world_mut()
+            .spawn((Node::default(), BackgroundColor(BLUE)))
+            .id();
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        app.world_mut().entity_mut(node).insert(paint(RED));
+        app.insert_resource(Overwrite {
+            update: Some(GREEN),
+            last: None,
+        });
+        let found = warnings.in_a_frame(&mut app);
+        assert_eq!(drawn(&app, node), RED, "undone");
+        #[cfg(debug_assertions)]
+        assert_eq!(found.len(), 1, "{found:?}");
+        #[cfg(not(debug_assertions))]
+        assert_eq!(found, Vec::<String>::new());
+    }
+
     /// A paint is reflected, as every component of the kit's: an
     /// inspector or a scene sees what a node is painted, not only what it
     /// is drawn in.
@@ -537,5 +639,15 @@ mod tests {
             .get(std::any::TypeId::of::<Paint<BackgroundColor>>())
             .expect("registered");
         assert!(paint.data::<ReflectComponent>().is_some());
+    }
+
+    /// Runs `Update` and `Last` on this thread, which the warnings are
+    /// listened for on.
+    fn single_threaded(app: &mut App) {
+        for label in [Update.intern(), Last.intern()] {
+            app.edit_schedule(label, |schedule| {
+                schedule.set_executor(SingleThreadedExecutor::new());
+            });
+        }
     }
 }
