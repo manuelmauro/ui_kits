@@ -81,13 +81,17 @@ There are four things to notice:
   for it to that button. `@skin: skin::ROW_ACCENT` dresses the button in
   one of the kit's skins.
 
-Sizes are in dp. `px(56)` is 56 dp on every screen, and the kit already
-holds every control to at least 48 dp in both directions (`TARGET_MIN`).
+Sizes are in dp, and they come from the kit's tokens rather than bare
+numbers: the buttons are `theme::TARGET_COMFORT` (56 dp) tall, a
+comfortable target for primary actions, and the rows are
+`theme::SP_LG` (16 dp) apart. The kit already holds every control to at
+least 48 dp in both directions (`TARGET_MIN`).
 
 ## The same screen in pastel
 
 Swap the crate, the plugin group, the clear colour and a few containers.
-The controls, their parts and their events stay the same:
+The controls change name, but their props, parts and events stay the
+same:
 
 ```rust,ignore
 {{#include ../../../crates/showcase/examples/book_pastel.rs:imports}}
@@ -104,8 +108,10 @@ The controls, their parts and their events stay the same:
 A `paper()` covers the window with the page, and a `card()` replaces
 neon's `panel()`. Titles are written in a face of the kit's
 (`theme::flourish`, the copperplate), and the forward skin is
-`skin::BUTTON_FORWARD`. The `Stepper` part, the `Activate` observers
-and the two self-update observers are exactly as they were in neon.
+`skin::BUTTON_FORWARD`. pastel writes its labels in sentence case where
+neon writes capitals. The props, the `Stepper` part, the `Activate`
+observers and the two self-update observers are exactly as they were in
+neon.
 
 ## Recap
 

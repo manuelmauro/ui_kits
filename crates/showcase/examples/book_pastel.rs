@@ -15,7 +15,7 @@ use bevy::{
 };
 use pastel_ui::{
     PastelUiPlugins,
-    containers::{heading, screen_root},
+    containers::screen_root,
     controls::{PastelCheckbox, PastelStepper, PastelTextButton},
     headless::{Stepper, stepper_self_update},
     skin,
@@ -44,7 +44,7 @@ fn setup(mut commands: Commands) {
             @screen_root()
             Node {
                 padding: UiRect::all(px(20)),
-                row_gap: px(16),
+                row_gap: theme::SP_LG,
                 align_items: AlignItems::Center,
                 justify_content: JustifyContent::Center,
             }
@@ -53,21 +53,21 @@ fn setup(mut commands: Commands) {
                 --
                 @theme::card()
                 Children [
-                    @heading("Settings", theme::FONT_2XL, Tint::POINTER_WASH)
-                    --
                     @PastelCheckbox { @label: "Music", @checked: true }
                     --
-                    @PastelStepper
+                    @PastelStepper { @suffix: " lives" }
                     Stepper { value: 3, min: 1, max: 5 }
                 ]
                 --
                 @PastelTextButton { @label: "Resume", @skin: skin::BUTTON_FORWARD }
                 on(|_: On<Activate>| info!("resume"))
+                Node { height: px(theme::TARGET_COMFORT) }
                 --
                 @PastelTextButton { @label: "Quit" }
                 on(|_: On<Activate>, mut exit: MessageWriter<AppExit>| {
                     exit.write(AppExit::Success);
                 })
+                Node { height: px(theme::TARGET_COMFORT) }
             ]
         ]
     });

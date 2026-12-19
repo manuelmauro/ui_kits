@@ -44,7 +44,7 @@ fn setup(mut commands: Commands) {
         @screen_root()
         Node {
             padding: UiRect::all(px(20)),
-            row_gap: px(16),
+            row_gap: theme::SP_LG,
             align_items: AlignItems::Center,
             justify_content: JustifyContent::Center,
         }
@@ -61,13 +61,13 @@ fn setup(mut commands: Commands) {
             --
             @NeonTextButton { @label: "RESUME", @skin: skin::ROW_ACCENT }
             on(|_: On<Activate>| info!("resume"))
-            Node { height: px(56) }
+            Node { height: px(theme::TARGET_COMFORT) }
             --
             @NeonTextButton { @label: "QUIT" }
             on(|_: On<Activate>, mut exit: MessageWriter<AppExit>| {
                 exit.write(AppExit::Success);
             })
-            Node { height: px(56) }
+            Node { height: px(theme::TARGET_COMFORT) }
         ]
     });
 }

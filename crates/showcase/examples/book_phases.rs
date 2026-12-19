@@ -20,7 +20,7 @@ use neon_ui::{
     NeonUiPlugins,
     containers::screen_root,
     controls::{NeonPager, NeonTextButton},
-    headless::Pager,
+    headless::{Pager, PagerStep},
     theme,
 };
 
@@ -50,7 +50,7 @@ fn setup(mut commands: Commands) {
         @screen_root()
         Node {
             padding: UiRect::all(px(20)),
-            row_gap: px(16),
+            row_gap: theme::SP_LG,
             align_items: AlignItems::Center,
             justify_content: JustifyContent::Center,
         }
@@ -59,7 +59,7 @@ fn setup(mut commands: Commands) {
             Pager { pages: 4 }
             --
             @NeonTextButton { @label: "PLAY" }
-            Node { height: px(56) }
+            Node { height: px(theme::TARGET_COMFORT) }
         ]
     });
 }
@@ -67,14 +67,19 @@ fn setup(mut commands: Commands) {
 // ANCHOR: systems
 /// Turns every pager a page with the arrow keys.
 fn turn_pages(keys: Res<ButtonInput<KeyCode>>, mut pagers: Query<&mut Pager>) {
+    let step = if keys.just_pressed(KeyCode::ArrowRight) {
+        PagerStep::Next
+    } else if keys.just_pressed(KeyCode::ArrowLeft) {
+        PagerStep::Previous
+    } else {
+        return;
+    };
     for mut pager in &mut pagers {
-        if keys.just_pressed(KeyCode::ArrowRight) {
-            let next = pager.page + 1;
-            pager.go_to(next);
-        }
-        if keys.just_pressed(KeyCode::ArrowLeft) {
-            let previous = pager.page.saturating_sub(1);
-            pager.go_to(previous);
+        let page = pager.turned(step);
+        // Only a real turn is written, so a pager at its end isn't
+        // marked changed.
+        if page != pager.page {
+            pager.go_to(page);
         }
     }
 }

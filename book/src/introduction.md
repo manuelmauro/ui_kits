@@ -26,8 +26,9 @@ without building one from Bevy's primitives. Some things are already
 decided for you:
 
 - Sizes are real units. Every size is in dp (Bevy's logical pixels), and
-  the UI isn't scaled to fit the window. A 48 dp button is 48 dp on every
-  screen.
+  the UI isn't scaled to fit the window, except for a bounded fallback on
+  windows narrower than 360 dp. A 48 dp button is 48 dp on every screen
+  at least that wide.
 - Controls are touch targets of at least 48 dp in both directions, and
   they activate on a tap, as on Android and iOS: the control activates
   when the finger lifts on it, and sliding off cancels.

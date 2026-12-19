@@ -45,14 +45,14 @@ fn setup(mut commands: Commands) {
         Menu
         Children [
             @NeonScroll
-            Node { flex_grow: 1., min_height: px(0), padding: UiRect::all(px(20)), row_gap: px(16) }
+            Node { flex_grow: 1., min_height: px(0), padding: UiRect::all(px(20)), row_gap: theme::SP_LG }
             Children [
                 @NeonTextButton { @label: "PLAY" }
-                Node { height: px(56) }
+                Node { height: px(theme::TARGET_COMFORT) }
                 --
                 @NeonTextButton { @label: "SHOP" }
                 Shop
-                Node { height: px(56) }
+                Node { height: px(theme::TARGET_COMFORT) }
             ]
         ]
     });
