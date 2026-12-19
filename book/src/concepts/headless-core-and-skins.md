@@ -103,20 +103,24 @@ walks down from the widget and colours each one, stopping at nested
 widgets (they paint their own content) and at `OwnTextColor`, which
 keeps the colour of the node it is on and everything under it.
 
-A kit's skin requires both components, so every skinned widget has them.
-In each frame the kit:
+The whole contract between a look and the core has five steps. A kit
+adds `HeadlessUiPlugin` once (more than one kit may: it sets up once),
+and its skin requires both components, so every skinned widget has
+them. Then, in each frame, the kit:
 
 1. reads the widget's `VisualState`, worked out in
    `UiPhase::VisualStates`;
 2. eases the widget's look towards that state's `Look`, at the rate
    `SkinEasing` sets, in `UiPhase::Looks`;
 3. writes the widget's fill, frame and shadow (from
-   [used-layer slice 1](values-the-game-writes.md#in-slices-the-kit-owns-the-used-layer) on, neon gives its fill as a
-   `Paint<BackgroundColor>`), and its `ContentInk`, and paints the
-   content with that ink in the same system.
+   [used-layer slice 1](values-the-game-writes.md#in-slices-the-kit-owns-the-used-layer)
+   on, neon gives its fill as a `Paint<BackgroundColor>`), and its
+   `ContentInk`, and paints the content with that ink in the same
+   system.
 
-That is the whole contract between a look and the core. A third kit
-would follow the same steps. headless_ui's README lists them, and
+And it keeps `FocusRing` and `OverscrollGlow` in step with its palette,
+as above. A third kit would follow the same steps. headless_ui's README
+lists them, and
 [Building a kit on headless_ui](../guides/building-a-kit.md) will walk
 through them.
 
