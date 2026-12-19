@@ -17,9 +17,11 @@ deciders: [manuelmauro]
 
 Proposed
 
-A proposed ADR, `the-kit-owns-the-used-layer`, would supersede the colour and
-outline parts of this one: the fade's colours (`anim::ColourTracks`) and
-the focus ring's hold of `Outline` (`focus::Ringed`).
+The accepted ADR `the-kit-owns-the-used-layer` supersedes the colour and
+outline parts of this one, the fade's colours (`anim::ColourTracks`) and
+the focus ring's hold of `Outline` (`focus::Ringed`), as its slices land.
+Until then those two hold as below, but with no stand-ins: their limits
+with filtered clones are accepted (that ADR's "What happens to #64").
 
 ## Context
 
@@ -222,8 +224,8 @@ It holds by construction:
   it brings a new one, which records the copy as it is.
 
   **The stand-ins.** Where the hold leaves a part on the node as the
-  game has it (a component held on or at a value, an accessibility node,
-  a colour), the clone's filter decides on it as it would on the node as
+  game has it (a component held on or at a value, an accessibility node),
+  the clone's filter decides on it as it would on the node as
   the game set it, and what the clone wrote, at the tick the record was
   written at, tells what it copied. Where the hold doesn't, or where the
   clone writes no record, a stand-in does: a component the filter and
@@ -243,23 +245,19 @@ It holds by construction:
     game's `T` where it had none, has it put on beside its stand-in, as
     a write while held, and taken off again: a stand-in goes on only
     beside what it stands for.
-  - For the hidden flag, one beside a held node's accessibility node;
-    for the colours, one beside each colour component of a faded node.
-    These are needed only where the clone writes no record: under
+  - For the hidden flag, one beside a held node's accessibility node.
+    It is needed only where the clone writes no record: under
     `InsertMode::Keep` over a held node, which keeps that node's record.
+  - None for the fade's colours or the ring's outline, which leave the
+    hold for a layer the kit derives (`the-kit-owns-the-used-layer`,
+    slices 2 and 4). The outline opts out (`Holdable::STANDS`).
 
   A held node has its stand-ins from the first command flush after it
   lands, at which it is held (`hold_now`, `copy_now`): a node cloned
   before then holds nothing yet, and is copied as the game's.
 
-  **The landing.** What is to be done to the copy as it lands is done in
-  the record's `on_insert` hook (`Kind::landing`), after the `Add`
-  observers of the write and before its `Insert` ones: on a faded node,
-  the colours the clone wrote as the copied node's fade left them are
-  dimmed as far as the node's own fade has them, so that the node's fade
-  goes on from there for all its colours, the ones the clone left out
-  its own. A value written in place on the copy as it lands, by a game's
-  observer of the clone, is the copy's own, told by its value.
+  **The landing.** A value written in place on the copy as it lands, by
+  a game's observer of the clone, is the copy's own, told by its value.
   - The copy lends nothing until the command flush the clone makes, so
     no observer of the clone takes what it wrote for a write while held.
     Then (`copy_now`, queued once, by the record's `on_add` hook on a
@@ -269,8 +267,8 @@ It holds by construction:
     holder of the copied node came, landed on a node with a record the
     clone kept: under `InsertMode::Keep`, or by an opt-in clone that
     brings what a holder requires only where it is missing. It lands
-    over that record at the clone's flush, by the same `Kind::landing`
-    and `Kind::copied` (`hold::land_over`): what the clone wrote, at its
+    over that record at the clone's flush, by the same `Kind::copied`
+    (`hold::land_over`): what the clone wrote, at its
     tick, is the copied node's, and what it didn't, the node's own.
   - The copy is held by the holders that came with it, and by the
     node's own. With none it is never held: what it keeps is put back
@@ -561,7 +559,7 @@ outline as it shows, and puts it back, through the ring's hold.
   by an observer, and after it): they drifted (two didn't require their
   part, so a deny of it let them through), and every kind held would
   add one. One generic stand-in, one report, and one landing over a kept
-  record, by the kinds' own `landing` and `copied`, serve all.
+  record, by the kinds' own `copied`, serve all.
 - **A stand-in that writes itself onto the copy,** so that its hooks
   run after the write: it requires its part, whose requirement Bevy
   would build where a deny of the part alone left none.
@@ -610,13 +608,11 @@ What a game sees:
   What the clone is told to leave out, by a deny, an opt-in clone that
   doesn't allow it, or `InsertMode::Keep` over what the node has, the
   copy leaves out of what is held as of the rest, held off or not: a
-  copy of a page that denies its tab index has none, and one copied
-  over a faded node leaves it the colours the clone left out, its own,
-  dimmed as its fade dims them.
+  copy of a page that denies its tab index has none. The fade's colours
+  and the ring's outline are the exceptions (the limits below).
 - A node the game gives a component the kit can hold (the keys, a lock,
-  a tap, a cursor, a picking policy, an outline) has a stand-in of it,
-  held or not; a held node has one beside its accessibility node, and a
-  faded node one beside each colour component. They are sparse,
+  a tap, a cursor, a picking policy) has a stand-in of it, held or not;
+  a held node has one beside its accessibility node. They are sparse,
   immutable and of no data, and none is public, so a game's query sees
   them only by type name (in an archetype, a remote `list`, an
   inspector). A copy that lands held, of a node holding a component off
@@ -632,7 +628,7 @@ The limits of what a write can be seen as:
 - A clone that offers nothing of the kit's copies what the node shows
   while held, as it would of a node no hold knows of: an opt-in clone
   that allows a held component (an `InteractionDisabled`, an
-  `AccessibilityNode`, a colour) but no holder of it, whose requirements
+  `AccessibilityNode`) but no holder of it, whose requirements
   would bring the record. Nothing it does reaches the kit, so nothing
   tells the copy from a node spawned so. An opt-out clone that denies a
   holder still copies the record, and the copy is never held.
@@ -644,7 +640,7 @@ The limits of what a write can be seen as:
   the game's with the record. Bevy offers the clone behaviour of no
   component the source lacks, and tells none what it left out (#45).
 - A deny of a part alone under `InsertMode::Keep`, onto a held node the
-  game gave none of it, brings it, for every kind: the stand-in, which
+  game gave none of it, brings it, for every kind with stand-ins: the stand-in, which
   the deny leaves and the node lacks, is copied, and says the clone took
   the part.
 - An opt-in clone that allows a part only where the node lacks it
@@ -652,13 +648,23 @@ The limits of what a write can be seen as:
   it, leaves the node's own, as one that doesn't allow it: nothing tells
   the two apart.
 - A move under `InsertMode::Keep`, or an opt-in move of a game's
-  holder, onto a held node with no accessibility node or colour of its
-  own: Bevy runs the step the kit queues at the removal from the moved
-  node, before it writes the copy, and nothing of the kit's after. So
-  the flag and the colours the move writes there are taken as the
-  node's own as the copied node showed them: a copy of a hidden node
+  holder, onto a held node with no accessibility node of its own: Bevy
+  runs the step the kit queues at the removal from the moved node,
+  before it writes the copy, and nothing of the kit's after. So the flag
+  the move writes there is taken as the node's own as the copied node
+  showed it: a copy of a hidden node
   stays hidden once let go of. A copy that isn't a move lands after its
   write.
+- A copy over a node under a fade takes the copied node's colours for
+  its own, and a colour component the clone leaves out, as the fade
+  left it on that node, for the one it fades from. The colours have no
+  stand-ins, so a clone's filter and insert mode see what the fade
+  shows; `the-kit-owns-the-used-layer` removes this in its slice 4.
+- The ring's outline has no stand-in either, so a clone's filter and
+  insert mode take the ring a widget shows for its own outline: a free
+  node with an outline copied with `InsertMode::Keep` onto a ringed
+  widget the game gave none leaves it none once the ring goes.
+  `the-kit-owns-the-used-layer` removes this in its slice 2.
 - A key a game takes off a held node can't be seen, because the node has
   none, so the one from before comes back. A key that comes with a
   component a game puts on a held node because that component requires
