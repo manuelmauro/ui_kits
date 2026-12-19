@@ -32,6 +32,7 @@ fn main() -> AppExit {
     App::new()
         .add_plugins((DefaultPlugins, NeonUiPlugins))
         .insert_resource(ClearColor(theme::neon::VOID))
+        .init_resource::<ShopLocked>()
         .add_systems(Startup, setup)
         .add_systems(Update, (lock_the_shop, fade_the_menu))
         .run()
@@ -58,22 +59,31 @@ fn setup(mut commands: Commands) {
 }
 
 // ANCHOR: lock
+/// Whether the game has locked the shop. The game keeps this itself: while
+/// a drag holds the button off, the button has `InteractionDisabled`
+/// whatever the game wrote, so reading the component back would give the
+/// kit's value, not the game's.
+#[derive(Resource, Default)]
+struct ShopLocked(bool);
+
 /// Locks the shop, or unlocks it, with `L`. A drag that starts on the
 /// button holds it off too; whatever the game wrote last is what the
 /// button has once the drag lets go.
 fn lock_the_shop(
     keys: Res<ButtonInput<KeyCode>>,
-    shops: Query<(Entity, Has<InteractionDisabled>), With<Shop>>,
+    mut locked: ResMut<ShopLocked>,
+    shops: Query<Entity, With<Shop>>,
     mut commands: Commands,
 ) {
     if !keys.just_pressed(KeyCode::KeyL) {
         return;
     }
-    for (shop, locked) in &shops {
-        if locked {
-            commands.entity(shop).remove::<InteractionDisabled>();
-        } else {
+    locked.0 = !locked.0;
+    for shop in &shops {
+        if locked.0 {
             commands.entity(shop).insert(InteractionDisabled);
+        } else {
+            commands.entity(shop).remove::<InteractionDisabled>();
         }
     }
 }

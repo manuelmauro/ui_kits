@@ -19,6 +19,10 @@ recorded and held back. Once the last holder lets go, the node gets the
 latest of those writes back. Nothing you write is thrown away, and you
 keep using Bevy's components as you normally would.
 
+Write them as usual, but don't read them back to learn your own state:
+while a node is held, the component shows the kit's value. Keep your own
+state, as the example does with `ShopLocked`.
+
 ```rust,ignore
 {{#include ../../../crates/showcase/examples/book_values.rs:lock}}
 ```
