@@ -8,8 +8,8 @@ even if your code locks and unlocks that button too. A focus ring is an
 
 This page covers what the kit does in those cases today, which is the
 **hold-back model**, and the direction it has accepted for colours, in
-which **the kit owns the used layer**. That direction hasn't landed yet,
-and the page marks it as upcoming wherever it applies.
+which **the kit owns the used layer**. That direction lands in slices,
+and the page says which slice each change comes in.
 
 ## Today: the kit holds, and gives back
 
@@ -77,8 +77,8 @@ Colours work differently, in two ways.
 **On kit widgets, the look decides.** A skinned widget's fill, frame and
 glow come from its `Skin`. The text inside it comes from its
 `ContentInk`. If you write `BackgroundColor` on a skinned button, the
-skin writes over it the next time the look eases. To restyle a kit
-widget, give it a different `Skin`. To keep a different colour on text
+skin's colour wins: restyle a kit widget by giving it a different
+`Skin`. To keep a different colour on text
 inside a widget, mark the text `OwnTextColor` and give it its own
 `TextColor`.
 
@@ -99,11 +99,15 @@ value. It can't tell every case apart. `FadeOut`'s API docs list the
 ones it gets wrong, such as a shadow or gradient stop you write to
 exactly what the fade left it as.
 
-## Upcoming: the kit owns the used layer
+## In slices: the kit owns the used layer
 
-> **Accepted, not yet landed.** Nothing in this section is in the code
-> yet. `Paint<C>` doesn't exist on `main`. The decision lands in
-> vertical slices, and this page will change as they do.
+> **Accepted, landing in slices.** The ADR's
+> [slice list](https://github.com/manuelmauro/ui_kits/blob/main/docs/adr/the-kit-owns-the-used-layer.md#migration-in-vertical-slices)
+> says which slices have landed. Until the last colour slice (slice 4),
+> the fade keeps dimming the colours a node has without a `Paint<C>`, so
+> a game that colours its nodes with Bevy's own colour components sees no
+> change. Each change below names the slice it comes in, and what this
+> page says under "Today" holds until that slice.
 
 Holding colours has a cost. Every way Bevy can copy, move or remove an
 entity is a case the record has to handle, and each one has needed a fix
@@ -118,21 +122,26 @@ three layers, named as in CSS:
 | **Computed** | The kit's look systems | `Paint<C>` on the parts the kit draws, resolved from the palette and eased between looks |
 | **Used** | The kit, and nothing else | Bevy's own `C`, worked out from `Paint<C>` and the focus ring, then dimmed by the fade |
 
-Once the slices land:
+Slice by slice:
 
-- **You colour nodes a fade or a ring may reach through `Paint<C>`**,
-  such as `Paint<BackgroundColor>`, and not through Bevy's colour
-  components. The kits' `themed` and `tinted` helpers will produce
-  paints for you.
-- **You give a focus indicator its own outline with `Paint<Outline>`.**
-- **Text of your own inside a kit widget** gets `OwnTextColor` and a
-  `Paint<TextColor>`.
-- **If you write a used component anyway**, the kit wins in the same
-  frame. A debug build warns once per entity and component, naming the
-  `Paint<C>` to write instead.
-- **Breaking change:** in the last colour slice, a node under a fade that
-  is coloured only with raw Bevy components stops fading. A debug build
-  warns once per such node.
+- **From slice 1 on, `Paint<BackgroundColor>` exists**, and neon's skins
+  paint their fill through it. The other colour components get their
+  `Paint<C>` in later slices, so until then they are coloured as today.
+- **On a node with a `Paint<C>`, the kit wins** if you write `C`
+  anyway, in the same frame. A debug build warns once per entity and
+  component, naming the `Paint<C>` to write instead. From slice 1 on
+  that covers painted backgrounds.
+- **From slice 2 on, you give a focus indicator its own outline with
+  `Paint<Outline>`**, and a raw `Outline` there is replaced, with a
+  warning.
+- **From slice 3 on, text of your own inside a kit widget** gets
+  `OwnTextColor` and a `Paint<TextColor>`.
+- **In slice 4, the breaking one,** you colour nodes a fade may reach
+  through `Paint<C>`, such as `Paint<BackgroundColor>`, and not through
+  Bevy's colour components. The kits' `themed` and `tinted` helpers
+  produce paints from then on. A node under a fade that is coloured only
+  with raw Bevy components stops fading, and a debug build warns once
+  per such node.
 
 What doesn't change: restyling a kit widget is still done through its
 `Skin`. Pickability, keys, locks, taps, the screen readers' hidden flag
@@ -147,8 +156,8 @@ paint, so there is no layer for it to own there.
 - On kit widgets, colours come from the `Skin` and the `ContentInk`.
   Restyle through the skin.
 - A fade dims every colour under it and makes the subtree inert.
-- Upcoming: colours move to `Paint<C>`, which the kit derives Bevy's
-  colours from. Interaction and accessibility state stays held.
+- Slice by slice, colours move to `Paint<C>`, which the kit derives
+  Bevy's colours from. Interaction and accessibility state stays held.
 
 ## Next steps
 

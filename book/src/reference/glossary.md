@@ -87,9 +87,10 @@ under 12 sp.
 **Tint.** A colour given to a kit: a role of its palette, or a fixed
 colour, optionally with a new alpha (`Tint::TEXT_MUTED.with_alpha(0.5)`).
 
-**Used layer.** *Upcoming.* The colours Bevy draws, which the kit alone
-will derive from each node's `Paint<C>`, the focus ring and the fade.
-See [Values the game writes](../concepts/values-the-game-writes.md).
+**Used layer.** The colours Bevy draws, which the kit alone derives
+from each node's `Paint<C>`, the focus ring and the fade, one colour
+component at a time as the used-layer slices land (see
+[which have](../concepts/values-the-game-writes.md#in-slices-the-kit-owns-the-used-layer)).
 
 **Visual state.** `VisualState`: idle, hovered, pressed or disabled, as
 the core works it out in every frame for each widget that has one.

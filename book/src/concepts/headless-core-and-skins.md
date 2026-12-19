@@ -108,8 +108,10 @@ In each frame the kit:
    `UiPhase::VisualStates`;
 2. eases the widget's look towards that state's `Look`, at the rate
    `SkinEasing` sets, in `UiPhase::Looks`;
-3. writes the widget's fill, frame and shadow, and its `ContentInk`, and
-   paints the content with that ink in the same system.
+3. writes the widget's fill, frame and shadow (from
+   [used-layer slice 1](values-the-game-writes.md#in-slices-the-kit-owns-the-used-layer) on, neon gives its fill as a
+   `Paint<BackgroundColor>`), and its `ContentInk`, and paints the
+   content with that ink in the same system.
 
 That is the whole contract between a look and the core. A third kit
 would follow the same steps. headless_ui's README lists them, and

@@ -100,20 +100,22 @@ can rely on:
 - **Invariants are kept in structure**, through relationships, required
   components and children, not by systems that patch them up afterwards.
 
-## What is about to change
+## What changes slice by slice
 
 The accepted decision
 [The kit owns the used layer](https://github.com/manuelmauro/ui_kits/blob/main/docs/adr/the-kit-owns-the-used-layer.md)
-changes what two phases do once its slices land:
+changes what two phases do, slice by slice:
 
-- `BeforeLayout` will *derive* a node's outline from the focus ring or a
-  `Paint<Outline>`, instead of holding back the game's writes to it.
-- `FinalPaint` will derive every colour from `Paint<C>` and the fade,
-  instead of the fade dimming over the game's colours.
+- From slice 1 on, `FinalPaint` draws a node's `BackgroundColor` from
+  its `Paint<BackgroundColor>`, before the fades dim it. By slice 4 it
+  derives every colour from `Paint<C>` and the fade, instead of the fade
+  dimming over the game's colours.
+- From slice 2 on, `BeforeLayout` *derives* a node's outline from the
+  focus ring or a `Paint<Outline>`, instead of holding back the game's
+  writes to it.
 
-Neither has landed yet. Until it does, the table above describes what
-runs. See [Values the game writes](values-the-game-writes.md) for what
-the change means for your code.
+[The banner on Values the game writes](values-the-game-writes.md#in-slices-the-kit-owns-the-used-layer) says how to tell which
+slices have landed, and what each one means for your code.
 
 ## Recap
 
