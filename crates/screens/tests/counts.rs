@@ -247,10 +247,13 @@ fn a_press_repaints_only_its_button_from_the_frame_it_lands() {
     ]);
     let lifting = counts(&[("PickingInteraction", 1), ("VisualState", 1)]);
 
+    // neon's skin paints its fill, which the kit draws: pastel's still
+    // writes it.
+    let painted = counts(&[("Paint<BackgroundColor>", 1)]);
     for (name, mut app) in tea_parties(1200) {
         let inside = match name {
             "pastel" => sum(repaint.clone(), &paper),
-            _ => repaint.clone(),
+            _ => sum(repaint.clone(), &painted),
         };
         let button = all::<With<Button>>(&mut app)
             .into_iter()

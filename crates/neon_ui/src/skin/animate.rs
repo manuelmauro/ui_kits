@@ -5,7 +5,7 @@
 use bevy::prelude::*;
 use headless_ui::{
     interaction::VisualState,
-    paint::{ContentInk, ContentPainter, Ink},
+    paint::{ContentInk, ContentPainter, Ink, Paint},
 };
 
 use super::{STRIPE_BORDER, Shade, Skin};
@@ -25,7 +25,7 @@ pub fn skinned(skin: Skin) -> impl Scene {
     let idle = skin.idle;
     let gradient = skin.has_gradient();
     let fill = tinted(idle.fill, move |fill| {
-        BackgroundColor(if gradient { Color::NONE } else { fill })
+        Paint(BackgroundColor(if gradient { Color::NONE } else { fill }))
     });
     let fill_gradient = gradient.then(|| {
         themed(move |p| {
@@ -131,7 +131,7 @@ type SkinQuery<'w> = (
     &'w VisualState,
     &'w mut SkinState,
     &'w mut ContentInk,
-    &'w mut BackgroundColor,
+    &'w mut Paint<BackgroundColor>,
     Option<&'w mut BackgroundGradient>,
     &'w mut BorderColor,
     &'w mut BoxShadow,
@@ -139,7 +139,9 @@ type SkinQuery<'w> = (
 );
 
 /// Eases every skinned widget towards the look of its interaction state and
-/// colours the text inside it to match.
+/// colours the text inside it to match. The fill is written as the
+/// widget's [`Paint`], which the kit draws, dimmed under a fade; the frame,
+/// glow and gradient as Bevy's components.
 pub(super) fn animate_skins(
     time: Res<Time>,
     mut widgets: Query<SkinQuery>,
@@ -156,7 +158,7 @@ pub(super) fn animate_skins(
             state,
             mut shown,
             mut ink,
-            mut bg,
+            mut fill,
             gradient,
             mut border,
             mut shadow,
@@ -176,17 +178,17 @@ pub(super) fn animate_skins(
         match (gradient, skin.has_gradient()) {
             (Some(mut gradient), true) => {
                 paint_gradient(&mut gradient, &look);
-                bg.0 = Color::NONE;
+                fill.0.0 = Color::NONE;
             }
             (None, true) => {
                 commands.entity(entity).try_insert(gradient_of(&look));
-                bg.0 = Color::NONE;
+                fill.0.0 = Color::NONE;
             }
             (Some(_), false) => {
                 commands.entity(entity).try_remove::<BackgroundGradient>();
-                bg.0 = look.fill;
+                fill.0.0 = look.fill;
             }
-            (None, false) => bg.0 = look.fill,
+            (None, false) => fill.0.0 = look.fill,
         }
         *border = BorderColor {
             top: look.edge,

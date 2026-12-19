@@ -9,8 +9,14 @@
 //!
 //! An icon takes its colour through [`ImageRedraw`], which draws it again
 //! without laying the screen out.
+//!
+//! A node is given a colour the kit works out how to draw, dimmed under a
+//! fade, as a [`Paint`] of the colour component.
 
-use bevy::{ecs::system::SystemParam, prelude::*};
+use bevy::{
+    ecs::{component::Mutable, system::SystemParam},
+    prelude::*,
+};
 
 use crate::redraw::ImageRedraw;
 
@@ -142,6 +148,68 @@ pub(crate) fn paint_newcomers(
         }
         if let Some(ink) = ink {
             painter.paint_part(entity, ink);
+        }
+    }
+}
+
+/// What a node is drawn in, of the colour component `C`, before a fade
+/// dims it: the specified value, which the game (or a kit's look) writes.
+/// The kit alone writes the node's `C`, the used value, worked out from
+/// the paint and the fades around the node in
+/// [`UiPhase::FinalPaint`](crate::schedule::UiPhase::FinalPaint): the
+/// paint as it is, or, under a fade, each of its colours with the share
+/// of its alpha the fades leave it. Nothing is kept of what the node had,
+/// so a copy, a move or a despawn leaves the kit nothing to put back.
+///
+/// It requires `C`, so a node given a paint has its colour component, and
+/// a clone that denies `C` denies the paint too (Bevy's `deny` denies
+/// what requires what it denies). A clone that denies the paint but copies
+/// `C` copies the colour as it was drawn, dimmed or not, as a colour of
+/// the copy's own.
+///
+/// - **Write the paint, not `C`.** A write to `C` on a painted node is
+///   undone: one made before `FinalPaint`, wherever, in the same frame, so
+///   it is never drawn; one made after it in `Last`, in the next. A debug
+///   build warns of the first such write on each node. `C` given along
+///   with the paint as the node is spawned is taken for the paint's and
+///   left unsaid.
+/// - **Taking the paint away** leaves `C` as it was last drawn, the
+///   node's own from then on.
+///
+/// Only [`BackgroundColor`] is painted so far: the fade dims every other
+/// colour component as it finds it, as it does a `BackgroundColor` a node
+/// has without its paint.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
+#[require(C)]
+pub struct Paint<C: Paintable>(pub C);
+
+/// A colour component a node can be given as a [`Paint`], whose used
+/// value the kit works out from it.
+pub trait Paintable:
+    Component<Mutability = Mutable> + Clone + Default + PartialEq + sealed::Dim
+{
+}
+
+impl Paintable for BackgroundColor {}
+
+/// How the kit dims a paint, kept out of reach so that only the
+/// components it derives are paintable.
+pub(crate) mod sealed {
+    use bevy::prelude::*;
+
+    pub trait Dim {
+        /// The component's name, for the warning of a write to it.
+        const NAME: &'static str;
+
+        /// The component with `left` of the alpha of each of its colours.
+        fn dimmed(&self, left: f32) -> Self;
+    }
+
+    impl Dim for BackgroundColor {
+        const NAME: &'static str = "BackgroundColor";
+
+        fn dimmed(&self, left: f32) -> Self {
+            BackgroundColor(self.0.with_alpha(self.0.alpha() * left))
         }
     }
 }

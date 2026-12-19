@@ -15,6 +15,7 @@ use bevy::{
 
 use crate::{
     hold::{Gone, Held, Kind, Record, Thing},
+    paint::Paint,
     redraw::{ImageRedraw, ImageRedrawItem},
 };
 
@@ -531,6 +532,9 @@ impl Canvas for ImageRedrawItem<'_, '_> {
 #[query_data(mutable)]
 pub(crate) struct Painted {
     background: Option<&'static mut BackgroundColor>,
+    /// Whether the background is the kit's to draw, from its paint: the
+    /// fade leaves it out (see [`crate::used`]).
+    background_painted: Has<Paint<BackgroundColor>>,
     outer: Option<&'static mut OuterColor>,
     border: Option<&'static mut BorderColor>,
     outline: Option<&'static mut Outline>,
@@ -556,7 +560,11 @@ impl PaintedItem<'_, '_> {
     /// Goes over each component, always in this order, which numbers them.
     #[inline(always)]
     fn paint(&mut self, brush: &mut Brush) {
-        brush.component(self.background.as_mut());
+        let background = self
+            .background
+            .as_mut()
+            .filter(|_| !self.background_painted);
+        brush.component(background);
         debug_assert_eq!(brush.component, BACKGROUND, "the background's number");
         brush.component(self.outer.as_mut());
         debug_assert_eq!(brush.component, OUTER, "the outer colour's number");
