@@ -964,8 +964,8 @@ fn the_text_helpers_spawn_text_painted() {
     let muted = Palette::PASTEL.text_muted;
     let world = app.world();
     assert_eq!(
-        world.get::<headless_ui::paint::Paint<TextColor>>(text),
-        Some(&headless_ui::paint::Paint(TextColor(muted)))
+        world.get::<pastel_ui::paint::Paint<TextColor>>(text),
+        Some(&pastel_ui::paint::Paint(TextColor(muted)))
     );
     assert_eq!(world.get::<TextColor>(text).unwrap().0, muted);
 }
