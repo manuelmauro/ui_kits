@@ -2528,13 +2528,17 @@ mod tests {
     }
 
     /// How a game writes a shade as the kit puts one on: from its observer
-    /// of the insert, or from a hook of it, by a command or in place.
+    /// of the insert, or from a hook of it, by a command or in place. A
+    /// hook of the shade's coming runs before any observer, and so writes
+    /// at the kit's own tick; one of its insert runs after the observers
+    /// of its coming, each of which moves the tick on.
     #[derive(Clone, Copy, Debug)]
     enum Way {
         ObserverCommand,
         ObserverInPlace,
         HookCommand,
         HookInPlace,
+        AddHookInPlace,
     }
 
     /// A game's write to a shade, made once, as the kit puts one on a
@@ -2544,11 +2548,11 @@ mod tests {
     ///
     /// Wrong answer: a write at the kit's own tick taken for the kit's,
     /// so that it is not held back, and the node has none after, as it
-    /// had before. A write in place, by the game's observer or a hook,
-    /// lands at the kit's tick: Bevy gives an observer run the tick the
-    /// kit wrote at. Ruled out by: 0 while held and the game's 7 after,
-    /// whichever way it was written; a write by a command, which lands
-    /// later, is the pair it is told from.
+    /// had before. A write in place from a hook of the shade's coming
+    /// lands at the kit's tick: a hook is not a system, and it runs
+    /// before any observer moves the tick on. Ruled out by: 0 while held
+    /// and the game's 7 after, whichever way it was written; a write by a
+    /// command, which lands later, is the pair it is told from.
     #[test]
     fn a_write_made_as_the_kit_puts_a_value_on_is_the_games() {
         #[derive(Resource)]
@@ -2577,6 +2581,7 @@ mod tests {
             Way::ObserverInPlace,
             Way::HookCommand,
             Way::HookInPlace,
+            Way::AddHookInPlace,
         ] {
             let mut app = app();
             let world = app.world_mut();
@@ -2613,6 +2618,9 @@ mod tests {
                     world
                         .register_component_hooks::<Shade>()
                         .on_insert(in_place);
+                }
+                Way::AddHookInPlace => {
+                    world.register_component_hooks::<Shade>().on_add(in_place);
                 }
             }
             let node = world.spawn_empty().id();
