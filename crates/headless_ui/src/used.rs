@@ -848,9 +848,10 @@ pub(crate) mod tests {
     }
 
     /// The messages logged at the warning level on this thread, while it
-    /// listens.
-    #[derive(Clone, Copy, Default)]
-    pub(crate) struct Warnings;
+    /// listens: made by [`Warnings::listen`], which runs the app's frames
+    /// on it.
+    #[derive(Clone, Copy)]
+    pub(crate) struct Warnings(());
 
     std::thread_local! {
         static HEARD: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
@@ -883,6 +884,18 @@ pub(crate) mod tests {
     }
 
     impl Warnings {
+        /// Listens to `app`, whose `Update`, `PostUpdate` and `Last` it
+        /// runs on this thread from now on: a system run on another would
+        /// warn unheard.
+        pub(crate) fn listen(app: &mut App) -> Self {
+            for label in [Update.intern(), PostUpdate.intern(), Last.intern()] {
+                app.edit_schedule(label, |schedule| {
+                    schedule.set_executor(SingleThreadedExecutor::new());
+                });
+            }
+            Warnings(())
+        }
+
         /// Runs a frame, and gives what it warned of on this thread.
         pub(crate) fn in_a_frame(&self, app: &mut App) -> Vec<String> {
             static LISTENING: std::sync::Once = std::sync::Once::new();
@@ -916,8 +929,7 @@ pub(crate) mod tests {
         app.init_resource::<Overwrite>()
             .add_systems(Update, overwrite::<false>)
             .add_systems(Last, overwrite::<true>.before(UiPhase::FinalPaint));
-        single_threaded(&mut app);
-        let warnings = Warnings;
+        let warnings = Warnings::listen(&mut app);
         let painted = app.world_mut().spawn((Node::default(), paint(RED))).id();
         let raw = app
             .world_mut()
@@ -1100,8 +1112,7 @@ pub(crate) mod tests {
     #[test]
     fn a_paint_put_on_a_colour_the_fade_wrote_is_drawn_without_a_warning() {
         let mut app = app();
-        single_threaded(&mut app);
-        let warnings = Warnings;
+        let warnings = Warnings::listen(&mut app);
         let (root, _) = painted_under_a_root(&mut app, GREEN);
         let under = app
             .world_mut()
@@ -1141,8 +1152,7 @@ pub(crate) mod tests {
         let mut app = app();
         app.init_resource::<Overwrite>()
             .add_systems(Update, overwrite::<false>);
-        single_threaded(&mut app);
-        let warnings = Warnings;
+        let warnings = Warnings::listen(&mut app);
         let node = app
             .world_mut()
             .spawn((Node::default(), BackgroundColor(BLUE)))
@@ -1171,8 +1181,7 @@ pub(crate) mod tests {
         let mut app = app();
         app.init_resource::<Overwrite>()
             .add_systems(Last, overwrite::<true>.after(UiPhase::FinalPaint));
-        single_threaded(&mut app);
-        let warnings = Warnings;
+        let warnings = Warnings::listen(&mut app);
         let node = app.world_mut().spawn((Node::default(), paint(RED))).id();
         app.update();
         app.insert_resource(Overwrite {
@@ -1252,8 +1261,7 @@ pub(crate) mod tests {
         let mut app = app();
         app.init_resource::<Overwrite>()
             .add_systems(Update, overwrite::<false>);
-        single_threaded(&mut app);
-        let warnings = Warnings;
+        let warnings = Warnings::listen(&mut app);
         let node = app.world_mut().spawn((Node::default(), paint(RED))).id();
         app.update();
         let write = Overwrite {
@@ -1406,8 +1414,7 @@ pub(crate) mod tests {
     #[test]
     fn a_paint_taken_away_under_a_fade_leaves_a_plain_node_its_outline_and_an_indicator_none() {
         let mut app = outline_app();
-        single_threaded(&mut app);
-        let warnings = Warnings;
+        let warnings = Warnings::listen(&mut app);
         let root = app
             .world_mut()
             .spawn((Node::default(), BackgroundColor(Color::WHITE)))
@@ -1463,8 +1470,7 @@ pub(crate) mod tests {
     #[test]
     fn a_raw_outline_where_the_kit_draws_one_is_undone_and_warned_of() {
         let mut app = outline_app();
-        single_threaded(&mut app);
-        let warnings = Warnings;
+        let warnings = Warnings::listen(&mut app);
         let painted = app.world_mut().spawn((Node::default(), Paint(gold()))).id();
         let indicator = app
             .world_mut()
@@ -1537,8 +1543,7 @@ pub(crate) mod tests {
                 PostUpdate,
                 write_a_field::<false>.in_set(UiPhase::AfterLayout),
             );
-            single_threaded(&mut app);
-            let warnings = Warnings;
+            let warnings = Warnings::listen(&mut app);
             let node = app.world_mut().spawn((Node::default(), Paint(gold()))).id();
             app.update();
             app.insert_resource(FieldWrite(Some(colour)));
@@ -1616,8 +1621,7 @@ pub(crate) mod tests {
     #[test]
     fn a_keep_clone_leaves_a_node_its_own_paint_and_draws_the_one_it_gives() {
         let mut app = outline_app();
-        single_threaded(&mut app);
-        let warnings = Warnings;
+        let warnings = Warnings::listen(&mut app);
         let node = app.world_mut().spawn((Node::default(), Paint(gold()))).id();
         let painted = app.world_mut().spawn((Node::default(), Paint(blue()))).id();
         let raw = app.world_mut().spawn((Node::default(), blue())).id();
@@ -1755,8 +1759,7 @@ pub(crate) mod tests {
     #[test]
     fn a_colour_taken_off_a_painted_node_is_given_back_in_its_frame() {
         let mut app = outline_app();
-        single_threaded(&mut app);
-        let warnings = Warnings;
+        let warnings = Warnings::listen(&mut app);
         let node = app
             .world_mut()
             .spawn((Node::default(), Paint(gold()), paint(RED)))
@@ -1779,15 +1782,5 @@ pub(crate) mod tests {
         assert_eq!(warned.len(), 2, "{warned:?}");
         #[cfg(not(debug_assertions))]
         assert_eq!(warned, Vec::<String>::new());
-    }
-
-    /// Runs `Update`, `PostUpdate` and `Last` on this thread, which the
-    /// warnings are listened for on.
-    pub(crate) fn single_threaded(app: &mut App) {
-        for label in [Update.intern(), PostUpdate.intern(), Last.intern()] {
-            app.edit_schedule(label, |schedule| {
-                schedule.set_executor(SingleThreadedExecutor::new());
-            });
-        }
     }
 }

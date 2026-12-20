@@ -187,7 +187,7 @@ mod tests {
     use super::*;
     use crate::anim::{AfterFade, AnimPlugin, FadeOut};
     use crate::paint::Paint;
-    use crate::used::tests::{Warnings, single_threaded};
+    use crate::used::tests::Warnings;
 
     const GOLD: Color = Color::srgba(0.9, 0.8, 0.1, 0.7);
     const GREEN: Color = Color::srgba(0.1, 0.8, 0.3, 0.9);
@@ -399,8 +399,7 @@ mod tests {
             .after(UiPhase::FocusRings)
             .before(bevy::ui::UiSystems::Layout),
         );
-        single_threaded(&mut app);
-        let warnings = Warnings;
+        let warnings = Warnings::listen(&mut app);
         app.world_mut()
             .resource_mut::<InputFocus>()
             .set(ringed, FocusCause::Navigated);
@@ -695,8 +694,7 @@ mod tests {
     #[test]
     fn a_copy_of_a_ringed_widget_is_as_one_spawned_there() {
         let (mut app, w) = app();
-        single_threaded(&mut app);
-        let warnings = Warnings;
+        let warnings = Warnings::listen(&mut app);
         let mut warned = Vec::new();
         let mut twins = Vec::new();
         for (widget, own) in [(w.ringed, Some(own())), (w.bare, None)] {
@@ -764,8 +762,7 @@ mod tests {
     #[test]
     fn the_kits_own_writes_to_an_outline_warn_of_nothing() {
         let (mut app, w) = app();
-        single_threaded(&mut app);
-        let warnings = Warnings;
+        let warnings = Warnings::listen(&mut app);
         let mut warned = Vec::new();
         let mut frame = |app: &mut App| warned.extend(warnings.in_a_frame(app));
         for widget in [w.ringed, w.bare, w.ringed] {
@@ -856,8 +853,7 @@ mod tests {
             Moment::PutOnAsFocusComes,
         ] {
             let (mut app, w) = app();
-            single_threaded(&mut app);
-            let warnings = Warnings;
+            let warnings = Warnings::listen(&mut app);
             app.init_resource::<Recolour>();
             match moment {
                 Moment::BeforeTheRings => {
