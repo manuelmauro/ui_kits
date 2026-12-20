@@ -578,7 +578,8 @@ mod tests {
     /// hundredth, at `(SPLINE_POSITION[6] - SPLINE_POSITION[5]) * 100 *
     /// 647.40 / 0.924` = 1924.87 dp/s; from 80 dp/s (2.42 dp in 86 ms), 1
     /// dp on is reached in the sixteenth, at 61.49 dp/s. Back the other
-    /// way, the same, negated; past its end, none.
+    /// way, the same, negated; in its last hundredth, that one's speed;
+    /// past its end, none.
     ///
     /// Wrong-answer: the speed at the end of the frame that reaches it.
     /// Ruled-out-by: 61.49 dp/s, where the 80 dp/s fling at the end of a
@@ -592,6 +593,12 @@ mod tests {
         let slow = flung(80.0);
         assert!((slow.speed_on_reaching(1.0) - 61.4932).abs() < 1e-3);
         assert_eq!(slow.speed_on_reaching(3.0), 0.0, "past its end");
+        // In its last hundredth, still the spline's speed there, not none.
+        let d = fast.distance;
+        let last = (1.0 - SPLINE_POSITION[99]) * 100.0 * d / fast.duration;
+        let ahead = d * (SPLINE_POSITION[99] + 1.0) / 2.0 - fast.at(0.0).0;
+        let reached = fast.speed_on_reaching(ahead);
+        assert!(last > 0.0 && (reached - last).abs() < 1e-3, "{reached}");
         // The same point, from 10 ms on.
         let mut on = slow;
         on.advance(0.01);

@@ -1259,4 +1259,20 @@ mod tests {
         assert_eq!(release_target(0.8, 0.0, flick, 0, 1), 0);
         assert_eq!(release_target(0.8, 0.0, 0.0, 3, 1), 1, "within the pages");
     }
+
+    /// Let go of right at its first or last page, not past it, the pan
+    /// springs on at the finger's speed: only a pan pulled past an end
+    /// springs back from rest.
+    ///
+    /// Wrong-answer: a pan at an end taken for one past it.
+    /// Ruled-out-by: the finger's speed kept at page 0 and at the last.
+    #[test]
+    fn let_go_right_at_an_end_it_keeps_the_fingers_speed() {
+        let mut first = Carousel::resting(0);
+        first.let_go(0.0, WIDTH, 1.0, -1800.0);
+        assert_eq!(first.velocity, 1800.0 / WIDTH, "at the first");
+        let mut last = Carousel::resting(1);
+        last.let_go(0.0, WIDTH, 1.0, 1800.0);
+        assert_eq!(last.velocity, -1800.0 / WIDTH, "at the last");
+    }
 }

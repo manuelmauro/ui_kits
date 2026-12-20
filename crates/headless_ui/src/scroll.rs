@@ -2367,6 +2367,70 @@ mod tests {
         }
     }
 
+    /// The mouse wheel takes over from a fling: it stops, and the wheel
+    /// alone moves the scroll from there.
+    ///
+    /// Wrong-answer: the fling left on under the wheel.
+    /// Ruled-out-by: no fling after the wheel turns.
+    #[test]
+    fn the_wheel_stops_a_fling() {
+        let mut app = app();
+        let (scroll, _) = scroll_of(&mut app, 1000.0);
+        paced(&mut app);
+        app.world_mut().get_mut::<ScrollDrag>(scroll).unwrap().fling = fling::fling(1000.0);
+        app.update();
+        assert!(fling_speed(&app, scroll) > 0.0, "flinging");
+        app.world_mut().trigger(PointerScroll {
+            entity: scroll,
+            pointer: mouse(),
+            unit: bevy::input::mouse::MouseScrollUnit::Line,
+            x: 0.0,
+            y: -1.0,
+            hit: hit(),
+            phase: TouchPhase::Moved,
+        });
+        assert_eq!(fling_speed(&app, scroll), 0.0);
+    }
+
+    /// A fling toward the top that runs into it lights the top edge, with
+    /// the speed it reaches it at: from 80 dp/s, 1 dp short of it, 61.49
+    /// dp/s (as at the bottom).
+    ///
+    /// Wrong-answer: every edge struck taken for the bottom.
+    /// Ruled-out-by: the top lit, the bottom not.
+    #[test]
+    fn a_fling_into_the_top_lights_the_top() {
+        let mut app = app();
+        let (scroll, _) = scroll(&mut app);
+        paced(&mut app);
+        app.world_mut().get_mut::<ScrollPosition>(scroll).unwrap().y = 1.0;
+        app.world_mut().get_mut::<ScrollDrag>(scroll).unwrap().fling = fling::fling(-80.0);
+        app.update();
+        assert_eq!(scrolled(&app, scroll), 0.0);
+        let edges = app.world().get::<Overscroll>(scroll).unwrap();
+        let lit = crate::overscroll::lit(61.4932 * crate::overscroll::ABSORB_SECONDS);
+        assert!((edges.glow(Edge::Top) - lit).abs() < 1e-5, "top");
+        assert_eq!(edges.glow(Edge::Bottom), 0.0, "bottom");
+    }
+
+    /// A fling on a list with nowhere to scroll stops, and lights nothing.
+    ///
+    /// Wrong-answer: the list that fits lit as if it had run into its end.
+    /// Ruled-out-by: no light.
+    #[test]
+    fn a_fling_on_a_list_that_fits_lights_nothing() {
+        let mut app = app();
+        let (scroll, _) = scroll(&mut app);
+        let mut node = app.world_mut().get_mut::<ComputedNode>(scroll).unwrap();
+        node.content_size = node.size;
+        paced(&mut app);
+        app.world_mut().get_mut::<ScrollDrag>(scroll).unwrap().fling = fling::fling(1000.0);
+        app.update();
+        let edges = app.world().get::<Overscroll>(scroll).unwrap();
+        assert_eq!(edges.glow(Edge::Bottom), 0.0, "nowhere to scroll");
+        assert_eq!(fling_speed(&app, scroll), 0.0, "stopped");
+    }
+
     /// Runs the app at 60 frames a second.
     fn paced(app: &mut App) {
         app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
@@ -3665,6 +3729,44 @@ mod tests {
             }
             fingers.frame(&mut app, &[(f1, Up)]);
             assert_eq!(fling_speed(&app, scroll), 0.0);
+        }
+
+        /// A swipe measures its finger from where it pressed, as Android
+        /// tracks from `ACTION_DOWN`: a press and one move of 30 dp a
+        /// frame later read as 1800 dp/s, where the move alone tells
+        /// nothing.
+        ///
+        /// Wrong-answer: the swipe's press not noted.
+        /// Ruled-out-by: -1800 dp/s after the one move.
+        #[test]
+        fn a_swipe_measures_from_its_press() {
+            let mut app = app();
+            let (area, button) = swipe_area_and_button(&mut app);
+            paced(&mut app);
+            let f1 = finger(1);
+            let mut fingers = Fingers::new(&mut app, &[f1]);
+            fingers.frame(&mut app, &[(f1, Down(button))]);
+            fingers.frame(&mut app, &[(f1, dx(-30.0))]);
+            let v = swipe(&app, area).velocity().x;
+            assert!((v + 1800.0).abs() < 1e-2, "{v}");
+        }
+
+        /// A swipe goes in the UI's dp, the window's pixels over
+        /// `UiScale`: at a scale of 0.5, 30 px is 60 dp.
+        ///
+        /// Wrong-answer: the pixels taken for dp, or scaled the wrong way.
+        /// Ruled-out-by: 120 dp after two moves of 30 px.
+        #[test]
+        fn a_swipe_goes_in_the_uis_units() {
+            let mut app = app();
+            let (area, button) = swipe_area_and_button(&mut app);
+            app.insert_resource(UiScale(0.5));
+            let f1 = finger(1);
+            let mut fingers = Fingers::new(&mut app, &[f1]);
+            fingers.frame(&mut app, &[(f1, Down(button))]);
+            fingers.frame(&mut app, &[(f1, dx(-30.0))]);
+            fingers.frame(&mut app, &[(f1, dx(-30.0))]);
+            assert_eq!(swipe(&app, area).travelled(), Vec2::new(-120.0, 0.0));
         }
 
         /// The tests' app, with picking's pointer events.
