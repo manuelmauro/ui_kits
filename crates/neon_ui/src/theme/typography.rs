@@ -1,5 +1,11 @@
 //! The faces the kit writes in ([`Fonts`]), its type scale, and text
 //! nodes in those faces.
+//!
+//! Each text node is spawned with its colour as a
+//! [`Paint<TextColor>`](crate::paint::Paint), which the kit draws (dimmed
+//! under a fade): write the paint, not the `TextColor`. Inside a skinned
+//! widget it is drawn in the skin's ink instead, and in its paint again
+//! once out of it.
 
 use std::borrow::Cow;
 
@@ -9,7 +15,10 @@ use bevy::{
     text::{FontSource, LetterSpacing},
 };
 
-use headless_ui::tokens::{FONT_XS, tracking};
+use headless_ui::{
+    paint::Paint,
+    tokens::{FONT_XS, tracking},
+};
 
 use super::{Tint, tinted};
 
@@ -125,7 +134,8 @@ fn styled_text(
     color: Tint,
 ) -> impl Scene {
     let font = font(face, size);
-    let color = tinted(color, TextColor);
+    // Painted as it spawns, so the kit draws it from its first frame.
+    let color = tinted(color, |c| Paint(TextColor(c)));
     bsn! {
         Text(content)
         @{font}

@@ -23,7 +23,9 @@ pub struct Look {
     /// The thick stripe on the left edge.
     pub stripe: Tint,
     /// Text anywhere inside the widget, except under [`OwnTextColor`](super::OwnTextColor) or
-    /// another skinned widget.
+    /// another skinned widget: given to each text as its
+    /// [`Inked`](crate::paint::Inked), which the kit draws over the text's
+    /// own paint.
     pub text: Tint,
     pub glow: Tint,
     /// How far the glow spills around the widget, blurred, in logical

@@ -38,11 +38,14 @@ pub use presets::{
 /// between them.
 ///
 /// The skin writes the widget's fill as its
-/// [`Paint<BackgroundColor>`](headless_ui::paint::Paint), which the kit
+/// [`Paint<BackgroundColor>`](crate::paint::Paint), which the kit
 /// draws: a write to the widget's `BackgroundColor` is undone in its
 /// frame. A write to the paint itself isn't told from the skin's, and
 /// the skin writes over it the next time the look eases. To colour a
-/// widget, give it a skin with that look.
+/// widget, give it a skin with that look. The text inside it is drawn in
+/// the look's text colour (see [`Look::text`]), over any paint of its own:
+/// to keep text of your own there, mark it [`OwnTextColor`] and give it a
+/// `Paint<TextColor>` of its own.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Reflect)]
 #[reflect(Component, Clone, Default)]
 #[require(SkinState)]

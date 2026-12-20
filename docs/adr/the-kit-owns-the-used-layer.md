@@ -31,6 +31,12 @@ plain marker; the outline is out of the hold model. What it found is
 written into the slice, into the write detection under "The token
 contract", into "Which phase works it out" and into the benchmarks.
 
+Slice 3 has landed: `Paint<TextColor>`, `ContentPainter` giving each
+text in a widget the widget's ink as a cover (`Inked`) and taking it back
+as the text leaves, both kits' text helpers spawning painted text, and
+neon's meter painting its text. What it found is written into the slice,
+into "Who owns text inside a kit widget" and into what slice 4 is left.
+
 ## Context
 
 ### What the hold model costs
@@ -49,8 +55,8 @@ the things it holds that way are colours:
   `BorderColor`, `Outline`, `BackgroundGradient`, `BorderGradient`,
   `BoxShadow`, the `ImageNode` tint (through `ImageRedraw`), `TextColor`,
   `TextShadow`, `TextBackgroundColor`, `StrikethroughColor`,
-  `UnderlineColor`, `TextCursorStyle` and `InlineImage` (`Painted`,
-  `anim/colours.rs:527-546`). Three cases it can't tell apart are listed in
+  `UnderlineColor`, `TextCursorStyle` and `InlineImage` (the colour
+  components among the fields of `Painted`, in `anim/colours.rs`). Three cases it can't tell apart are listed in
   `FadeOut`'s doc (`anim/mod.rs:30-131`) and tracked in #44.
 - **The focus ring** holds a widget's `Outline` at `FocusRing` while it
   shows (`focus::Ringed`, `Holdable for Outline`, `hold_rings_back`,
@@ -214,22 +220,23 @@ There are three layers, named as in CSS:
 | Layer | Who writes it | What it is |
 |---|---|---|
 | **Specified** | The game | On a kit widget: its `Skin` and props, and the resources `Palette`, `FocusRing`, `SkinEasing` and `OverscrollGlow`. On any node: `Paint<C>` for each colour component `C` it wants drawn |
-| **Computed** | The kit's look systems | `Paint<C>` on the parts the kit draws (a skinned widget's fill, frame and glow; text and icons under a `ContentInk` widget, from the widget's ink), resolved from the palette and eased between looks |
+| **Computed** | The kit's look systems | `Paint<C>` on the parts the kit draws (a skinned widget's fill, frame and glow), and a cover over the paint of the text under a `ContentInk` widget, from the widget's ink (`Inked`; icons are slice 4's), resolved from the palette and eased between looks |
 | **Used** | The kit's derivation, and nothing else | Bevy's `C`, worked out from `Paint<C>` and the focus ring, then dimmed by the fade |
 
 `Paint<C>` is one generic component in `headless_ui::paint`, the module
 that already holds `ContentInk`. It holds the value of the Bevy component
 `C` that a node is drawn in, before the fade and the ring. `C` is one of
-the 15 components the fade handles today, which are the components
-listed under `Painted` in `anim/colours.rs:527-546`.
+the 15 components the fade handles today, which are the colour
+components among the fields of `Painted`, in `anim/colours.rs`.
 
 - **`Paint<C>` brings `C`.** It requires `C` through its type parameter
   (`#[require(C)]`), which Bevy's derive can express (settled question
   7).
 - **Only what is derived can be painted.** `C` is bound by a sealed
   trait, `paint::Paintable`, implemented for each component as its slice
-  derives it: after slice 1, `BackgroundColor` alone. A `Paint<TextColor>`
-  doesn't compile until slice 3, rather than being accepted and ignored.
+  derives it: after slice 3, `BackgroundColor`, `Outline` and
+  `TextColor`. A `Paint<BorderColor>` doesn't compile until slice 4,
+  rather than being accepted and ignored.
 - **The image tint.** For the `ImageNode` tint, the paint is the tint
   alone. A whole `ImageNode` would copy the handle, and a write to it makes
   Bevy measure the image again (#45 item 5). The type is decided in
@@ -262,11 +269,16 @@ paint, as it does today.
 
 **What a game must not write:**
 
-- a colour component `C` on a node that has `Paint<C>`;
+- a colour component `C` on a node that has `Paint<C>`, or that the kit
+  covers (an inked text's `TextColor`);
 - `Outline` on a focus indicator;
 - `Paint<C>` on a part the kit paints: a skinned widget's own node for
-  the components its skin draws, or text under a `ContentInk` widget
-  that has no `OwnTextColor`.
+  the components its skin draws;
+- a text's `Inked`, which the kit gives and takes back.
+
+A `Paint<TextColor>` on text inside a widget is not on this list: the
+kit never writes it, and draws the widget's ink over it while the text
+is there (below).
 
 **What happens if it does:** the kit wins, in the same frame, and a
 debug build says so.
@@ -349,6 +361,62 @@ Why the kit wins, and not something else:
   surface it sits on, so that is a feature for later, not part of this
   contract.
 
+### Who owns text inside a kit widget
+
+A text or span inside a widget is drawn in the widget's ink, and the
+ink is the kit's alone to give and take back. The game's paint is never
+written.
+
+- **The ink is a cover, not a paint.** `ContentPainter` gives each text
+  and span under a widget, down to nested widgets and `OwnTextColor`,
+  the widget's ink as `paint::Inked`: written as the ink changes, and
+  inserted by command where the text has none. The derivation draws
+  `TextColor` from it over the text's `Paint<TextColor>`, if it has one
+  (`impl Derived for TextColor`, covered by `Inked`), as the ring covers
+  an outline's paint. Only `Text` and `TextSpan` nodes are inked: a node
+  that merely carries a `TextColor` (one Bevy's `Propagate` colours from)
+  stays the game's.
+- **The kit takes the ink back as the text leaves.** A text leaves the
+  widget by being moved out of it, or by being put under `OwnTextColor`
+  (on itself or above); it comes back by being moved in, or by losing
+  that `OwnTextColor`. `paint_newcomers` settles each of these in
+  `UiPhase::Looks` as the widget is now, whatever the widget's look
+  does: inked, with the ink of the nearest widget above, or not. Taken
+  back, a text with a paint is drawn from its paint in that frame; one
+  without is left the ink, undimmed, as a raw colour of its own
+  (`paint::uninked`), which the fade dims from there and the game writes
+  as it likes. A copy of a text doesn't copy `Inked`: it is inked where
+  it lands.
+- **A write the game makes is never undone in silence by the ink.** A
+  raw `TextColor` written on an inked text is undone in its frame, as on
+  any node the kit draws, and a debug build warns once. The warning
+  says what to write instead: `OwnTextColor` and a `Paint<TextColor>`,
+  since a paint alone would be covered (`Derived::COVERED`). A paint the
+  game writes on an inked text is kept, covered, and drawn the moment the
+  text leaves; no later look change writes over it.
+
+Why this, and not the paint the kit writes over:
+
+- **No timing dependence.** When the painter wrote the text's paint,
+  a game's paint on a text in a widget stood until the next look change
+  and was then lost, in every build, and a text that left a widget kept
+  the kit's last ink as a paint no one could tell from a game's: the
+  game's raw writes to it were undone from then on. Removing
+  `OwnTextColor` repainted nothing until the look next changed. With the
+  cover, every outcome depends only on where the text is: in a widget
+  and not kept, it is drawn in the ink; otherwise in its own paint or
+  colour. The frame a change shows in is that of `UiPhase::Looks` after
+  it, as for every kit system (`order-the-kits-systems-by-phases`).
+- **Marking the paints the kit gave was weighed and rejected.** A marker
+  on a paint the painter inserted would let the kit take back only its
+  own paints, but the painter would still write over the game's paint
+  on a text in a widget, and a game's insert of a paint onto a marked
+  text can't be told from the kit's without a second change tick per
+  text. The cover keeps the two apart by type.
+- **The cost.** A kit text spawned painted inside a widget still moves
+  archetype once, as `Inked` is inserted; a raw text did before too. The
+  benchmarks below measure `screen_appears/neon` for it.
+
 ### How the used value is worked out
 
 For a node `n` and a colour component `C` the kit owns there:
@@ -358,9 +426,12 @@ For a node `n` and a colour component `C` the kit owns there:
    - Or the skin writes it in `Looks`, from the look for the widget's
      `VisualState`, eased (`animate_skins`). The disabled look is one of
      those looks, not a modifier on top of them.
-   - Or `ContentPainter` writes it in `Looks`, from the nearest widget's
-     ink.
-2. **Ring:**
+2. **Cover:**
+   - For `TextColor` on a text under a widget (no `OwnTextColor` or
+     nested widget between), the widget's ink, which `ContentPainter`
+     gives the text in `Looks` as its `Inked`. It covers the text's paint
+     without touching it, so the paint is drawn again in the frame the
+     ink is taken back.
    - For `Outline` on an indicator that shows its ring (the plain marker
      `Ringed`, put on and taken off in `FocusRings` by
      `update_focus_rings`), the outline is `FocusRing`'s width, offset and
@@ -817,21 +888,108 @@ writes raw colours sees.
        `the_fade_leaves_a_bare_indicators_outline_to_the_kit` and
        `a_colour_taken_off_a_painted_node_is_given_back_in_its_frame`.
 3. **Text.**
-   - What it delivers: `ContentPainter` writes `Paint<TextColor>` on each
-     text and span under a widget, including newcomers (`paint_newcomers`).
-     The kits' text helpers spawn text with its paint already on, so it
-     doesn't move archetype.
+   - What it delivers: `ContentPainter` gives each text and span under a
+     widget the widget's ink, including newcomers (`paint_newcomers`),
+     as a cover over its paint (`Inked`), and takes it back as the text
+     leaves. The kits' text helpers spawn text with its paint already on.
    - Red tests:
      - a span added to a kit label under a fade fades in its frame;
      - text under `OwnTextColor` keeps its own paint, with a sibling
        without `OwnTextColor` as the control.
    - What a game sees: text of its own inside a widget is given
      `OwnTextColor` and `Paint<TextColor>`.
+   - **What landed.**
+     - `TextColor` is paintable and covered (`derived!(bare:
+       BackgroundColor; covered: Outline, TextColor)`, with `Inked` as its
+       cover): a text or a span with a `Paint<TextColor>` or an `Inked`
+       is drawn by `derive_colours::<TextColor>`, and the fade's `Painted`
+       leaves its colour out (`Owner<TextColor>`).
+     - `ContentPainter` gives each text and span under a widget its
+       `Inked`, written only where the ink changes it, and inserted by
+       command where there is none. The command lands before
+       `FinalPaint` when the painter runs in `Update` or `PostUpdate`, as
+       the kits' looks do, so the text is drawn in the ink in that frame.
+       `paint_newcomers` settles text that comes in, leaves, or gains or
+       loses `OwnTextColor` (see "Who owns text inside a kit widget").
+       The painter still writes an `InkIcon`'s tint and an `InkMark`'s
+       `BorderColor` as Bevy's components: the tint and the border are
+       slice 4's.
+     - neon's and pastel's `styled_text` (behind `theme::text`,
+       `display`, `caption`, `hand`, `flourish`, `in_face`) spawn text
+       with `tinted(color, |c| Paint(TextColor(c)))`. neon's meter writes
+       its text's paint (`update_meters`).
+     - The red tests, in `headless_ui/src/used.rs` unless named:
+       `a_painted_text_and_span_are_drawn_from_their_paints_under_fades`
+       (a game's paint on a text and on a span, under two fades, beside
+       a raw span) and
+       `the_fade_draws_a_painted_texts_background_again_without_a_warning`;
+       the tests that hold for every component the kit draws from a paint
+       are written once, generic over a `Fixture` (the node it is on, and
+       its colour), and run for `BackgroundColor` and `TextColor`:
+       `a_paint_taken_away_under_a_fade_fades_once_and_comes_back_in_full`,
+       `a_write_to_a_painted_colour_is_undone_in_its_frame` (in `Update`
+       and in `Last`), `a_clone_copies_the_paint_and_draws_its_own_colour`,
+       `a_clone_that_denies_the_paint_copies_its_colour_as_drawn`,
+       `a_clone_that_denies_the_colour_copies_no_paint` and
+       `a_keep_clone_leaves_a_node_its_own_colours_paint_and_draws_the_one_it_gives`.
+       Slice 4 adds a `Fixture` and a line to each for a component.
+       In `paint.rs`, `a_widgets_ink_covers_the_text_under_it_unless_it_keeps_its_own`
+       (raw and painted text under a widget, and both under
+       `OwnTextColor`, as the ink changes and under a fade, with the
+       game's paint kept and no warning); in neon's `widgets.rs`,
+       `a_span_added_to_a_label_under_a_fade_is_inked_and_dimmed_once_in_its_frame`
+       (the span's share of the ink exactly),
+       `text_deep_in_a_button_follows_its_skin_unless_it_keeps_its_own`
+       (ported to a paint of its own, with a raw text under
+       `OwnTextColor` given nothing, in the scene as the skin first
+       paints and coming later, and again as the ink changes),
+       `what_comes_into_a_settled_skin_is_painted`
+       (a raw and a painted newcomer), `the_text_helpers_spawn_text_painted`
+       (in pastel's too) and the meter's paint in
+       `a_meter_fills_to_its_value_and_follows_it`. In `anim/mod.rs`,
+       `a_clear_texts_background_fades_as_bevy_draws_it` now pins the
+       mark on the layout.
+     - Two counts changed: as a neon button eases, its label's
+       `Inked` is written as well as its `TextColor`; as a
+       pastel button is pressed, whose label keeps its ink, neither is
+       (`counts::a_press_repaints_only_its_button_from_the_frame_it_lands`).
+     - Three things the slice found that this ADR had wrong or left out.
+       The fade drew a text's faded `TextBackgroundColor` again by
+       marking the text's `TextColor`, which the kit owns once the text
+       is painted, so the derivation took the mark for a game's write
+       and warned of it. Bevy 0.20 also draws a text again for a change
+       to its `TextLayoutInfo` (`extract_uinode_changes`), whose change
+       no UI system of Bevy 0.20 reads but the extraction (a game's
+       `Changed<TextLayoutInfo>` does see the fade's mark), so the fade
+       marks that instead, and no write check needs to excuse it. neon's meter was listed with the
+       displays in slice 4, but its text comes from the text helpers, so
+       once they paint, its raw write would be undone: it paints its
+       text here, and its bar stays slice 4's. And a text the painter
+       reaches is given its `Inked` by command, which moves its
+       archetype once.
+     - From the review (#73): who owns text inside a widget, as decided
+       above. As first built, the painter wrote the text's paint and
+       inserted one on a raw text, so a game's paint there was written
+       over at the next look change; a text that left a widget kept the
+       kit's paint, and a game's raw writes to it were undone; removing
+       `OwnTextColor` repainted nothing until the look changed; and the
+       warning on a raw write to such a text advised writing the paint,
+       which the next look change would undo. The ink became a cover
+       (`Inked`) the kit gives and takes back, and the warning on an
+       inked text names `OwnTextColor`. The painter inks only `Text`
+       and `TextSpan` nodes. Pinned in `paint.rs` by
+       `a_text_leaving_its_widget_takes_the_ink_back_off`,
+       `own_text_colour_given_or_taken_away_settles_the_text_under_it`,
+       `a_write_to_an_inked_texts_colour_says_to_keep_its_own`,
+       `a_text_spawned_into_a_widget_as_it_moves_is_inked`,
+       `a_box_kept_as_it_moves_takes_the_ink_off_its_text` and
+       `only_text_and_spans_take_the_ink`.
 4. **Every other colour component, and every other kit writer.**
    - What it delivers: borders, gradients, shadows, the image tint (a
      tint-only paint, written through `ImageRedraw`), the text extras,
      `InlineImage`, and `TextCursorStyle`, plus pastel's skins and pattern
-     layers, the glow, neon's checkbox and displays, and `themed`/`tinted`
+     layers, the glow, neon's checkbox and displays (the meter's text is
+     slice 3's), `ContentPainter`'s icons and marks, and `themed`/`tinted`
      producing paints. It deletes `ColourTracks` and the rest of
      `anim/colours.rs` (above), and the 15 tests listed.
    - What a game sees: **this is the breaking slice.** A node under a
@@ -843,9 +1001,11 @@ writes raw colours sees.
      - *How `C` is written and marked.* `derive_colours` takes `&mut C`,
        reads `Changed<C>` and marks `C`. The image tint writes through
        `ImageRedraw`, past `ImageNode`'s change detection, and marks
-       `ImageNodeSize`; a `TextBackgroundColor` needs its text's
-       `TextColor` marked for Bevy 0.20 to draw it again (as
-       `anim/colours.rs` does). The tint's paint type is not decided
+       `ImageNodeSize`; a `TextBackgroundColor` needs its text marked for
+       Bevy 0.20 to draw it again: since slice 3 the fade marks the
+       text's `TextLayoutInfo` for that, not its `TextColor`, which the
+       kit owns on a painted text, and the derivation can do the same,
+       which no write check judges. The tint's paint type is not decided
        yet (settled under "The rule"), and the shape of that hook (a
        `QueryData` for the used value, with its own write, mark and
        last-change tick) follows from it, so it is added with the tint,
@@ -855,8 +1015,15 @@ writes raw colours sees.
        so an `ImageRedraw` writer passes it `ImageNode`'s tick, which
        its own writes never move.
      - *A cover per node.* `Derived::cover` is given the node's covered
-       marker, so a cover that varies by node (a selection's or an
-       error's outline) can read it there. No slice needs one.
+       component, so a cover that varies by node can read it there.
+       Slice 3's `Inked` is the first: a text's ink is per widget. The
+       derivation goes over a node whose cover came or changed
+       (`Changed<Covered>`). An icon's tint and a mark's border, which
+       `ContentPainter` writes today, follow the text: the widget's ink
+       as a cover over the part's own paint, of a covered component of
+       their own (an `Inked` on a text says nothing of its border), given
+       through the painter's `give` (written only on a change, inserted by
+       command where missing) and taken back as the part leaves.
      - *Bare components.* `derived!` writes a bare component's
        `Derived`, so each of the 12 is one name in its list.
 5. **The records.**
@@ -1009,6 +1176,26 @@ medians in µs, least of two; every pair of rounds agreed within 1.5%:
 Nothing moved by more than 2%, so nothing was profiled. The fade,
 which now asks `used::Owner` for each node's background and outline
 in place of two `Has` checks, costs what it did.
+
+**Slice 3's validation run**, base a6cc472 (`origin/main`) against the
+reviewed head, the same method: four benchmarks the slice's paths
+touch, two alternating rounds from separate builds, binaries checked to
+differ (shasum `cc1280c` against `db73b2c`), started with no `rustc`
+running (load falling from 13 to 3). Criterion medians in µs, least of
+two; every pair of rounds agreed within 1.1%:
+
+| Bench | Base | Head | Change | Base rounds | Head rounds |
+|---|---|---|---|---|---|
+| `easing/neon/100` | 92.64 | 94.53 | +2.0% | 92.70, 92.64 | 94.53, 94.63 |
+| `fading/neon/100` | 108.49 | 112.04 | +3.3% | 108.49, 109.66 | 112.04, 112.97 |
+| `fading/pastel/100` | 131.75 | 135.04 | +2.5% | 131.75, 132.35 | 135.86, 135.04 |
+| `screen_appears/neon` | 254.66 | 260.98 | +2.5% | 254.66, 255.52 | 263.82, 260.98 |
+
+Nothing moved by more than 5%, so nothing was profiled. The fade's
+loop asks one more `Owner` per node, and marks a text's layout in
+place of its colour; a neon label's ease writes its `Inked` as well as
+its `TextColor`; and each kit text in a widget moves archetype once as
+its `Inked` is inserted.
 
 ## Consequences
 

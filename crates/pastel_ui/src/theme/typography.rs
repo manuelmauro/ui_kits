@@ -11,6 +11,12 @@
 //!
 //! The type scale is the shared one (`headless_ui::tokens`), in rem, so it
 //! follows the player's text size.
+//!
+//! Each text node is spawned with its colour as a
+//! [`Paint<TextColor>`](crate::paint::Paint), which the kit draws (dimmed
+//! under a fade): write the paint, not the `TextColor`. Inside a skinned
+//! widget it is drawn in the skin's ink instead, and in its paint again
+//! once out of it.
 
 use std::borrow::Cow;
 
@@ -19,7 +25,10 @@ use bevy::{
     prelude::*,
     text::{FontSource, FontWeight, LetterSpacing},
 };
-use headless_ui::tokens::{FONT_LG, FONT_XS, tracking};
+use headless_ui::{
+    paint::Paint,
+    tokens::{FONT_LG, FONT_XS, tracking},
+};
 
 use super::{Tint, tinted};
 
@@ -179,7 +188,8 @@ fn styled_text(
     color: impl Into<Tint>,
 ) -> impl Scene {
     let font = font(face, size);
-    let color = tinted(color, TextColor);
+    // Painted as it spawns, so the kit draws it from its first frame.
+    let color = tinted(color, |c| Paint(TextColor(c)));
     bsn! {
         Text(content)
         @{font}

@@ -33,6 +33,11 @@ use crate::theme::RADIUS_CONTROL;
 /// The looks of a widget at rest, under the pointer, pressed, and while
 /// [`InteractionDisabled`](bevy::ui::InteractionDisabled), and the corners
 /// it is cut with. Widgets ease between the looks.
+///
+/// The text inside it is drawn in the look's text colour, over any paint
+/// of its own (see [`Look::text`]): to keep text of your own there, mark
+/// it [`OwnTextColor`] and give it a
+/// [`Paint<TextColor>`](crate::paint::Paint) of its own.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Reflect)]
 #[reflect(Component, Clone, Default)]
 #[require(SkinState)]

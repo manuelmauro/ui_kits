@@ -77,11 +77,12 @@ Colours work differently, in two ways.
 
 **On kit widgets, the look decides.** A skinned widget's fill, frame and
 glow come from its `Skin`. The text inside it comes from its
-`ContentInk`. If you write `BackgroundColor` on a skinned button, the
-skin's colour wins: restyle a kit widget by giving it a different
-`Skin`. To keep a different colour on text
-inside a widget, mark the text `OwnTextColor` and give it its own
-`TextColor`.
+`ContentInk`, which the kit gives each text as its `Inked` (from slice 3
+on, below). If you write `BackgroundColor` on a skinned
+button, the skin's colour wins: restyle a kit widget by giving it a
+different `Skin`. To keep a different colour on text inside a widget,
+mark the text `OwnTextColor` and give it a `Paint<TextColor>` of its
+own.
 
 **Under a fade, everything dims.** `FadeOut` dims every colour that
 Bevy's UI draws, on the node and everything under it: backgrounds,
@@ -148,8 +149,29 @@ Slice by slice:
   neither paint nor ring), with a warning in a debug build; one written
   in `Last` after `FinalPaint` shows its colour for that frame, and is
   replaced in the next.
-- **From slice 3 on, text of your own inside a kit widget** gets
-  `OwnTextColor` and a `Paint<TextColor>`.
+- **From slice 3 on, text is painted.** A text or span with a
+  `Paint<TextColor>` is drawn from it, dimmed under a fade. The kits'
+  text helpers (`theme::text` and the rest) spawn text with its paint
+  already on.
+- **Who owns text inside a kit widget.** The widget's ink is drawn over
+  the text and spans inside it: the kit gives each one an `Inked`, the
+  ink as it is now, and takes it back as the text leaves. It never
+  writes your paint: a text's own `Paint<TextColor>` is covered while
+  the text is in the widget, and drawn again once it is out. The text
+  leaves the widget by being moved out of it, or put under
+  `OwnTextColor`; it comes back by being moved in, or by its
+  `OwnTextColor` being taken away. The kit settles a text that moved,
+  or whose `OwnTextColor` came or went, in `UiPhase::Looks`, so in that
+  frame if you do it before. A raw text that leaves keeps the ink as its
+  own raw colour, yours to write from then on, and fades as before until
+  slice 4.
+  - Text of your own inside a kit widget gets `OwnTextColor` and a
+    `Paint<TextColor>`: under `OwnTextColor` the ink never reaches it, and
+    a raw text there is given nothing.
+  - A raw `TextColor` written on a painted or inked text is replaced in
+    its frame, with a warning in a debug build. On an inked text the
+    warning says to give it `OwnTextColor` and a paint, as a paint alone
+    would not show.
 - **In slice 4, the breaking one,** you colour nodes a fade may reach
   through `Paint<C>`, such as `Paint<BackgroundColor>`, and not through
   Bevy's colour components. The kits' `themed` and `tinted` helpers

@@ -9,7 +9,7 @@ use bevy::{
         query::{QueryData, QueryState},
     },
     prelude::*,
-    text::{StrikethroughColor, TextCursorStyle, UnderlineColor},
+    text::{StrikethroughColor, TextCursorStyle, TextLayoutInfo, UnderlineColor},
 };
 
 use crate::{
@@ -519,6 +519,12 @@ pub(crate) struct Painted {
     shadow: Option<&'static mut BoxShadow>,
     image: Option<ImageRedraw>,
     text: Option<&'static mut TextColor>,
+    /// Whether the kit draws the text's colour, from its paint: the fade
+    /// leaves it out.
+    text_owner: Owner<TextColor>,
+    /// A text's glyphs as laid out, marked to draw it again with its
+    /// background (below).
+    layout: Option<&'static mut TextLayoutInfo>,
     text_shadow: Option<&'static mut TextShadow>,
     text_background: Option<&'static mut TextBackgroundColor>,
     strikethrough: Option<&'static mut StrikethroughColor>,
@@ -554,18 +560,22 @@ impl PaintedItem<'_, '_> {
         brush.component(self.border_gradient.as_mut());
         brush.component(self.shadow.as_mut());
         brush.component(self.image.as_mut());
-        brush.component(self.text.as_mut());
+        brush.component(unpainted(&mut self.text, self.text_owner.owned()));
         debug_assert_eq!(brush.component, TEXT, "the text's number");
         brush.component(self.text_shadow.as_mut());
         if brush.component(self.text_background.as_mut()) {
             // Bevy 0.20 draws a text again for a change to its
-            // `TextColor`, but for one to its `TextBackgroundColor` only
-            // on a span (`extract_uinode_changes` in bevy_ui_render): the
-            // mark makes it draw the background as faded on a text whose
-            // `TextColor` the fade leaves as it is, being clear. Look at
+            // `TextColor` or its `TextLayoutInfo`, but for one to its
+            // `TextBackgroundColor` only on a span
+            // (`extract_uinode_changes` in bevy_ui_render): the mark makes
+            // it draw the background as faded on a text whose glyphs
+            // don't change, being clear, or drawn by the kit from a paint.
+            // Not the `TextColor`, which the kit may own: no UI system of
+            // Bevy 0.20 reads the layout's change but the extraction (a
+            // game's `Changed<TextLayoutInfo>` sees the mark). Look at
             // this again when Bevy is upgraded.
-            if let Some(text) = &mut self.text {
-                text.set_changed();
+            if let Some(layout) = &mut self.layout {
+                layout.set_changed();
             }
         }
         debug_assert_eq!(brush.component, TEXT_BACKGROUND, "its number");
