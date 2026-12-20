@@ -1,4 +1,6 @@
-//! When the kits' systems run: the [`UiPhase`]s of a frame.
+//! When the kits' systems run: the [`UiPhase`]s of a frame, and the
+//! frames themselves, which every animation of the kits asks for while it
+//! moves ([`NextFrame`]).
 //!
 //! Every system of every kit is, in each schedule it runs in, in exactly
 //! one phase, one of that schedule's (the release of focus under a fade
@@ -33,13 +35,18 @@
 use bevy::{
     a11y::AccessibilitySystems,
     camera::visibility::VisibilitySystems,
-    ecs::schedule::{InternedScheduleLabel, ScheduleLabel},
+    ecs::{
+        message::{MessageRegistry, MessageUpdateSystems, ShouldUpdateMessages},
+        schedule::{InternedScheduleLabel, ScheduleLabel},
+        system::SystemParam,
+    },
     input::InputSystems,
     input_focus::InputFocusSystems,
     picking::PickingSystems,
     prelude::*,
     ui::UiSystems,
     ui_widgets::MenuFocusSystem,
+    window::RequestRedraw,
 };
 
 /// The phases of a frame the kits' systems run in, in the order they run.
@@ -165,57 +172,147 @@ impl UiPhase {
     }
 }
 
-/// Configures the phases. Every public plugin of headless_ui adds it, so
-/// any of them alone has its systems' phases ordered; added more than
-/// once, it configures once.
+/// What an animation of the kits asks for the next frame with: Bevy's
+/// [`RequestRedraw`], for which a reactive app (`WinitSettings` in
+/// `UpdateMode::Reactive`, as an idle game paces itself) runs the next
+/// frame at once, without input and before its wait is over.
+///
+/// Whatever moves on its own, by the clock rather than by input (a fade,
+/// a fling, an edge's glow fading, a carousel's spring, a skin's ease),
+/// asks for the next frame in every frame after which it is still on its
+/// way, and in no other: not once it has drawn its end, nor while it waits
+/// on a finger, which wakes the app itself. So an app that only runs when
+/// asked draws every animation to its end, and a settled screen lets it
+/// sleep. A game's pacing that picks a frame rate goes by the same
+/// requests: while one comes each frame, something is moving.
+///
+/// The system that moves an animation asks, after moving it for the
+/// frame, in the phase it moves it in, and no later than
+/// [`UiPhase::FinalPaint`]: a request read after that (a game's pacing in
+/// `Last`) is there to read.
+///
+///
+/// It is also the clock the animation moves by ([`NextFrame::step`]): the
+/// real one, `Time<Real>`. The kits' UI is not the game: it moves while a
+/// game pauses its own clock (`Time<Virtual>`) under a pause menu, or
+/// slows it.
+///
+/// A system takes one `NextFrame`, takes its [`step`](NextFrame::step),
+/// and calls [`ask_if`](NextFrame::ask_if) once in every run, for all it
+/// moves.
+#[derive(SystemParam)]
+pub struct NextFrame<'w, 's> {
+    time: Res<'w, Time<Real>>,
+    redraw: MessageWriter<'w, RequestRedraw>,
+    /// Whether the system asked for this frame.
+    asked: Local<'s, bool>,
+}
+
+/// The longest a motion moves in the frame that sets it off: a frame of a
+/// 60 Hz display.
+pub const FIRST_STEP: f32 = 1.0 / 60.0;
+
+impl NextFrame<'_, '_> {
+    /// How long what the system moves moves on by in this frame, in
+    /// seconds: the time since the frame before, by the real clock, while
+    /// the system asked for this frame. Otherwise nothing it moves was on
+    /// its way before this frame, and what moves now was set off in it (a
+    /// finger lifted, a page turned), so at most [`FIRST_STEP`]: the time
+    /// since the frame before may be all the time the app slept, which is
+    /// not the motion's.
+    pub fn step(&self) -> f32 {
+        let since = self.time.delta_secs();
+        if *self.asked {
+            since
+        } else {
+            since.min(FIRST_STEP)
+        }
+    }
+
+    /// Asks for the next frame if what the system moves is `moving`: still
+    /// on its way after this frame. Call it once in every run of the
+    /// system, for all it moves: it is also how [`step`](Self::step)
+    /// knows the next frame was asked for.
+    pub fn ask_if(&mut self, moving: bool) {
+        *self.asked = moving;
+        if moving {
+            self.redraw.write(RequestRedraw);
+        }
+    }
+}
+
+/// Configures the phases, and registers the [`RequestRedraw`] a
+/// [`NextFrame`] writes, so the kits need no `WindowPlugin` to run. Every
+/// public plugin of headless_ui adds it, so any of them alone has its
+/// systems' phases ordered and its animations' requests registered; added
+/// more than once, it configures once.
 pub(crate) struct PhasesPlugin;
 
 impl Plugin for PhasesPlugin {
     fn build(&self, app: &mut App) {
         use UiPhase::*;
-        app.configure_sets(
-            PreUpdate,
-            (
-                Ready
-                    .after(InputSystems)
-                    .before(PickingSystems::Hover)
-                    .before(PickingSystems::Last)
-                    .before(InputFocusSystems::Dispatch),
-                Hovered
-                    .after(bevy::picking::hover::generate_hovermap)
-                    .before(bevy::picking::events::pointer_events),
-                Input
-                    .after(PickingSystems::Last)
-                    .after(InputFocusSystems::Dispatch),
+        app.add_message::<RequestRedraw>()
+            .add_systems(First, age_requests.before(MessageUpdateSystems))
+            .configure_sets(
+                PreUpdate,
+                (
+                    Ready
+                        .after(InputSystems)
+                        .before(PickingSystems::Hover)
+                        .before(PickingSystems::Last)
+                        .before(InputFocusSystems::Dispatch),
+                    Hovered
+                        .after(bevy::picking::hover::generate_hovermap)
+                        .before(bevy::picking::events::pointer_events),
+                    Input
+                        .after(PickingSystems::Last)
+                        .after(InputFocusSystems::Dispatch),
+                )
+                    .chain(),
             )
-                .chain(),
-        )
-        .configure_sets(Update, (Parts, VisualStates, Behaviour, Looks).chain())
-        .configure_sets(
-            PostUpdate,
-            (
-                // Bevy orders its UI stack, which picking and drawing go
-                // by, against none of its other sets: before it, a node
-                // spawned here is picked and drawn in this frame.
-                Structure
-                    .before(UiSystems::Prepare)
-                    .before(UiSystems::Stack)
-                    .before(VisibilitySystems::VisibilityPropagate),
-                FocusRings
-                    .after(MenuFocusSystem)
-                    .before(InputFocusSystems::FocusChangeEvents)
-                    .before(UiSystems::Layout),
-                BeforeLayout
-                    .in_set(UiSystems::Layout)
-                    .before(bevy::ui::ui_layout_system),
-                AfterLayout
-                    .after(UiSystems::Layout)
-                    .after(UiSystems::PostLayout)
-                    .before(AccessibilitySystems::Update),
+            .configure_sets(Update, (Parts, VisualStates, Behaviour, Looks).chain())
+            .configure_sets(
+                PostUpdate,
+                (
+                    // Bevy orders its UI stack, which picking and drawing go
+                    // by, against none of its other sets: before it, a node
+                    // spawned here is picked and drawn in this frame.
+                    Structure
+                        .before(UiSystems::Prepare)
+                        .before(UiSystems::Stack)
+                        .before(VisibilitySystems::VisibilityPropagate),
+                    FocusRings
+                        .after(MenuFocusSystem)
+                        .before(InputFocusSystems::FocusChangeEvents)
+                        .before(UiSystems::Layout),
+                    BeforeLayout
+                        .in_set(UiSystems::Layout)
+                        .before(bevy::ui::ui_layout_system),
+                    AfterLayout
+                        .after(UiSystems::Layout)
+                        .after(UiSystems::PostLayout)
+                        .before(AccessibilitySystems::Update),
+                )
+                    .chain(),
             )
-                .chain(),
-        )
-        .configure_sets(Last, FinalPaint);
+            .configure_sets(Last, FinalPaint);
+    }
+}
+
+/// Moves the [`RequestRedraw`]s on a frame in each frame Bevy doesn't, so
+/// a request is kept for the frame it is written in and the next, as Bevy
+/// keeps any message, and then dropped.
+///
+/// Bevy's runner (bevy_winit) reads, after each frame, every request still
+/// kept. Bevy moves messages on only in a frame after a fixed step
+/// (`TimePlugin` holds them until `FixedUpdate` has seen them), and a
+/// paused game clock (`Time<Virtual>`) takes no fixed step: the last
+/// request would be kept, and read again, for as long as the pause lasts,
+/// so the app would run frame after frame. This keeps it to one frame past
+/// the last request, whatever the game's clock does.
+fn age_requests(registry: Res<MessageRegistry>, mut requests: ResMut<Messages<RequestRedraw>>) {
+    if registry.should_update == ShouldUpdateMessages::Waiting {
+        requests.update();
     }
 }
 
@@ -482,5 +579,87 @@ mod tests {
             ordered(&app, UiPhase::Hovered, events),
             "Hovered, the events"
         );
+    }
+
+    /// Whether the probe's motion is on its way after each frame, and the
+    /// steps its `NextFrame` gave it.
+    #[derive(Resource, Default)]
+    struct Steps {
+        moving: bool,
+        taken: Vec<f32>,
+    }
+
+    fn step_probe(mut next: NextFrame, mut steps: ResMut<Steps>) {
+        let step = next.step();
+        steps.taken.push(step);
+        let moving = steps.moving;
+        next.ask_if(moving);
+    }
+
+    /// A motion steps by the whole time since the frame before while it
+    /// asked for this frame, however long that was (a game that caps its
+    /// rate runs the next frame late); and by no more than a frame of
+    /// 60 Hz in a frame it didn't ask for, which comes after however long
+    /// the app slept.
+    ///
+    /// Wrong answers: every step clamped, which slows every motion in a
+    /// game that draws under 60 fps; and none clamped, which takes the
+    /// sleep for the motion's own time. Ruled out by: a late frame asked
+    /// for, which takes its whole time, and one not asked for, clamped.
+    #[test]
+    fn a_motion_steps_by_the_time_it_was_on_its_way() {
+        let mut app = ui_testkit::headless_app();
+        app.add_plugins(PhasesPlugin)
+            .init_resource::<Steps>()
+            .add_systems(Update, step_probe);
+        app.update();
+        app.world_mut().resource_mut::<Steps>().moving = true;
+        ui_testkit::a_frame_after(&mut app, 0.5);
+        ui_testkit::a_frame_after(&mut app, 0.25);
+        app.world_mut().resource_mut::<Steps>().moving = false;
+        app.update();
+        ui_testkit::a_frame_after(&mut app, 2.0);
+        let taken = &app.world().resource::<Steps>().taken;
+        assert_eq!(taken[1..], [FIRST_STEP, 0.25, ui_testkit::DT, FIRST_STEP]);
+    }
+
+    /// Bevy keeps a request for the frame it is written in and the next,
+    /// and then drops it, though no fixed step comes (the game's clock
+    /// paused): its runner reads every request kept, and runs a frame for
+    /// each.
+    ///
+    /// Wrong answer: requests left to Bevy's message update alone, which
+    /// waits on a fixed step: one kept for the whole pause. And moved on a
+    /// second time in a frame Bevy moves them too: one dropped before the
+    /// frame after it ends. Ruled out by: the request still kept after
+    /// the next frame with fixed steps coming, and gone after the one past
+    /// it in both cases.
+    #[test]
+    fn a_request_is_kept_for_its_frame_and_the_next() {
+        for paused in [false, true] {
+            let mut app = ui_testkit::headless_app();
+            app.add_plugins(PhasesPlugin)
+                .init_resource::<Steps>()
+                .add_systems(Update, step_probe);
+            frames_of(&mut app, 3);
+            if paused {
+                app.world_mut().resource_mut::<Time<Virtual>>().pause();
+            }
+            app.world_mut().resource_mut::<Steps>().moving = true;
+            app.update();
+            app.world_mut().resource_mut::<Steps>().moving = false;
+            let kept = |app: &App| app.world().resource::<Messages<RequestRedraw>>().len();
+            assert_eq!(kept(&app), 1, "paused {paused}: written");
+            app.update();
+            assert_eq!(kept(&app), 1, "paused {paused}: the next frame");
+            app.update();
+            assert_eq!(kept(&app), 0, "paused {paused}: the one past it");
+        }
+    }
+
+    fn frames_of(app: &mut App, n: usize) {
+        for _ in 0..n {
+            app.update();
+        }
     }
 }

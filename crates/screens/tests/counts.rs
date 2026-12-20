@@ -22,7 +22,7 @@ use headless_ui::{
 };
 use pastel_ui::pattern::PatternLayer;
 use ui_testkit::{
-    all, changes_in_a_frame, frames, layout_app, load_faces, one, rect, showing, touch,
+    all, asking, changes_in_a_frame, frames, layout_app, load_faces, one, rect, showing, touch,
     written_in_a_frame,
 };
 
@@ -96,17 +96,21 @@ fn components(app: &App) -> (usize, usize) {
 }
 
 /// A settled screen writes nothing, with any of these screens' widgets on
-/// it: an idle game lays nothing out and extracts nothing again.
+/// it, and asks for no frame: an idle game lays nothing out, extracts
+/// nothing again, and a reactive one sleeps until the next input.
 ///
-/// Wrong answer: an animation that writes the look it is already at, which
-/// no picture shows.
+/// Wrong answers: an animation that writes the look it is already at,
+/// which no picture shows; and one that asks for the next frame whether
+/// or not it moves, which keeps every idle screen awake (and passes the
+/// tests of an idle app below).
 #[test]
 fn a_settled_screen_writes_nothing() {
     let bare = bare(1);
     let gallery = showing(neon(900), screens::neon::gallery(), IN_PLACE);
     for (name, mut app) in tea_parties(900).into_iter().chain([("gallery", gallery)]) {
         for frame in 0..3 {
-            assert_eq!(changes_in_a_frame(&mut app), bare, "{name}, frame {frame}");
+            let frame_did = asking(&mut app, changes_in_a_frame);
+            assert_eq!(frame_did, (bare.clone(), false), "{name}, frame {frame}");
         }
     }
 }

@@ -390,7 +390,7 @@ pub(super) fn swipe_pages(
     mut areas: WithAreas<(&mut PageSwipe, &mut Overscroll)>,
     (children, pagers, carousels): (Query<&Children>, Query<&Pager>, Query<(), With<Carousel>>),
     down: FingersDown,
-    (ui_scale, time, reduced): (Res<UiScale>, Res<Time>, Res<ReducedMotion>),
+    (ui_scale, time, reduced): (Res<UiScale>, Res<Time<Real>>, Res<ReducedMotion>),
     mut commands: Commands,
 ) {
     let area = drag.entity;
@@ -516,7 +516,7 @@ pub(crate) fn end_swipes(
         Query<&mut Pager>,
         Query<(&mut Carousel, Option<&ComputedNode>)>,
     ),
-    (time, reduced): (Res<Time>, Res<ReducedMotion>),
+    (time, reduced): (Res<Time<Real>>, Res<ReducedMotion>),
     mut lost: ResMut<LostSwipes>,
     mut commands: Commands,
 ) {
@@ -615,7 +615,7 @@ fn lift_off(
 
 /// Forgets the speed of each swipe whose finger holds still: one let go
 /// now wouldn't flick, and its velocity says so.
-pub(super) fn hold_swipes_still(mut swipes: Query<&mut PageSwipe>, time: Res<Time>) {
+pub(super) fn hold_swipes_still(mut swipes: Query<&mut PageSwipe>, time: Res<Time<Real>>) {
     let now = time.elapsed_secs();
     for mut swipe in &mut swipes {
         if swipe.velocity != Vec2::ZERO {

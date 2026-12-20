@@ -28,7 +28,7 @@
 //! off and doesn't activate; the first finger lifting, the second carries
 //! the drag on.
 
-use crate::schedule::UiPhase;
+use crate::schedule::{NextFrame, UiPhase};
 use bevy::{
     picking::{
         PickingSystems,
@@ -379,17 +379,19 @@ fn wheel_stops_fling(scroll: On<PointerScroll>, mut scrolls: Query<&mut ScrollDr
 }
 
 /// Moves flinging scrolls on, slowing; one that runs into an end stops
-/// there and lights that edge.
+/// there and lights that edge. Asks for the next frame while one is
+/// still flinging.
 fn fling(
-    time: Res<Time<Real>>,
     mut scrolls: Query<(
         &mut ScrollDrag,
         &mut ScrollPosition,
         &mut Overscroll,
         &ComputedNode,
     )>,
+    mut next: NextFrame,
 ) {
-    let seconds = time.delta_secs();
+    let seconds = next.step();
+    let mut moving = false;
     for (mut state, mut position, mut overscroll, node) in &mut scrolls {
         if !state.flinging() {
             continue;
@@ -410,7 +412,9 @@ fn fling(
             }
             state.fling = 0.0;
         }
+        moving |= state.flinging();
     }
+    next.ask_if(moving);
 }
 
 /// How far a fling at `speed` dp a second goes in `seconds`, and its
@@ -2486,6 +2490,11 @@ mod tests {
             app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
                 std::time::Duration::from_secs_f64(1.0 / fps),
             ));
+            app.update();
+            // Flinging, a frame, so the hit isn't the frame that sets it
+            // off, which steps no more than a 60th of a second.
+            app.world_mut().get_mut::<ScrollPosition>(scroll).unwrap().y = 100.0;
+            app.world_mut().get_mut::<ScrollDrag>(scroll).unwrap().fling = speed;
             app.update();
             // At its end, flinging on toward it.
             app.world_mut().get_mut::<ScrollPosition>(scroll).unwrap().y = 200.0;

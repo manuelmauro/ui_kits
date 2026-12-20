@@ -25,7 +25,9 @@ use bevy::{
     scene::ScenePlugin,
     time::TimeUpdateStrategy,
     ui::{UiPlugin, UiScale},
-    window::{ExitCondition, PrimaryWindow, WindowEvent, WindowPlugin, WindowResolution},
+    window::{
+        ExitCondition, PrimaryWindow, RequestRedraw, WindowEvent, WindowPlugin, WindowResolution,
+    },
 };
 
 /// One frame, in seconds. The apps' time steps by exactly this each update
@@ -341,6 +343,96 @@ pub fn changes_in_a_frame(app: &mut App) -> BTreeMap<String, usize> {
         .collect()
 }
 
+/// Runs `frame`, which runs a frame of `app`, and says beside what it
+/// returns whether that frame asked for the next: wrote Bevy's
+/// [`RequestRedraw`]. A reactive app (`WinitSettings` in
+/// `UpdateMode::Reactive`) runs the next frame at once for it, with no
+/// input and its wait not over.
+///
+/// # Panics
+///
+/// If nothing in `app` registered [`RequestRedraw`].
+pub fn asking<T>(app: &mut App, frame: impl FnOnce(&mut App) -> T) -> (T, bool) {
+    let requests = |app: &App| {
+        app.world()
+            .get_resource::<Messages<RequestRedraw>>()
+            .expect("nothing registered RequestRedraw")
+            .get_cursor_current()
+    };
+    let mut cursor = requests(app);
+    let ran = frame(app);
+    let messages = app.world().resource::<Messages<RequestRedraw>>();
+    let asked = cursor.read(messages).next().is_some();
+    (ran, asked)
+}
+
+/// Runs a frame, and says whether it asked for the next (see [`asking`]).
+pub fn asks_for_a_frame(app: &mut App) -> bool {
+    asking(app, App::update).1
+}
+
+/// Frames an idle app is given to come to rest after its last input: five
+/// seconds. A bound for the tests, not a length any animation is promised:
+/// the fastest fling runs for about 3.3 s, a glow it lights fades for
+/// 0.35 s more, and a fade lasts as long as the game asks.
+pub const REST_LIMIT: usize = 300;
+
+/// Runs `app` on from its last input as the strictest reactive app with
+/// nothing else to wake it does: the frame that input wakes, then each
+/// frame the one before asked for, until a frame asks for no other (see
+/// [`asking`]). Gives back how many frames ran, and what the last wrote
+/// (see [`changes_in_a_frame`]).
+///
+/// Bevy's own runner (bevy_winit's `Reactive` update mode) is looser: it
+/// also reads the requests of the frame before, so it runs one frame past
+/// the last one asked for. An animation that ends here ends there too.
+///
+/// # Panics
+///
+/// If frames still come after [`REST_LIMIT`].
+pub fn frames_stop(app: &mut App) -> (usize, BTreeMap<String, usize>) {
+    for ran in 1..=REST_LIMIT {
+        let (written, asked) = asking(app, changes_in_a_frame);
+        if !asked {
+            return (ran, written);
+        }
+    }
+    panic!("frames never stop coming");
+}
+
+/// Runs `app` on from its last input as [`frames_stop`] does, and checks
+/// that what moved was drawn to its end: the last frame drew something
+/// past `at_rest`, what a frame of the settled screen writes, so it wasn't
+/// asked for in vain; and the frame after it, which such an app wouldn't
+/// run, writes no more than `at_rest`, so nothing was left part way.
+/// Gives back how many frames ran.
+///
+/// # Panics
+///
+/// If frames never stop, if the last drew nothing, or if the one after
+/// still moves something.
+pub fn left_alone(app: &mut App, at_rest: &BTreeMap<String, usize>) -> usize {
+    let (ran, written) = frames_stop(app);
+    assert_ne!(
+        &written, at_rest,
+        "the last frame drew nothing, but the one before asked for it"
+    );
+    assert_eq!(&changes_in_a_frame(app), at_rest, "left part way");
+    ran
+}
+
+/// Runs a frame that comes `seconds` after the one before, as one does
+/// after an app slept, and goes back to frames a [`DT`] apart.
+pub fn a_frame_after(app: &mut App, seconds: f32) {
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(
+        seconds,
+    )));
+    app.update();
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(
+        DT,
+    )));
+}
+
 /// A finger on the screen at `at`, in dp, landing, moving or lifting in
 /// the next frame. It is written as the window's own event, so picking
 /// finds what is under it, as on a phone.
@@ -413,6 +505,120 @@ mod tests {
         let expected = [("BackgroundColor", vec![queued]), ("ZIndex", vec![node])]
             .map(|(component, entities)| (component.to_owned(), entities));
         assert_eq!(written_in_a_frame(&mut app), BTreeMap::from(expected));
+    }
+
+    /// A frame asks for the next only by what it writes itself: the
+    /// strict model [`frames_stop`] counts by.
+    ///
+    /// Not the model: reading every request Bevy still keeps, which holds
+    /// the frame before's too. Bevy's runner reads them so, and runs one
+    /// frame past the last asked for; counted so, the frame after a
+    /// request would seem to ask for another, and an animation that stops
+    /// asking a frame early would pass. Ruled out by: the quiet frame after
+    /// the one asking.
+    #[test]
+    fn a_frame_asks_for_the_next_by_what_it_writes() {
+        #[derive(Resource)]
+        struct Ask(bool);
+        let mut app = layout_app(400, 300, ());
+        app.insert_resource(Ask(false)).add_systems(
+            Update,
+            |ask: Res<Ask>, mut redraw: MessageWriter<RequestRedraw>| {
+                if ask.0 {
+                    redraw.write(RequestRedraw);
+                }
+            },
+        );
+        app.update();
+        assert!(!asks_for_a_frame(&mut app), "nothing asked");
+        app.insert_resource(Ask(true));
+        assert!(asks_for_a_frame(&mut app), "asked");
+        app.insert_resource(Ask(false));
+        assert!(!asks_for_a_frame(&mut app), "the request before");
+    }
+
+    /// A node that moves a dp each frame, `asks` of them, and asks for the
+    /// next in each of the first `asks - 1`, or in all of them if `ask_last`.
+    fn moving_for(asks: u32, ask_last: bool) -> App {
+        #[derive(Resource)]
+        struct Left(u32, bool);
+        let mut app = layout_app(400, 300, ());
+        app.world_mut().spawn(Node::default());
+        frames(&mut app, 2);
+        app.insert_resource(Left(asks, ask_last)).add_systems(
+            Update,
+            move |mut left: ResMut<Left>,
+                  mut nodes: Query<&mut Node>,
+                  mut redraw: MessageWriter<RequestRedraw>| {
+                if left.0 == 0 {
+                    return;
+                }
+                left.0 -= 1;
+                for mut node in &mut nodes {
+                    node.left = px(asks - left.0);
+                }
+                if left.0 > 0 || left.1 {
+                    redraw.write(RequestRedraw);
+                }
+            },
+        );
+        app
+    }
+
+    /// What a frame of [`moving_for`]'s app writes at rest.
+    fn at_rest() -> BTreeMap<String, usize> {
+        let mut app = moving_for(0, false);
+        changes_in_a_frame(&mut app)
+    }
+
+    /// Left alone, an app runs until a frame asks for no other, and that
+    /// frame drew the end.
+    ///
+    /// Wrong answer: stopping a frame early or late. Ruled out by: the
+    /// exact count of frames.
+    #[test]
+    fn an_app_left_alone_runs_the_frames_asked_for() {
+        assert_eq!(left_alone(&mut moving_for(5, false), &at_rest()), 5);
+    }
+
+    /// One frame asked for too many draws nothing, which `left_alone`
+    /// refuses.
+    #[test]
+    #[should_panic(expected = "the last frame drew nothing")]
+    fn left_alone_refuses_a_frame_asked_for_in_vain() {
+        left_alone(&mut moving_for(5, true), &at_rest());
+    }
+
+    /// A motion that stops asking before it ends is left part way, which
+    /// `left_alone` refuses.
+    #[test]
+    #[should_panic(expected = "left part way")]
+    fn left_alone_refuses_a_motion_left_part_way() {
+        let mut app = moving_for(5, false);
+        // The request of its second frame is taken back.
+        app.add_systems(
+            Last,
+            |mut requests: ResMut<Messages<RequestRedraw>>, mut ran: Local<u32>| {
+                *ran += 1;
+                if *ran == 2 {
+                    requests.clear();
+                }
+            },
+        );
+        left_alone(&mut app, &at_rest());
+    }
+
+    /// A frame after a sleep steps the clock by the sleep, and the next
+    /// frame by a [`DT`] again.
+    #[test]
+    fn a_frame_after_a_sleep_takes_its_length() {
+        let mut app = layout_app(400, 300, ());
+        app.update();
+        a_frame_after(&mut app, 2.0);
+        let delta = |app: &App| app.world().resource::<Time<Real>>().delta_secs();
+        assert_eq!(delta(&app), 2.0);
+        app.update();
+        assert_eq!(delta(&app), DT);
     }
 
     /// The counts are how many entities are listed, not how many components.

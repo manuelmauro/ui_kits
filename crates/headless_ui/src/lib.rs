@@ -36,7 +36,9 @@
 //!   keeps from them what isn't to be read.
 //! - [`schedule`]: the [`UiPhase`](schedule::UiPhase)s of a frame every
 //!   system here and in the kits runs in, which games order against
-//!   through their kit's re-export (`neon_ui::schedule::UiPhase`).
+//!   through their kit's re-export (`neon_ui::schedule::UiPhase`), and
+//!   [`NextFrame`](schedule::NextFrame), with which every animation of the
+//!   kits asks for the frames it moves in.
 //! - [`color`]: compositing and WCAG contrast, for palettes and their tests.
 //!
 //! A kit adds [`HeadlessUiPlugin`] (it may be added more than once: each

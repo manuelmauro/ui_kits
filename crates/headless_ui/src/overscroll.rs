@@ -22,7 +22,7 @@
 //! size away. The kit's areas are not lit that way: a scroll moves what
 //! is in it, and a page swipe turns the pager in it.
 
-use crate::schedule::UiPhase;
+use crate::schedule::{NextFrame, UiPhase};
 use bevy::{
     ecs::entity::{ComponentCloneCtx, SourceComponent},
     picking::Pickable,
@@ -168,6 +168,13 @@ impl Overscroll {
     fn lighting(&self) -> bool {
         self.held || self.glow != [0.0; 4] || self.struck != [0.0; 4]
     }
+
+    /// Whether a glow is fading, so lit by the next frame other than by
+    /// this one: let go of and not yet out. One held changes only with
+    /// the pull.
+    fn fading(&self) -> bool {
+        !self.held && self.glow != [0.0; 4]
+    }
 }
 
 /// The clone behaviour of [`Overscroll`]: a copy is lit as the original
@@ -230,9 +237,10 @@ impl EdgeGlow {
 
 /// Lights and fades every area's edge glows: among the area's children,
 /// one glow for each lit edge, and none for an edge that is not lit or an
-/// area with nothing in it; and no glow out of an area.
+/// area with nothing in it; and no glow out of an area. Asks for the next
+/// frame while a glow fades.
 fn glow_edges(
-    time: Res<Time>,
+    mut next: NextFrame,
     color: Res<OverscrollGlow>,
     mut areas: Query<(Entity, &mut Overscroll, Option<&Children>)>,
     mut glows: Query<(&EdgeGlow, &mut BackgroundGradient)>,
@@ -240,10 +248,12 @@ fn glow_edges(
     placed: Query<(Entity, Option<&ChildOf>), With<EdgeGlow>>,
     mut commands: Commands,
 ) {
-    let seconds = time.delta_secs();
+    let seconds = next.step();
+    let mut moving = false;
     for (area, mut overscroll, children) in &mut areas {
         if overscroll.lighting() {
             overscroll.advance(seconds);
+            moving |= overscroll.fading();
         }
         let children = children.map_or(&[][..], |children| &children[..]);
         // Bevy lays out a node with children by them, and one without by
@@ -281,6 +291,7 @@ fn glow_edges(
             }
         }
     }
+    next.ask_if(moving);
     // A glow let go of by its area, or left in one that no longer has an
     // `Overscroll`.
     for (glow, parent) in &placed {

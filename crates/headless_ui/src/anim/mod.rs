@@ -11,12 +11,13 @@ use bevy::{
     },
     picking::Pickable,
     prelude::*,
+    window::RequestRedraw,
 };
 
 use crate::a11y::HiddenFlag;
 use crate::hold::{self, HeldAs, Holdable, Keys, Record, hold_back};
 use crate::popup::{PopupOf, UiTree};
-use crate::schedule::UiPhase;
+use crate::schedule::{NextFrame, UiPhase};
 use colours::{ColourTracks, Painted, PaintedItem};
 
 /// What becomes of a node once it has faded out.
@@ -127,7 +128,9 @@ pub enum AfterFade {
 ///   that time, so the fade never starts over, but a longer `seconds`
 ///   lightens the node (a second's fade half way, lengthened to two, is a
 ///   quarter of the way), a shorter one darkens it, and one lengthened
-///   past its end, even after it ended, picks up from there.
+///   past its end, even after it ended, picks up from there. An endless
+///   fade keeps no time: one shortened from it picks up where it was made
+///   endless.
 /// - Removing it puts the node back, in that frame's [`UiPhase::FinalPaint`]: its
 ///   colours unfaded, and on the pointer, in the tab order, on the arrows
 ///   and before screen readers as it was, or as last written while it
@@ -142,7 +145,7 @@ pub enum AfterFade {
 pub struct FadeOut {
     /// How long the fade takes. None, less or NaN is over at once;
     /// [`f32::INFINITY`] never gets anywhere, though the node is off the
-    /// pointer all the same.
+    /// pointer all the same, and asks for no frame.
     pub seconds: f32,
     pub then: AfterFade,
 }
@@ -214,6 +217,7 @@ impl Plugin for AnimPlugin {
         app.add_plugins((crate::popup::PopupPlugin, crate::used::UsedPlugin))
             .register_type::<FadeOut>()
             .add_observer(start_fade)
+            .add_observer(ask_for_a_fade)
             .add_observer(stop_fade)
             .add_observer(adopt_newcomer::<ChildOf>)
             .add_observer(adopt_newcomer::<PopupOf>)
@@ -282,6 +286,24 @@ fn start_fade(
     mark_faded(add.entity, &tree, &unfaded, &mut commands);
 }
 
+/// Asks for the next frame for a fade put on or changed that is on its
+/// way, as [`tick_fades`] does for one it moves: put on after the frame's
+/// tick (a game's system in `PostUpdate` or `Last`), the fade starts in
+/// the next frame, which nothing else would ask for.
+fn ask_for_a_fade(
+    insert: On<Insert<FadeOut>>,
+    fades: Query<(&FadeOut, Option<&Fading>)>,
+    mut redraw: MessageWriter<RequestRedraw>,
+) {
+    let Ok((fade, fading)) = fades.get(insert.entity) else {
+        return;
+    };
+    let elapsed = fading.map_or(0.0, |fading| fading.elapsed);
+    if fade.seconds.is_finite() && fade.progress(elapsed) < 1.0 {
+        redraw.write(RequestRedraw);
+    }
+}
+
 fn stop_fade(remove: On<Remove<FadeOut>>, mut commands: Commands) {
     commands.entity(remove.entity).try_remove::<Fading>();
 }
@@ -328,21 +350,28 @@ fn adopt_orphaned_popup(
 /// Moves the fades' clocks on, and despawns the nodes whose fade is over
 /// and asked for it. In `Update`, before the UI is laid out, so what lies
 /// beside such a node closes up in the frame its fade ends, which is the
-/// frame it would have been drawn clear.
+/// frame it would have been drawn clear. Asks for the next frame while a
+/// fade that can end is not over.
 fn tick_fades(
-    time: Res<Time>,
     mut roots: Query<(Entity, &FadeOut, &mut Fading)>,
+    mut next: NextFrame,
     mut commands: Commands,
 ) {
+    let mut moving = false;
     for (root, fade, mut fading) in &mut roots {
-        // A fade that is over leaves its clock alone.
-        if fade.progress(fading.elapsed) < 1.0 {
-            fading.elapsed += time.delta_secs();
+        // A fade that is over leaves its clock alone, and so does an
+        // endless one, which never gets anywhere.
+        if fade.progress(fading.elapsed) < 1.0 && fade.seconds.is_finite() {
+            fading.elapsed += next.step();
         }
-        if fade.progress(fading.elapsed) >= 1.0 && fade.then == AfterFade::Despawn {
+        let over = fade.progress(fading.elapsed) >= 1.0;
+        // An endless fade never gets anywhere, so it is on no way.
+        moving |= !over && fade.seconds.is_finite();
+        if over && fade.then == AfterFade::Despawn {
             commands.entity(root).try_despawn();
         }
     }
+    next.ask_if(moving);
 }
 
 /// The fades around nodes, and how far each has gone.
@@ -1083,6 +1112,45 @@ mod tests {
         assert!(app.world().get_entity(root).is_ok());
     }
 
+    /// An endless fade keeps no time, so one shortened from it starts
+    /// where it was made endless.
+    ///
+    /// Wrong answer: an endless fade's clock running on with the frames
+    /// that happen to come, which an idle app doesn't run: shortened, it
+    /// would be further along the more frames came. Ruled out by: a fade
+    /// made endless part way, shortened back after four frames, as far as
+    /// one shortened back after one.
+    #[test]
+    fn a_fade_made_endless_keeps_no_time() {
+        // Frames of 0.1 s, the fade a second long: `paused` frames made
+        // endless after `before`, then `after` back at a second.
+        let run = |before: usize, paused: usize, after: usize| {
+            let mut app = app();
+            let root = app
+                .world_mut()
+                .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+                .id();
+            app.update();
+            let fade = |seconds| FadeOut::new(seconds, AfterFade::Stay);
+            app.world_mut().entity_mut(root).insert(fade(1.0));
+            for _ in 0..before {
+                app.update();
+            }
+            app.world_mut().entity_mut(root).insert(fade(f32::INFINITY));
+            for _ in 0..paused {
+                app.update();
+            }
+            app.world_mut().entity_mut(root).insert(fade(1.0));
+            for _ in 0..after {
+                app.update();
+            }
+            alpha(&app, root)
+        };
+        let briefly = run(3, 1, 2);
+        assert!(briefly > 0.0 && briefly < 1.0, "part way: {briefly}");
+        assert_eq!(run(3, 4, 2), briefly);
+    }
+
     /// Colours to fade, unalike in hue and alpha, so that a colour put
     /// back in another's place, or faded by another's share, shows.
     const RED: Color = Color::srgba(0.9, 0.1, 0.2, 0.8);
@@ -1288,8 +1356,10 @@ mod tests {
         app.world_mut()
             .entity_mut(root)
             .insert(FadeOut::new(0.2, AfterFade::Stay));
-        // 0.1 s, then 0.2 s in, where it is over.
-        for frame in 0..2 {
+        // A first step of a 60th of a second, as the frame that sets the
+        // fade off takes, then 0.1 s more, then past 0.2 s, where it is
+        // over.
+        for frame in 0..3 {
             assert!(marked(&mut app), "drawn again as it fades, frame {frame}");
         }
         for _ in 0..3 {

@@ -1,6 +1,6 @@
 //! [`Carousel`]: pages side by side in a row, panned by the finger.
 
-use crate::schedule::UiPhase;
+use crate::schedule::{NextFrame, UiPhase};
 use bevy::{
     ecs::{relationship::Relationship, system::SystemParam},
     input_focus::{FocusCause, InputFocus},
@@ -634,14 +634,15 @@ type Carousels<'w, 's> = Query<
 
 /// Moves each carousel's pan for this frame: under the finger while its
 /// swipe drags sideways, springing to its page otherwise; and lights the
-/// edge a drag pulls it past.
+/// edge a drag pulls it past. Asks for the next frame while a pan springs.
 fn move_carousels(
-    (time, reduced): (Res<Time>, Res<ReducedMotion>),
+    (reduced, mut next): (Res<ReducedMotion>, NextFrame),
     mut carousels: Carousels,
     mut areas: Query<(&PageSwipe, &mut Overscroll)>,
     (parents, children): (Query<&ChildOf>, Query<&Children>),
     (pagers, only_carousels): (Query<&Pager>, Query<(), With<Carousel>>),
 ) {
+    let mut moving = false;
     for (entity, mut carousel, pager, node) in &mut carousels {
         let last = pager.pages.saturating_sub(1);
         let page = pager.page.min(last);
@@ -664,7 +665,9 @@ fn move_carousels(
             .and_then(|area| areas.get(area).ok())
             .and_then(|(swipe, _)| (swipe.sideways() == Some(true)).then(|| swipe.travelled().x));
         let mut moved = *carousel;
-        let past = moved.step(page as f32, dragged, width, time.delta_secs(), last as f32);
+        let past = moved.step(page as f32, dragged, width, next.step(), last as f32);
+        // Under a finger it moves with the finger, which wakes the app.
+        moving |= !moved.dragging() && !moved.settled();
         carousel.set_if_neq(moved);
         if dragged.is_some()
             && let Some(Ok((_, mut overscroll))) = area.map(|area| areas.get_mut(area))
@@ -674,6 +677,7 @@ fn move_carousels(
             overscroll.set(Edge::Right, (past * width).max(0.0));
         }
     }
+    next.ask_if(moving);
 }
 
 /// Each page `entity` is on, nearest first, with its index and the

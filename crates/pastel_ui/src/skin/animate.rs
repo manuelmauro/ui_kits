@@ -7,6 +7,7 @@ use headless_ui::{
     interaction::VisualState,
     paint::{ContentInk, ContentPainter, Ink},
     redraw::{ImageRedraw, ImageRedrawItem},
+    schedule::NextFrame,
 };
 
 use super::{EDGE_WIDTH, Look, Shade, Skin, SkinIcon};
@@ -75,7 +76,9 @@ impl SkinEasing {
 
     /// Easing that is most of the way (95%) there after `seconds` for the
     /// colours and `motion_seconds` for the motion, as a CSS transition of
-    /// that duration would be. No time at all is no easing.
+    /// that duration would be. No time at all is no easing; endless seconds
+    /// never get anywhere, and ask for no frame. endless seconds never
+    /// get anywhere, and ask for no frame.
     pub fn from_seconds(seconds: f32, motion_seconds: f32) -> SkinEasing {
         let rate = |seconds: f32| {
             if seconds > 0.0 {
@@ -88,6 +91,14 @@ impl SkinEasing {
             rate: rate(seconds),
             motion_rate: rate(motion_seconds),
         }
+    }
+
+    /// Whether an ease at these rates comes to its end: whether each
+    /// rate moves the look at all. One of endless seconds (a rate of 0)
+    /// never gets anywhere, so a widget easing at it is on no way, and
+    /// asks for no frame.
+    fn ends(&self) -> bool {
+        self.rate > 0.0 && self.motion_rate > 0.0
     }
 
     fn step(rate: f32, delta: f32) -> f32 {
@@ -196,17 +207,19 @@ type SkinQuery<'w> = (
 );
 
 /// Eases every skinned widget towards the look of its state and colours
-/// what is inside it to match.
+/// what is inside it to match. Asks for the next frame while a widget is
+/// still easing.
 pub(super) fn animate_skins(
-    time: Res<Time>,
     mut widgets: Query<SkinQuery>,
     // Disjoint from the icons the painter tints.
     mut layers: Layers,
     mut painter: ContentPainter,
-    (palette, easing): (Res<Palette>, Res<SkinEasing>),
+    (palette, easing, mut next): (Res<Palette>, Res<SkinEasing>, NextFrame),
 ) {
-    let t = SkinEasing::step(easing.rate, time.delta_secs());
-    let motion_t = SkinEasing::step(easing.motion_rate, time.delta_secs());
+    let t = SkinEasing::step(easing.rate, next.step());
+    let motion_t = SkinEasing::step(easing.motion_rate, next.step());
+    let ends = easing.ends();
+    let mut moving = false;
     for item in &mut widgets {
         let (
             entity,
@@ -227,6 +240,12 @@ pub(super) fn animate_skins(
             Some(current) if current.distance(&target) > 0.002 => current.mix(&target, t, motion_t),
             _ => target,
         };
+        moving |= ends && shade != target;
+        if shown.0 == Some(shade) {
+            // An ease that didn't move the look (endless, or in a frame
+            // that took no time) has nothing new to draw.
+            continue;
+        }
         shown.0 = Some(shade);
 
         bg.0 = shade.fill;
@@ -249,4 +268,5 @@ pub(super) fn animate_skins(
         ink.0 = Some(content);
         painter.paint(entity, content);
     }
+    next.ask_if(moving);
 }
