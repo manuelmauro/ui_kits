@@ -5,8 +5,10 @@
 //! (`headless_ui`), so they behave alike to the finger, the mouse, the
 //! keyboard and the screen reader, and differ only in how they look.
 //! The shared parts are re-exported here under the same names neon_ui
-//! uses: [`headless`], [`anim`], [`focus`], [`layout`], [`overscroll`],
-//! [`safe_area`] and [`scroll`].
+//! uses: [`a11y`], [`anim`], [`focus`], [`grip`], [`headless`],
+//! [`interaction`], [`layout`], [`overscroll`], [`paint`], [`popup`],
+//! [`redraw`], [`safe_area`] and [`schedule`], so a game names only its
+//! kit. ([`scroll`] is the kit's own, built on the shared one.)
 //!
 //! - [`theme`]: the [`Palette`](theme::Palette) of roles (chrome, pointer,
 //!   forward, each as an ink and a wash), the faces (a flourished script
@@ -35,8 +37,8 @@ use bevy::{
     prelude::*,
 };
 pub use headless_ui::{
-    ResponsivePlugin, anim, export_android_safe_area, focus, grip, headless, layout, overscroll,
-    popup, safe_area,
+    ResponsivePlugin, a11y, anim, export_android_safe_area, focus, grip, headless, interaction,
+    layout, overscroll, paint, popup, redraw, safe_area, schedule,
 };
 
 pub mod calligraphy;

@@ -51,9 +51,10 @@ The kit is mobile first (see [the ADR](docs/adr/mobile-first-dp-layout.md)):
   it is open; a choice left past their end moves to the last option and
   triggers `ChoiceChanged`.
 - `headless`: behaviour without a look, for widgets `bevy_ui_widgets`
-  lacks, shared with every kit on the `headless_ui` crate (as are `anim`,
-  `focus`, `layout`, `overscroll`, `safe_area` and `scroll`, re-exported
-  here). `Choice` keeps which of a few options is chosen, checking its
+  lacks, shared with every kit on the `headless_ui` crate (as are `a11y`,
+  `anim`, `focus`, `grip`, `interaction`, `layout`, `overscroll`,
+  `paint`, `popup`, `redraw`, `safe_area` and `schedule`, re-exported
+  here, so a game names only the kit). `Choice` keeps which of a few options is chosen, checking its
   `ChoiceOption` radio buttons, and triggers `ChoiceChanged`. `Stepper` keeps a whole number within a range, stepped by
   `StepperKey` buttons; it is controlled, triggering `ValueChange<i64>`
   (`stepper_self_update` applies it), and disables a key at its end of the

@@ -12,9 +12,9 @@
 
 use bevy::prelude::*;
 // ANCHOR: imports
-// The phases are headless_ui's: a game that orders against them depends
-// on it beside its kit.
-use headless_ui::{interaction::VisualState, schedule::UiPhase};
+// Each kit re-exports the phases, so a game orders against them through
+// its kit and never depends on headless_ui itself.
+use neon_ui::{interaction::VisualState, schedule::UiPhase};
 // ANCHOR_END: imports
 use neon_ui::{
     NeonUiPlugins,
