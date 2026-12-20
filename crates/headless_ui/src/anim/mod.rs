@@ -15,7 +15,7 @@ use bevy::{
 };
 
 use crate::a11y::HiddenFlag;
-use crate::hold::{self, Held, HeldAs, Holdable, Keys, Record, hold_back};
+use crate::hold::{self, HeldAs, Holdable, Keys, Record, hold_back};
 use crate::popup::{PopupOf, UiTree};
 use crate::schedule::{NextFrame, UiPhase};
 use colours::{ColourTracks, Painted, PaintedItem};
@@ -37,7 +37,7 @@ pub enum AfterFade {
 /// each by its own alpha. That is
 ///
 /// - [`BackgroundColor`], [`OuterColor`], each side of a [`BorderColor`],
-///   the [`Outline`] (a focus ring), each stop of a [`BackgroundGradient`]
+///   the [`Outline`], each stop of a [`BackgroundGradient`]
 ///   and of a [`BorderGradient`], each shadow of a [`BoxShadow`], and the
 ///   tint of an [`ImageNode`] (written without laying the screen out);
 /// - [`TextColor`] (of text and its spans), [`TextShadow`],
@@ -51,8 +51,11 @@ pub enum AfterFade {
 ///
 /// - A colour component a node has a [`Paint`](crate::paint::Paint) of
 ///   is drawn by the kit from the paint, which the fade dims, each colour
-///   by the fades' share of its alpha: nothing is kept of the node, and
-///   the rest below is of colours a node has without their paint.
+///   by the fades' share of its alpha, and so is a focus indicator's
+///   outline, from its ring or its paint (see
+///   [`FocusIndicator`](crate::focus::FocusIndicator)): nothing is kept of
+///   the node, and the rest below is of colours a node has without their
+///   paint.
 /// - It fades the colours they would have without it, so a skin easing to
 ///   another look meanwhile fades too instead of showing through. Each
 ///   colour is its own: a write to one shadow, stop or side leaves the
@@ -191,7 +194,7 @@ type Dimmed = Record<ColourTracks>;
 
 /// How a node takes the pointer: off it, held by a fade.
 impl Holdable for Pickable {
-    const HELD: HeldAs<Self> = HeldAs::at(|_| Pickable::IGNORE);
+    const HELD: HeldAs<Self> = HeldAs::at(Pickable::IGNORE);
 }
 
 /// The animations alone, for a test that wants no more of the kit. Part of
@@ -392,59 +395,27 @@ impl Fades<'_, '_> {
 }
 
 /// Dims every node under a fade by as much as its fades have gone, and
-/// puts back the nodes no fade covers any more.
-///
-/// A ring's outline held at the ring (see [`crate::focus`]) is dimmed as
-/// it shows. The fade holds it back itself before it paints it, so that
-/// a game's write made since the fade last ran, wherever it ran, is
-/// recorded and not dimmed, and marks the dimming as the kit's own write,
-/// so that no hold takes it for the game's outline
-/// ([`Held::write_over`]). A write recorded with the ring's colour as the
-/// fade left it, one field written, has the ring's own colour.
-///
-/// Ringed nodes are gone over apart, so that every other node, nearly
-/// all of them, is painted as it was before rings were held (`fading/*`
-/// in the benches).
+/// puts back the nodes no fade covers any more. What the kit draws from
+/// a paint or a ring is left to the derivation ([`crate::used`]).
 fn fade(
     fades: Fades,
-    mut nodes: Query<(Entity, &mut Dimmed, Painted), Without<Held<Outline>>>,
-    mut rings: Query<(Entity, &mut Dimmed, Painted, &mut Held<Outline>)>,
+    mut nodes: Query<(Entity, &mut Dimmed, Painted)>,
     ticks: SystemChangeTick,
     mut commands: Commands,
 ) {
     let now = ticks.this_run();
-    let left = |entity| fades.left(entity);
     // No one reads a record's change.
     for (entity, mut record, mut painted) in &mut nodes {
         if let Some(colours) = record.bypass_change_detection().held_mut() {
             paint(
                 entity,
-                left(entity),
+                fades.left(entity),
                 colours,
                 &mut painted,
                 now,
                 &mut commands,
             );
         }
-    }
-    for (entity, mut record, mut painted, mut ring) in &mut rings {
-        let Some(colours) = record.bypass_change_detection().held_mut() else {
-            continue;
-        };
-        let left = left(entity);
-        // No one reads a record's change: only the outline's is marked.
-        ring.bypass_change_detection().write_over(
-            &mut painted,
-            PaintedItem::outline,
-            |painted, written| {
-                // A ring's write recorded as the fade left the ring, seen
-                // through before the fade paints the ring again.
-                if let Some(written) = written {
-                    colours.see_through(written);
-                }
-                paint(entity, left, colours, painted, now, &mut commands);
-            },
-        );
     }
 }
 
@@ -1243,11 +1214,12 @@ mod tests {
         assert_eq!(back, originals, "put back");
     }
 
-    /// A focus ring fades with its node, and comes back with it.
+    /// An outline with no paint fades with its node, and comes back with
+    /// it.
     ///
-    /// Wrong answer: outlines left out of what a fade dims, which leaves a
-    /// focused button's ring at full strength in a faded dialog, for good
-    /// with `AfterFade::Stay`. Ruled out by: the ring's alpha checked
+    /// Wrong answer: outlines left out of what a fade dims, which leaves
+    /// an outlined card at full strength in a faded dialog, for good with
+    /// `AfterFade::Stay`. Ruled out by: the outline's alpha checked
     /// against the background's share, not merely below one.
     #[test]
     fn an_outline_fades_and_comes_back() {
@@ -1672,15 +1644,15 @@ mod tests {
         assert_eq!(colours(&app), vec![GREEN]);
     }
 
-    /// A focus ring lit on a node under a fade, late in a frame, is as
-    /// faint as the node in that frame, and goes once the fade is taken
-    /// away, as it came: as lit.
+    /// An outline put on a node under a fade, late in a frame, is as
+    /// faint as the node in that frame, and is as it was put on once the
+    /// fade is taken away.
     ///
     /// Wrong answer: only the colours a node had when the fade found it
     /// faded, or a colour the fade has not seen before taken for clear.
-    /// Ruled out by: the ring inserted after the fade began.
+    /// Ruled out by: the outline inserted after the fade began.
     #[test]
-    fn a_focus_ring_lit_under_a_fade_is_as_faint_as_its_node() {
+    fn an_outline_put_on_under_a_fade_is_as_faint_as_its_node() {
         let mut app = app();
         let root = fading_white_node(&mut app);
         app.add_systems(
@@ -2152,33 +2124,6 @@ mod tests {
         app.world_mut().entity_mut(root).remove::<FadeOut>();
         app.update();
         assert_eq!(tint(&app), RED, "put back");
-    }
-
-    /// An outline a game system writes in `Last` after the ring's hold
-    /// there, and before the fade, is the game's: held back while the ring
-    /// shows, dimmed or not, and the part's once the ring and the fade go.
-    ///
-    /// Wrong answer: a fade that relies on the ring's hold running just
-    /// before it, which takes such a write for the colour it fades from,
-    /// and its dimming of it for the kit's own write, so the part shows
-    /// the game's width while held, and the gold outline once the ring
-    /// goes. Ruled out by: the ring's width, held, and the blue outline
-    /// after.
-    #[test]
-    fn an_outline_written_just_before_the_fade_is_held_back_and_kept() {
-        use crate::focus::tests::*;
-        let (mut app, _, part) = fading_part();
-        assert_dimmed_ring(&app, part, "before");
-        let blue = Outline::new(px(5), px(2), BLUE);
-        app.init_resource::<Write>()
-            .add_systems(Last, write_once.after(hold_back::<Outline>).before(fade));
-        app.world_mut().resource_mut::<Write>().0 = Some((part, blue));
-        app.update();
-        assert_dimmed_ring(&app, part, "as written");
-        app.update();
-        assert_dimmed_ring(&app, part, "after");
-        ring_and_fade_go(&mut app, part);
-        assert_eq!(outline(&app, part), Some(blue));
     }
 
     /// When, in a fade over two nodes, a game's observer despawns one.

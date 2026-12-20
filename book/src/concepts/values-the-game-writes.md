@@ -4,7 +4,8 @@ Your game and the kit sometimes write the same component on the same
 node. A fade has to take every node under it off the pointer, your own
 nodes included. A scroll has to hold off the button a drag started on,
 even if your code locks and unlocks that button too. A focus ring is an
-`Outline`, and your game may have given the node an outline of its own.
+`Outline`, and your game may want the node to have an outline of its
+own.
 
 This page covers what the kit does in those cases today, which is the
 **hold-back model**, and the direction it has accepted for colours, in
@@ -64,11 +65,11 @@ undo a drag's hold on it, or the other way round.
 | `InteractionDisabled` | drag areas, a stepper key at its end, a pager step with nowhere to turn, a locked choice, a locked dropdown, and a control pressed with another button than a pointer's primary, for that frame |
 | `ActivateOnPress` and `TapToActivate` | drag areas, so that controls in them activate on a tap |
 | `EntityCursor` | `interactive()` widgets, at "not allowed" while they look disabled |
-| `Outline` | a focus ring, while it shows |
 
 The table follows the
 [used-layer ADR](https://github.com/manuelmauro/ui_kits/blob/main/docs/adr/the-kit-owns-the-used-layer.md)'s
-inventory.
+inventory. `Outline` used to be in it, held by a focus ring while the
+ring showed. From slice 2 on the kit derives it instead (below).
 
 ### Colours today
 
@@ -87,8 +88,10 @@ Bevy's UI draws, on the node and everything under it: backgrounds,
 borders, outlines, gradients, shadows, image tints, text and its
 decorations. It keeps each colour as it would be without the fade, so a
 colour you write during the fade is faded too, and comes back undimmed
-when the fade is removed. It is also what makes the subtree inert from
-its first frame:
+when the fade is removed. A colour the kit draws from a paint (below) is
+not yours to write: the kit dims the paint instead, and replaces your
+write. The fade is also what makes the subtree inert from its first
+frame:
 
 ```rust,ignore
 {{#include ../../../crates/showcase/examples/book_values.rs:fade}}
@@ -134,9 +137,17 @@ Slice by slice:
 - **Taking a `Paint<C>` away** leaves the node the paint's colours,
   undimmed, as its own. Under a fade, the fade dims them from there and
   puts them back in full.
-- **From slice 2 on, you give a focus indicator its own outline with
-  `Paint<Outline>`**, and a raw `Outline` there is replaced, with a
-  warning.
+- **From slice 2 on, you give a node an outline with
+  `Paint<Outline>`.** The kit lays it out from the paint's width and
+  offset before layout, and draws its colour in `FinalPaint`, dimmed
+  under a fade. On a focus indicator the kit draws the outline whether
+  or not it is painted: the ring covers the paint while it shows, and the
+  paint is the outline again once the ring goes. An indicator with
+  neither has no outline. A raw `Outline` on a painted node or an
+  indicator is replaced before it is drawn (removed, on an indicator with
+  neither paint nor ring), with a warning in a debug build; one written
+  in `Last` after `FinalPaint` shows its colour for that frame, and is
+  replaced in the next.
 - **From slice 3 on, text of your own inside a kit widget** gets
   `OwnTextColor` and a `Paint<TextColor>`.
 - **In slice 4, the breaking one,** you colour nodes a fade may reach

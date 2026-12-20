@@ -5,12 +5,10 @@
 //!
 //! One rule for all: while any holder holds a node, the component is held
 //! as the component's own policy says ([`Holdable::HELD`]): off the node,
-//! on it (a marker), or at a value, which the policy reads from the
-//! world as a holder takes the node over, and which the owner of what
-//! it is read from moves every node held to as that changes
-//! ([`Held::hold_at`]). A write by anyone else meanwhile is seen and recorded, and the node is
-//! held back again; once the last holder lets go, the latest write
-//! recorded is put back, or, with none, what the node had before.
+//! on it (a marker), or at a value. A write by anyone else meanwhile is
+//! seen and recorded, and the node is held back again; once the last
+//! holder lets go, the latest write recorded is put back, or, with none,
+//! what the node had before.
 //!
 //! The held value belongs to the component, not to a holder, so every
 //! holder of it on a node holds it alike, and they share one record of it
@@ -82,19 +80,15 @@ pub(crate) enum HeldAs<T: Holdable> {
     /// marker, as a held node does (`insert_if_new`, or a component that
     /// requires it), makes no `Insert` and is not seen.
     On(T),
-    /// At a value, read from the world as the first holder takes a node
-    /// over, and kept in the node's record: a constant, or what a
-    /// resource says, which its owner moves every node held to as it
-    /// changes ([`Held::hold_at`]), as the focus rings follow
-    /// [`FocusRing`](crate::focus::FocusRing). A write is a change, seen
-    /// by the component's change tick when it is next held back
-    /// ([`hold_back`], [`Held::hold_back`]), or a removal, seen as it is
-    /// made and put back at the next command flush. A write past change
-    /// detection is not seen, as Bevy means it, nor is an insert that
-    /// inserts nothing, as for a marker. Made by [`HeldAs::at`].
+    /// At a value. A write is a change, seen by the component's change
+    /// tick when it is next held back ([`hold_back`],
+    /// [`Held::hold_back`]), or a removal, seen as it is made and put back
+    /// at the next command flush. A write past change detection is not
+    /// seen, as Bevy means it, nor is an insert that inserts nothing, as
+    /// for a marker. Made by [`HeldAs::at`].
     At {
-        /// What it is held at, read from the world.
-        value: fn(&World) -> T,
+        /// What it is held at.
+        value: T,
         /// Whether two of it are the same. A write in place made as the
         /// kit puts it on lands at the kit's own tick, and is told from
         /// the kit's by its value ([`write_as_put_on`]).
@@ -103,8 +97,8 @@ pub(crate) enum HeldAs<T: Holdable> {
 }
 
 impl<T: Holdable + PartialEq> HeldAs<T> {
-    /// Held at `value`, read from the world ([`HeldAs::At`]).
-    pub(crate) const fn at(value: fn(&World) -> T) -> Self {
+    /// Held at `value` ([`HeldAs::At`]).
+    pub(crate) const fn at(value: T) -> Self {
         HeldAs::At { value, same: T::eq }
     }
 }
@@ -1237,14 +1231,10 @@ pub(crate) struct Whole<T> {
     /// What the node would have if no holder held it: the latest write by
     /// anyone else, or, with none, what it had before.
     without: Option<T>,
-    /// What the node is held at, or on; none for a component held off.
-    at: Option<T>,
     /// The tick of the kit's own last write to the component: made from
     /// a command, as it takes the node over or holds it anew, or by a
-    /// system that holds it back ([`Held::hold_back`],
-    /// [`Held::hold_at`]) or writes over it as the kit's own
-    /// ([`Held::write_over`]). A write found at that tick is the kit's
-    /// own.
+    /// system that holds it back ([`Held::hold_back`]). A write found at
+    /// that tick is the kit's own.
     ours: Option<Tick>,
 }
 
@@ -1268,53 +1258,6 @@ impl<T: Holdable> Held<T> {
     {
         if let Some(held) = self.held_mut() {
             held.hold_back(found);
-        }
-    }
-
-    /// Holds the node, whose `T` is `found`, at `at` from now on: for the
-    /// owner of what the held value is read from, as that changes. A
-    /// write by anyone else is recorded first. A record not holding the
-    /// node yet reads what it is held at as it holds it.
-    pub(crate) fn hold_at(&mut self, at: T, found: &mut Mut<T>)
-    where
-        T: PartialEq,
-    {
-        if let Some(held) = self.held_mut() {
-            held.see(found);
-            held.at = Some(at);
-            held.hold(found);
-        }
-    }
-
-    /// Has `write` write over what `node` is held at, as the kit's own
-    /// write: for a system of the kit that writes the held component as
-    /// it reads it, as a fade dims a ring's colour. `part` is the node's
-    /// `T` in `node`. The node is held back first ([`Held::hold_back`]),
-    /// so that a write by anyone else since the system last ran is
-    /// recorded, not written over; and the system's own write after is
-    /// marked as the kit's, so that no hold takes it for anyone else's.
-    /// `write` is given the latest write recorded, if any, which was
-    /// recorded as found and may hold the system's own earlier writes
-    /// over the held value, so that it can see them through. A record not
-    /// holding the node yet records nothing: `write` is given none.
-    pub(crate) fn write_over<N>(
-        &mut self,
-        node: &mut N,
-        part: impl Fn(&mut N) -> Option<Mut<'_, T>>,
-        write: impl FnOnce(&mut N, Option<&mut T>),
-    ) where
-        T: PartialEq,
-    {
-        let Some(held) = self.held_mut() else {
-            write(node, None);
-            return;
-        };
-        if let Some(mut found) = part(node) {
-            held.hold_back(&mut found);
-        }
-        write(node, held.without.as_mut());
-        if let Some(found) = part(node) {
-            held.ours = Some(found.last_changed());
         }
     }
 }
@@ -1358,7 +1301,7 @@ impl<T: Holdable> Whole<T> {
         let HeldAs::At { same, .. } = T::HELD else {
             return false;
         };
-        let written = self.at.as_ref().is_some_and(|at| !same(found, at));
+        let written = held_value::<T>().is_some_and(|at| !same(found, &at));
         if written {
             self.without = Some(found.clone());
         }
@@ -1371,8 +1314,8 @@ impl<T: Holdable> Whole<T> {
     where
         T: PartialEq,
     {
-        if let Some(at) = &self.at
-            && found.set_if_neq(at.clone())
+        if let Some(at) = held_value::<T>()
+            && found.set_if_neq(at)
         {
             self.ours = Some(found.last_changed());
         }
@@ -1423,7 +1366,6 @@ impl<T: Holdable> Kind for Whole<T> {
     fn record(world: &World, node: Entity) -> Self {
         Whole {
             without: world.get::<T>(node).cloned(),
-            at: held_value::<T>(world),
             ours: None,
         }
     }
@@ -1773,13 +1715,11 @@ impl Holders {
     }
 }
 
-/// The value a node taken over is held at, or on, as `world` has it now;
-/// none for one held off.
-fn held_value<T: Holdable>(world: &World) -> Option<T> {
+/// The value a node held is held at, or on; none for one held off.
+fn held_value<T: Holdable>() -> Option<T> {
     match T::HELD {
         HeldAs::Off => None,
-        HeldAs::On(held) => Some(held),
-        HeldAs::At { value, .. } => Some(value(world)),
+        HeldAs::On(held) | HeldAs::At { value: held, .. } => Some(held),
     }
 }
 
@@ -1801,7 +1741,7 @@ fn hold_node<T: Holdable>(node: &mut EntityWorldMut) -> Result<(), Gone> {
     let Some(kind) = record.held_mut() else {
         return Ok(());
     };
-    let Some(held) = kind.at.clone() else {
+    let Some(held) = held_value::<T>() else {
         // The stand-in goes on beside `T`, before it is taken off.
         Whole::<T>::stand(node)?;
         if node.contains::<T>() {
@@ -2036,7 +1976,7 @@ mod tests {
     struct Shade(u8);
 
     impl Holdable for Shade {
-        const HELD: HeldAs<Self> = HeldAs::at(|_| Shade(0));
+        const HELD: HeldAs<Self> = HeldAs::at(Shade(0));
 
         /// Holds `Holdable::holders_changed` to its word: never called on
         /// a node gone, nor on one whose record doesn't hold it yet (a
@@ -2588,13 +2528,17 @@ mod tests {
     }
 
     /// How a game writes a shade as the kit puts one on: from its observer
-    /// of the insert, or from a hook of it, by a command or in place.
+    /// of the insert, or from a hook of it, by a command or in place. A
+    /// hook of the shade's coming runs before any observer, and so writes
+    /// at the kit's own tick; one of its insert runs after the observers
+    /// of its coming, each of which moves the tick on.
     #[derive(Clone, Copy, Debug)]
     enum Way {
         ObserverCommand,
         ObserverInPlace,
         HookCommand,
         HookInPlace,
+        AddHookInPlace,
     }
 
     /// A game's write to a shade, made once, as the kit puts one on a
@@ -2604,11 +2548,11 @@ mod tests {
     ///
     /// Wrong answer: a write at the kit's own tick taken for the kit's,
     /// so that it is not held back, and the node has none after, as it
-    /// had before. A write in place, by the game's observer or a hook,
-    /// lands at the kit's tick: Bevy gives an observer run the tick the
-    /// kit wrote at. Ruled out by: 0 while held and the game's 7 after,
-    /// whichever way it was written; a write by a command, which lands
-    /// later, is the pair it is told from.
+    /// had before. A write in place from a hook of the shade's coming
+    /// lands at the kit's tick: a hook is not a system, and it runs
+    /// before any observer moves the tick on. Ruled out by: 0 while held
+    /// and the game's 7 after, whichever way it was written; a write by a
+    /// command, which lands later, is the pair it is told from.
     #[test]
     fn a_write_made_as_the_kit_puts_a_value_on_is_the_games() {
         #[derive(Resource)]
@@ -2637,6 +2581,7 @@ mod tests {
             Way::ObserverInPlace,
             Way::HookCommand,
             Way::HookInPlace,
+            Way::AddHookInPlace,
         ] {
             let mut app = app();
             let world = app.world_mut();
@@ -2673,6 +2618,9 @@ mod tests {
                     world
                         .register_component_hooks::<Shade>()
                         .on_insert(in_place);
+                }
+                Way::AddHookInPlace => {
+                    world.register_component_hooks::<Shade>().on_add(in_place);
                 }
             }
             let node = world.spawn_empty().id();

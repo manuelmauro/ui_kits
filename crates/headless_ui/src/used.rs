@@ -1,57 +1,200 @@
-//! The used layer: the colour components Bevy draws a painted node in,
-//! worked out from its [`Paint`] and the fades around it, by the kit and
-//! no one else (the ADR *The kit owns the used layer*).
+//! The used layer: the colour components Bevy draws a node in, and its
+//! outline, worked out from its [`Paint`], the focus ring and the fades
+//! around it, by the kit and no one else (the ADR *The kit owns the used
+//! layer*).
 //!
-//! For a node and a colour component `C` it has a [`Paint`] of, each
-//! colour of the used `C` is the paint's, with the share of its alpha the
-//! fades around the node leave it (all of it with no fade). Only the
-//! colours are written. Nothing the node had is read, so there is nothing
-//! to put back.
+//! The kit owns a node's `C` where the node has a [`Paint`] of it, and
+//! the [`Outline`] of a focus indicator ([`FocusIndicator`],
+//! [`FocusWithinIndicator`]), painted or not: [`Owner`] says which, for
+//! the derivation and the fade alike. Each colour of the used `C` is the
+//! paint's, or the ring's on an indicator whose ring shows, with the
+//! share of its alpha the fades around the node leave it (all of it with
+//! no fade); every other field is the paint's, or the ring's. An
+//! indicator with neither has no outline. Nothing the node had is read,
+//! so there is nothing to put back.
 //!
-//! The derivation runs in [`UiPhase::FinalPaint`], after everything that
-//! spawns, moves or colours nodes in `Update` and `PostUpdate`, as the
-//! fade does: Bevy reads colours only to draw them. It goes over the
-//! painted nodes under a fade, every frame, and those whose paint or `C`
-//! changed. A node no fade covers any more is still marked as faded as it
-//! goes, before the fade lets go of it, so it is drawn in its paint in
-//! that frame.
+//! One owner per field:
 //!
-//! Each paintable component has a system of its own, in [`Derive`]: they
-//! write no component in common, so they run side by side.
+//! - [`derive_outlines`], in [`UiPhase::BeforeLayout`], owns an
+//!   outline's presence, width and offset, which layout reads: after
+//!   every system ordered before layout, so a paint or a ring given then
+//!   is laid out in its frame.
+//! - [`derive_colours`], one system per paintable component, in
+//!   [`UiPhase::FinalPaint`], owns every colour, the outline's included:
+//!   after everything that spawns, moves or colours nodes in `Update` and
+//!   `PostUpdate`, as the fade does, since Bevy reads colours only to
+//!   draw them. It goes over the nodes it draws that are under a fade,
+//!   every frame; those whose paint or `C` changed, or that came to be
+//!   covered; those no longer covered; and every covered node as what
+//!   covers them changes. A node no fade covers any more is still marked
+//!   as faded as it goes, before the fade lets go of it, so it is drawn
+//!   undimmed in that frame. The colour systems write no component in
+//!   common, so they run side by side ([`Derive`]).
 
 use std::marker::PhantomData;
 
 #[cfg(debug_assertions)]
 use bevy::ecs::entity::EntityHashSet;
 use bevy::{
-    ecs::{change_detection::Tick, system::SystemChangeTick},
+    ecs::{
+        bundle::Bundle,
+        change_detection::Tick,
+        component::Components,
+        query::{QueryData, QueryItem, ReadOnlyQueryData},
+        system::SystemChangeTick,
+    },
     prelude::*,
 };
 
 use crate::anim::{Faded, Fades};
+use crate::focus::{FocusIndicator, FocusRing, FocusWithinIndicator, Ringed};
 use crate::paint::{Paint, Paintable, sealed::dim};
 use crate::schedule::UiPhase;
 
 /// The components the kit derives, each paintable and drawn from its
 /// paint: a component is made paintable here, by naming it, which
-/// registers its derivation with it.
+/// registers its derivation with it. One nothing covers is `bare`, and
+/// drawn from its paint alone; one that is `covered` says how in its own
+/// [`Derived`].
 macro_rules! derived {
-    ($($component:ty),+ $(,)?) => {
-        $(impl Paintable for $component {})+
+    (bare: $($bare:ty),+; covered: $($covered:ty),+ $(,)?) => {
+        $(
+            impl Paintable for $bare {}
+
+            impl Derived for $bare {
+                type Covered = Uncovered;
+                type Cover = Bare;
+                type Marks = ();
+                type Marked = ();
+
+                fn cover(_: &Bare, covered: &Uncovered) -> Self {
+                    match *covered {}
+                }
+
+                fn marked(_: &QueryItem<'_, '_, ()>) -> impl Iterator<Item = Tick> {
+                    std::iter::empty()
+                }
+            }
+        )+
+        $(impl Paintable for $covered {})+
 
         fn derive_each(app: &mut App) {
-            $(paintable::<$component>(app);)+
+            $(paintable::<$bare>(app);)+
+            $(paintable::<$covered>(app);)+
         }
     };
 }
 
-derived!(BackgroundColor);
+derived!(bare: BackgroundColor; covered: Outline);
 
-/// The derivation of every painted node's used colours, in each frame's
+/// How the kit draws a paintable component, and on which nodes: from the
+/// node's paint, unless something the kit shows covers it (the focus
+/// ring, of an outline), on a node that has the paint, is covered, or has
+/// one of the component's marks (an outline's indicator markers).
+pub(crate) trait Derived: Paintable {
+    /// On a node drawn in what covers its paint ([`Derived::cover`]),
+    /// painted or not.
+    type Covered: Component;
+    /// What covers the paint: every covered node is drawn again as it
+    /// changes.
+    type Cover: Resource + Default;
+    /// What else makes the kit draw `Self` on a node, painted or not.
+    type Marks: Bundle;
+    /// Those of [`Derived::Marks`] a node has, read for when each came.
+    type Marked: ReadOnlyQueryData + 'static;
+
+    /// What covers the paint of a node, `covered`.
+    fn cover(cover: &Self::Cover, covered: &Self::Covered) -> Self;
+
+    /// When each of its marks a node has came.
+    fn marked(marked: &QueryItem<'_, '_, Self::Marked>) -> impl Iterator<Item = Tick>;
+}
+
+/// On no node: it can't be made, so nothing covers a paint of a bare
+/// component.
+#[derive(Component)]
+pub(crate) enum Uncovered {}
+
+/// What covers a bare component's paint, which covers no node.
+#[derive(Resource, Default)]
+pub(crate) struct Bare;
+
+/// An outline is the ring while it shows, over its paint or none, and
+/// the kit draws it on every indicator, painted or not.
+impl Derived for Outline {
+    type Covered = Ringed;
+    type Cover = FocusRing;
+    type Marks = (FocusIndicator, FocusWithinIndicator);
+    type Marked = (
+        Option<Ref<'static, FocusIndicator>>,
+        Option<Ref<'static, FocusWithinIndicator>>,
+    );
+
+    fn cover(ring: &FocusRing, _: &Ringed) -> Self {
+        ring.outline()
+    }
+
+    fn marked((indicator, within): &QueryItem<'_, '_, Self::Marked>) -> impl Iterator<Item = Tick> {
+        let indicator = indicator.as_ref().map(|i| i.added());
+        let within = within.as_ref().map(|w| w.added());
+        [indicator, within].into_iter().flatten()
+    }
+}
+
+/// What makes the kit draw a node's `C`: its paint, what covers it, and
+/// its marks. The one statement of which nodes the kit draws `C` on, for
+/// the derivation and for the fade, which leaves them out.
+#[derive(QueryData)]
+pub(crate) struct Owner<C: Derived> {
+    paint: Option<Ref<'static, Paint<C>>>,
+    covered: Option<Ref<'static, C::Covered>>,
+    marked: C::Marked,
+}
+
+impl<C: Derived> OwnerItem<'_, '_, C> {
+    /// Whether the kit draws the node's `C`.
+    pub(crate) fn owned(&self) -> bool {
+        self.paint.is_some() || self.covered.is_some() || C::marked(&self.marked).next().is_some()
+    }
+
+    /// When the kit came to draw the node's `C`: as the first of what
+    /// makes it so came, at `now`.
+    fn came(&self, now: Tick) -> Option<Tick> {
+        let paint = self.paint.as_ref().map(|p| p.added());
+        let covered = self.covered.as_ref().map(|c| c.added());
+        let marked = C::marked(&self.marked).map(Some);
+        [paint, covered]
+            .into_iter()
+            .chain(marked)
+            .flatten()
+            .reduce(|a, b| if a.is_newer_than(b, now) { b } else { a })
+    }
+
+    /// Whether a `C` last changed at `at` came with what makes the kit
+    /// draw it: required by its paint or its cover, or spawned with it.
+    fn brought(&self, at: Tick) -> bool {
+        self.paint.as_ref().is_some_and(|p| p.added() == at)
+            || self.covered.as_ref().is_some_and(|c| c.added() == at)
+    }
+
+    /// What the node's `C` is drawn from: what covers it, put in
+    /// `covering`, or its paint.
+    fn source<'a>(&'a self, cover: &C::Cover, covering: &'a mut Option<C>) -> Option<&'a C> {
+        match (&self.covered, &self.paint) {
+            (Some(covered), _) => Some(covering.insert(C::cover(cover, covered))),
+            (None, Some(paint)) => Some(&paint.0),
+            (None, None) => None,
+        }
+    }
+}
+
+/// The derivation of every used colour and outline: the outlines in each
+/// frame's [`UiPhase::BeforeLayout`], the colours in its
 /// [`UiPhase::FinalPaint`]. Part of
-/// [`HeadlessUiPlugin`](crate::HeadlessUiPlugin) and of
+/// [`HeadlessUiPlugin`](crate::HeadlessUiPlugin), of
 /// [`AnimPlugin`](crate::anim::AnimPlugin), whose fade leaves painted
-/// colours to it: added more than once, it sets up once.
+/// colours to it, and of [`FocusPlugin`](crate::focus::FocusPlugin),
+/// whose rings it draws: added more than once, it sets up once.
 pub(crate) struct UsedPlugin;
 
 impl Plugin for UsedPlugin {
@@ -62,7 +205,8 @@ impl Plugin for UsedPlugin {
             return;
         }
         crate::schedule::add_phases(app);
-        app.configure_sets(Last, Derive.in_set(UiPhase::FinalPaint));
+        app.configure_sets(Last, Derive.in_set(UiPhase::FinalPaint))
+            .add_systems(PostUpdate, derive_outlines.in_set(UiPhase::BeforeLayout));
         derive_each(app);
     }
 
@@ -71,112 +215,276 @@ impl Plugin for UsedPlugin {
     }
 }
 
-/// The systems that write the used colours of painted nodes, in
-/// [`UiPhase::FinalPaint`]. The fade runs after them, so a node no fade
-/// covers any more is still marked as faded as they go over it.
+/// The systems that write the used colours, in [`UiPhase::FinalPaint`].
+/// The fade runs after them, so a node no fade covers any more is still
+/// marked as faded as they go over it.
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Derive;
 
-/// Makes `C` drawn from its paint: its paint reflected, its derivation in
-/// [`Derive`], and its colours left to a node as its paint is taken away.
-fn paintable<C: Paintable>(app: &mut App) {
+/// Makes `C` drawn from its paint: its paint reflected, what covers it
+/// set up, its derivation in [`Derive`], and its colours left to a node
+/// as its paint is taken away.
+fn paintable<C: Derived>(app: &mut App) {
     app.register_type::<Paint<C>>()
+        .init_resource::<C::Cover>()
         .init_resource::<Drawn<C>>()
         .add_observer(unpaint::<C>)
         .add_systems(Last, derive_colours::<C>.in_set(Derive));
 }
 
-/// The tick the kit last drew `C` at, on any node. Every system of the
-/// kit's that writes a painted node's `C` is in [`Derive`] and stamps it
-/// as it runs (the fade leaves painted colours out), so a `C` changed
-/// since, and since its paint came, was written by someone else: that is
-/// what the derivation warns of.
+/// The kit's systems that write a `C` it owns, each of which stamps the
+/// tick it drew at in [`Drawn`].
+#[derive(Clone, Copy)]
+enum Writer {
+    /// [`derive_colours`], in [`Derive`] (the fade leaves what the kit
+    /// draws out).
+    Colours,
+    /// [`derive_outlines`], before layout: for the outline.
+    Layout,
+}
+
+/// When each of the kit's writers last drew `C`, on any node, and the
+/// nodes a debug build has warned of. So a `C` changed since one of them
+/// last drew, not by another, and not as the node came to be drawn by
+/// the kit, was written by someone else ([`Drawn::written`]): that is what
+/// the derivation warns of.
 #[derive(Resource)]
 struct Drawn<C> {
-    at: Tick,
+    /// The tick each [`Writer`] last drew at.
+    stamps: [Option<Tick>; 2],
+    /// The nodes warned of, each until it is no longer the kit's to draw.
+    #[cfg(debug_assertions)]
+    warned: EntityHashSet,
     of: PhantomData<fn() -> C>,
 }
 
 impl<C> Default for Drawn<C> {
     fn default() -> Self {
         Drawn {
-            at: Tick::new(0),
+            stamps: [None; 2],
+            #[cfg(debug_assertions)]
+            warned: EntityHashSet::default(),
             of: PhantomData,
         }
     }
 }
 
-/// The painted nodes the derivation goes over in a frame: under a fade,
-/// or with their paint or `C` changed. Each with its paint, its `C` and
-/// whether it is under a fade.
-type Repainted<'w, 's, C> = Query<
+impl<C: Derived> Drawn<C> {
+    /// The tick `by` last drew at.
+    fn stamp(&self, by: Writer) -> Option<Tick> {
+        self.stamps[by as usize]
+    }
+
+    /// Notes that `by` drew at `now`.
+    fn drew(&mut self, by: Writer, now: Tick) {
+        self.stamps[by as usize] = Some(now);
+    }
+
+    /// Whether a `C`, last changed at `at`, on a node `owner` says the kit
+    /// draws, was written by someone else since `by` last drew: after
+    /// that, and after the kit came to draw the node, which it has since
+    /// the first of what makes it so came; not by another of the kit's
+    /// writers, at its stamp; and not brought by what makes the kit draw
+    /// it. What the node had before is the kit's to draw over.
+    fn written(&self, by: Writer, at: Tick, owner: &OwnerItem<C>, now: Tick) -> bool {
+        let since = latest(now, [self.stamp(by), owner.came(now)]);
+        at.is_newer_than(since, now) && !self.stamps.contains(&Some(at)) && !owner.brought(at)
+    }
+
+    /// Warns of a write by someone else to `entity`'s `C`, which the kit
+    /// undoes, in a debug build: once, while the kit draws it.
+    fn warn(&mut self, entity: Entity) {
+        #[cfg(debug_assertions)]
+        if self.warned.insert(entity) {
+            warn!(
+                "{entity}: its {name} was written, but the kit draws it from \
+                 its Paint<{name}>: write that instead",
+                name = ShortName::of::<C>(),
+            );
+        }
+        #[cfg(not(debug_assertions))]
+        let _ = entity;
+    }
+
+    /// Forgets `entity`, which may be warned of again.
+    fn forget(&mut self, entity: Entity) {
+        #[cfg(debug_assertions)]
+        self.warned.remove(&entity);
+        #[cfg(not(debug_assertions))]
+        let _ = entity;
+    }
+}
+
+/// The latest of `ticks`, at `now`.
+fn latest(now: Tick, ticks: impl IntoIterator<Item = Option<Tick>>) -> Tick {
+    ticks
+        .into_iter()
+        .flatten()
+        .reduce(|a, b| if b.is_newer_than(a, now) { b } else { a })
+        .unwrap_or(Tick::new(0))
+}
+
+/// The nodes the kit draws `C` on that it has a colour for: painted or
+/// covered.
+type Drawable<C> = Or<(With<Paint<C>>, With<<C as Derived>::Covered>)>;
+
+/// What the colour derivation reads and writes of a node: what makes the
+/// kit draw it, its `C`, and whether it is under a fade.
+type Drawing<C> = (Entity, Owner<C>, &'static mut C, Has<Faded>);
+
+/// The nodes the colour derivation goes over in each frame, unasked:
+/// under a fade, with their paint or `C` changed, or newly covered. And
+/// every node it draws, to look up those whose cover went or changed.
+type Repainted<'w, 's, C> = ParamSet<
     'w,
     's,
-    (Entity, Ref<'static, Paint<C>>, &'static mut C, Has<Faded>),
-    Or<(With<Faded>, Changed<Paint<C>>, Changed<C>)>,
+    (
+        Query<
+            'static,
+            'static,
+            Drawing<C>,
+            (
+                Drawable<C>,
+                Or<(
+                    With<Faded>,
+                    Changed<Paint<C>>,
+                    Changed<C>,
+                    Added<<C as Derived>::Covered>,
+                )>,
+            ),
+        >,
+        Query<'static, 'static, Drawing<C>, Drawable<C>>,
+    ),
 >;
 
-/// Draws every painted node under a fade, and every one whose paint or
-/// `C` changed, in its paint, dimmed by the fades around it: only its
-/// colours, and marked as changed only if one of them changes. A `C`
-/// someone else wrote is written over, and a debug build warns of the
-/// first such write on each node while it has its paint.
-fn derive_colours<C: Paintable>(
+/// The covered nodes, to draw again as what covers them changes, and
+/// those the kit draws `C` on that have none, to give it back to.
+type Lookups<'w, 's, C> = (
+    Query<'w, 's, Entity, With<<C as Derived>::Covered>>,
+    Query<'w, 's, (Owner<C>, Has<Faded>), (Drawable<C>, Without<C>)>,
+);
+
+/// What has gone since the colours were last drawn: paints, covers, and
+/// the component itself.
+type Undrawn<'w, 's, C> = (
+    RemovedComponents<'w, 's, Paint<C>>,
+    RemovedComponents<'w, 's, <C as Derived>::Covered>,
+    RemovedComponents<'w, 's, C>,
+);
+
+/// Draws every node the kit draws `C` on that is under a fade, every one
+/// whose paint or `C` changed, every one covered or uncovered since, and
+/// every covered one as what covers them changes: in its paint or what
+/// covers it, dimmed by the fades around it, only its colours, and
+/// marked as changed only if one of them changes. A `C` someone else
+/// wrote is written over, and one they took away is given back, drawn;
+/// a debug build warns of the first such write on each node while the
+/// kit draws it.
+fn derive_colours<C: Derived>(
     mut nodes: Repainted<C>,
+    (covered, taken_from): Lookups<C>,
+    cover: Res<C::Cover>,
     fades: Fades,
-    mut drawn: ResMut<Drawn<C>>,
-    ticks: SystemChangeTick,
-    #[cfg(debug_assertions)] mut warned: Local<EntityHashSet>,
-    #[cfg(debug_assertions)] mut unpainted: RemovedComponents<Paint<C>>,
+    (mut drawn, ticks): (ResMut<Drawn<C>>, SystemChangeTick),
+    (mut unpainted, mut uncovered, mut taken): Undrawn<C>,
+    (mut again, mut commands): (Local<Vec<Entity>>, Commands),
 ) {
     // A node is warned of again once painted again, and nothing is kept
     // of one gone.
-    #[cfg(debug_assertions)]
     for entity in unpainted.read() {
-        warned.remove(&entity);
+        drawn.forget(entity);
     }
-    for (entity, paint, mut used, faded) in &mut nodes {
+    let now = ticks.this_run();
+    for node in &mut nodes.p0() {
+        draw(node, &cover, &fades, now, &mut drawn);
+    }
+    // Those whose cover went or changed, which changed nothing of theirs.
+    again.clear();
+    again.extend(uncovered.read());
+    if cover.is_changed() {
+        again.extend(&covered);
+    }
+    let mut all = nodes.p1();
+    for &entity in again.iter() {
+        if let Ok(node) = all.get_mut(entity) {
+            draw(node, &cover, &fades, now, &mut drawn);
+        }
+    }
+    // Taken away by someone else: given back as it is drawn, before it
+    // is drawn.
+    for entity in taken.read() {
+        let Ok((owner, faded)) = taken_from.get(entity) else {
+            continue;
+        };
+        let mut covering = None;
+        let Some(source) = owner.source(&cover, &mut covering) else {
+            continue;
+        };
         let left = if faded { fades.left(entity) } else { None };
         let left = left.unwrap_or(1.0);
-        let mut changed = false;
-        used.bypass_change_detection()
-            .each(Some(&paint.0), |colour, painted| {
-                if let Some(painted) = painted {
-                    let to = dim(painted, left);
-                    changed |= *colour != to;
-                    *colour = to;
-                }
-            });
-        if !changed {
-            continue;
-        }
-        // Written since the kit last drew it, and since its paint came:
-        // what the node had before its paint is the paint's to draw over.
-        #[cfg(debug_assertions)]
-        {
-            let since = if paint.is_added_after(drawn.at) {
-                paint.added()
-            } else {
-                drawn.at
-            };
-            if used.is_changed_after(since) && warned.insert(entity) {
-                warn!(
-                    "{entity}: its {name} was written, but the kit draws it from \
-                     its Paint<{name}>: write that instead",
-                    name = ShortName::of::<C>(),
-                );
-            }
-        }
-        used.set_changed();
+        let mut used = source.clone();
+        used.each(None, |colour, _| *colour = dim(*colour, left));
+        drawn.warn(entity);
+        commands.entity(entity).try_insert(used);
     }
-    drawn.at = ticks.this_run();
+    drawn.drew(Writer::Colours, now);
+}
+
+/// Draws one node's `C` for [`derive_colours`].
+fn draw<C: Derived>(
+    (entity, owner, mut used, faded): QueryItem<'_, '_, Drawing<C>>,
+    cover: &C::Cover,
+    fades: &Fades,
+    now: Tick,
+    drawn: &mut Drawn<C>,
+) {
+    let mut covering = None;
+    let Some(source) = owner.source(cover, &mut covering) else {
+        return;
+    };
+    let left = if faded { fades.left(entity) } else { None };
+    let left = left.unwrap_or(1.0);
+    let mut changed = false;
+    used.bypass_change_detection()
+        .each(Some(source), |colour, painted| {
+            if let Some(painted) = painted {
+                let to = dim(painted, left);
+                changed |= *colour != to;
+                *colour = to;
+            }
+        });
+    if !changed {
+        return;
+    }
+    #[cfg(debug_assertions)]
+    if drawn.written(Writer::Colours, used.last_changed(), &owner, now) {
+        drawn.warn(entity);
+    }
+    #[cfg(not(debug_assertions))]
+    let _ = (now, drawn);
+    used.set_changed();
 }
 
 /// Leaves a node whose paint is taken away its paint's colours, undimmed,
 /// as its own: under a fade, the fade dims them from there, and puts them
 /// back in full, instead of taking the colours as last drawn, dimmed, for
-/// the node's own.
-fn unpaint<C: Paintable>(remove: On<Remove<Paint<C>>>, mut nodes: Query<(&Paint<C>, &mut C)>) {
+/// the node's own. A node the kit still draws `C` on once the paint has
+/// gone, covered or marked (an indicator's outline), is left to the
+/// derivation; one whose marks go in the same removal is not.
+fn unpaint<C: Derived>(
+    remove: On<Remove<Paint<C>>>,
+    mut nodes: Query<(&Paint<C>, &mut C)>,
+    components: &Components,
+) {
+    if let Some(after) = remove.trigger().new_archetype {
+        let mut kit = components
+            .component_id::<C::Covered>()
+            .into_iter()
+            .chain(C::Marks::get_component_ids(components).flatten());
+        if kit.any(|id| after.contains(id)) {
+            return;
+        }
+    }
     let Ok((paint, mut used)) = nodes.get_mut(remove.entity) else {
         return;
     };
@@ -193,9 +501,169 @@ fn unpaint<C: Paintable>(remove: On<Remove<Paint<C>>>, mut nodes: Query<(&Paint<
     }
 }
 
+/// What [`derive_outlines`] reads of a node: what makes the kit draw its
+/// outline, and its outline.
+#[derive(QueryData)]
+#[query_data(mutable)]
+struct Outlined {
+    entity: Entity,
+    owner: Owner<Outline>,
+    outline: Option<Mut<'static, Outline>>,
+}
+
+/// The nodes whose outline, paint, ring or indicator marker came or
+/// changed.
+type Relaid = Or<(
+    Changed<Paint<Outline>>,
+    Changed<Outline>,
+    Added<Ringed>,
+    Added<FocusIndicator>,
+    Added<FocusWithinIndicator>,
+)>;
+
+/// The nodes whose outline, paint, ring or marker came or changed, and
+/// every node, to look up.
+type Outlines<'w, 's> = ParamSet<
+    'w,
+    's,
+    (
+        Query<'static, 'static, Outlined, Relaid>,
+        Query<'static, 'static, Outlined>,
+    ),
+>;
+
+/// What has gone since the outlines were last laid out: rings, paints,
+/// outlines, and, for what a debug build has warned of, indicators.
+type Gone<'w, 's> = (
+    RemovedComponents<'w, 's, Ringed>,
+    RemovedComponents<'w, 's, Paint<Outline>>,
+    RemovedComponents<'w, 's, Outline>,
+    RemovedComponents<'w, 's, FocusIndicator>,
+    RemovedComponents<'w, 's, FocusWithinIndicator>,
+);
+
+/// Lays out the outline of each node the kit draws one on: on an
+/// indicator whose ring shows, the ring's width and offset; on any other
+/// node with a [`Paint<Outline>`], the paint's; on an indicator with
+/// neither, none. A new outline comes clear, for [`derive_colours`] to
+/// colour. Goes over the nodes whose outline, paint, ring or indicator
+/// came, changed or went, and every ring as [`FocusRing`] changes. Marks
+/// an outline changed only as it lays it out anew: the colours follow
+/// the ring's coming, going and restyle themselves, and judge a write
+/// that changed no width or offset.
+///
+/// A write by someone else to an outline the kit draws is undone, and a
+/// debug build warns of the first on each node, as [`derive_colours`]
+/// does: a width or offset written before layout is laid out as the
+/// kit's in that frame.
+fn derive_outlines(
+    mut nodes: Outlines,
+    (ring, rings): (Res<FocusRing>, Query<Entity, With<Ringed>>),
+    mut drawn: ResMut<Drawn<Outline>>,
+    ticks: SystemChangeTick,
+    mut gone: Gone,
+    mut again: Local<Vec<(Entity, bool)>>,
+    mut commands: Commands,
+) {
+    let lay = Lay {
+        ring: &ring,
+        now: ticks.this_run(),
+    };
+    let (unringed, unpainted, taken, unmarked, unmarked_within) = &mut gone;
+    for entity in unmarked.read().chain(unmarked_within.read()) {
+        drawn.forget(entity);
+    }
+    for node in &mut nodes.p0() {
+        lay.out(node, false, &mut drawn, &mut commands);
+    }
+    again.clear();
+    again.extend(unringed.read().map(|e| (e, true)));
+    again.extend(unpainted.read().map(|e| (e, false)));
+    again.extend(taken.read().map(|e| (e, false)));
+    if ring.is_changed() {
+        again.extend(rings.iter().map(|e| (e, false)));
+    }
+    let mut all = nodes.p1();
+    for &(entity, unringed) in again.iter() {
+        if let Ok(node) = all.get_mut(entity) {
+            lay.out(node, unringed, &mut drawn, &mut commands);
+        }
+    }
+    drawn.drew(Writer::Layout, lay.now);
+}
+
+/// What [`derive_outlines`] lays outlines out by in a frame.
+struct Lay<'a> {
+    /// The ring.
+    ring: &'a FocusRing,
+    now: Tick,
+}
+
+impl Lay<'_> {
+    /// Lays out `node`'s outline: one whose ring just went, if `unringed`.
+    fn out(
+        &self,
+        node: OutlinedItem,
+        unringed: bool,
+        drawn: &mut Drawn<Outline>,
+        commands: &mut Commands,
+    ) {
+        let OutlinedItem {
+            entity,
+            owner,
+            outline,
+        } = node;
+        if !owner.owned() {
+            // No longer the kit's: what is left of a ring that went with
+            // the indicator goes too, and any other outline is the game's.
+            if unringed && outline.is_some() {
+                commands.entity(entity).try_remove::<Outline>();
+            }
+            return;
+        }
+        let mut covering = None;
+        let geometry = owner
+            .source(self.ring, &mut covering)
+            .map(|source| (source.width, source.offset));
+        let written = outline
+            .as_ref()
+            .is_some_and(|o| drawn.written(Writer::Layout, o.last_changed(), &owner, self.now));
+        match (geometry, outline) {
+            (Some((width, offset)), Some(mut outline)) => {
+                if (outline.width, outline.offset) == (width, offset) {
+                    // Its colour is the colours' to draw, and to judge.
+                    return;
+                }
+                if written {
+                    drawn.warn(entity);
+                }
+                // Marked at the kit's stamp, which the colours take for
+                // the kit's: a write of someone else's it lays over was
+                // warned of here.
+                let laid = &mut *outline;
+                laid.width = width;
+                laid.offset = offset;
+            }
+            (Some((width, offset)), None) => {
+                // Taken away by someone else: a paint or a ring brings one.
+                drawn.warn(entity);
+                let outline = Outline::new(width, offset, Color::NONE);
+                commands.entity(entity).try_insert(outline);
+            }
+            (None, Some(_)) => {
+                if written {
+                    drawn.warn(entity);
+                }
+                commands.entity(entity).try_remove::<Outline>();
+            }
+            (None, None) => {}
+        }
+    }
+}
+
 #[cfg(test)]
-mod tests {
-    use std::sync::{Arc, Mutex};
+pub(crate) mod tests {
+    use std::cell::RefCell;
 
     use bevy::{
         ecs::schedule::{ScheduleLabel, SingleThreadedExecutor},
@@ -376,11 +844,23 @@ mod tests {
         }
     }
 
-    /// The messages logged at the warning level, of a layer of its own.
-    #[derive(Clone, Default)]
-    struct Warnings(Arc<Mutex<Vec<String>>>);
+    /// The messages logged at the warning level on this thread, while it
+    /// listens: made by [`Warnings::listen`], which runs the app's frames
+    /// on it.
+    #[derive(Clone, Copy)]
+    pub(crate) struct Warnings(());
 
-    impl<S: Subscriber> Layer<S> for Warnings {
+    std::thread_local! {
+        static HEARD: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
+    }
+
+    /// Hears every thread's warnings, for the one that logs each to keep
+    /// if it listens: one subscriber for the whole run, so that what a
+    /// callsite is listened for, which tracing keeps for every thread, is
+    /// never worked out without it.
+    struct Listener;
+
+    impl<S: Subscriber> Layer<S> for Listener {
         fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
             struct Message<'a>(&'a mut String);
             impl Visit for Message<'_> {
@@ -389,20 +869,41 @@ mod tests {
                 }
             }
             if *event.metadata().level() == tracing::Level::WARN {
-                let mut message = String::new();
-                event.record(&mut Message(&mut message));
-                self.0.lock().unwrap().push(message);
+                HEARD.with_borrow_mut(|heard| {
+                    if let Some(heard) = heard {
+                        let mut message = String::new();
+                        event.record(&mut Message(&mut message));
+                        heard.push(message);
+                    }
+                });
             }
         }
     }
 
     impl Warnings {
-        /// Runs a frame, and gives what it warned of.
-        fn in_a_frame(&self, app: &mut App) -> Vec<String> {
-            self.0.lock().unwrap().clear();
-            let subscriber = Registry::default().with(self.clone());
-            tracing::subscriber::with_default(subscriber, || app.update());
-            std::mem::take(&mut *self.0.lock().unwrap())
+        /// Listens to `app`, whose `Update`, `PostUpdate` and `Last` it
+        /// runs on this thread from now on: a system run on another would
+        /// warn unheard.
+        pub(crate) fn listen(app: &mut App) -> Self {
+            for label in [Update.intern(), PostUpdate.intern(), Last.intern()] {
+                app.edit_schedule(label, |schedule| {
+                    schedule.set_executor(SingleThreadedExecutor::new());
+                });
+            }
+            Warnings(())
+        }
+
+        /// Runs a frame, and gives what it warned of on this thread.
+        pub(crate) fn in_a_frame(&self, app: &mut App) -> Vec<String> {
+            static LISTENING: std::sync::Once = std::sync::Once::new();
+            LISTENING.call_once(|| {
+                let subscriber = Registry::default().with(Listener);
+                tracing::subscriber::set_global_default(subscriber)
+                    .expect("no other subscriber in the tests");
+            });
+            HEARD.set(Some(Vec::new()));
+            app.update();
+            HEARD.take().unwrap_or_default()
         }
     }
 
@@ -422,11 +923,10 @@ mod tests {
     #[test]
     fn a_write_to_a_painted_colour_is_undone_in_its_frame() {
         let mut app = app();
-        single_threaded(&mut app);
         app.init_resource::<Overwrite>()
             .add_systems(Update, overwrite::<false>)
             .add_systems(Last, overwrite::<true>.before(UiPhase::FinalPaint));
-        let warnings = Warnings::default();
+        let warnings = Warnings::listen(&mut app);
         let painted = app.world_mut().spawn((Node::default(), paint(RED))).id();
         let raw = app
             .world_mut()
@@ -609,8 +1109,7 @@ mod tests {
     #[test]
     fn a_paint_put_on_a_colour_the_fade_wrote_is_drawn_without_a_warning() {
         let mut app = app();
-        single_threaded(&mut app);
-        let warnings = Warnings::default();
+        let warnings = Warnings::listen(&mut app);
         let (root, _) = painted_under_a_root(&mut app, GREEN);
         let under = app
             .world_mut()
@@ -648,10 +1147,9 @@ mod tests {
     #[test]
     fn a_write_after_the_paint_came_in_its_frame_is_warned_of() {
         let mut app = app();
-        single_threaded(&mut app);
         app.init_resource::<Overwrite>()
             .add_systems(Update, overwrite::<false>);
-        let warnings = Warnings::default();
+        let warnings = Warnings::listen(&mut app);
         let node = app
             .world_mut()
             .spawn((Node::default(), BackgroundColor(BLUE)))
@@ -678,10 +1176,9 @@ mod tests {
     #[test]
     fn a_write_after_the_paint_is_drawn_is_undone_in_the_next_frame() {
         let mut app = app();
-        single_threaded(&mut app);
         app.init_resource::<Overwrite>()
             .add_systems(Last, overwrite::<true>.after(UiPhase::FinalPaint));
-        let warnings = Warnings::default();
+        let warnings = Warnings::listen(&mut app);
         let node = app.world_mut().spawn((Node::default(), paint(RED))).id();
         app.update();
         app.insert_resource(Overwrite {
@@ -759,10 +1256,9 @@ mod tests {
     #[test]
     fn a_node_painted_again_is_warned_of_again() {
         let mut app = app();
-        single_threaded(&mut app);
         app.init_resource::<Overwrite>()
             .add_systems(Update, overwrite::<false>);
-        let warnings = Warnings::default();
+        let warnings = Warnings::listen(&mut app);
         let node = app.world_mut().spawn((Node::default(), paint(RED))).id();
         app.update();
         let write = Overwrite {
@@ -801,13 +1297,487 @@ mod tests {
         assert!(paint.data::<ReflectComponent>().is_some());
     }
 
-    /// Runs `Update` and `Last` on this thread, which the warnings are
-    /// listened for on.
-    fn single_threaded(app: &mut App) {
-        for label in [Update.intern(), Last.intern()] {
-            app.edit_schedule(label, |schedule| {
-                schedule.set_executor(SingleThreadedExecutor::new());
-            });
+    /// An app that lays its nodes out, with fades and focus rings.
+    fn outline_app() -> App {
+        ui_testkit::layout_app(400, 800, (AnimPlugin, crate::focus::FocusPlugin))
+    }
+
+    /// A gold outline, 3 px wide and 2 px out, and a blue one of other
+    /// sizes, so that one laid out or drawn as the other shows.
+    fn gold() -> Outline {
+        Outline::new(px(3), px(2), Color::srgba(0.9, 0.8, 0.1, 0.7))
+    }
+
+    fn blue() -> Outline {
+        Outline::new(px(5), px(1), BLUE)
+    }
+
+    fn outline(app: &App, entity: Entity) -> Option<Outline> {
+        app.world().get::<Outline>(entity).copied()
+    }
+
+    /// The width and offset `entity`'s outline was laid out with, in
+    /// physical pixels (2 to the px).
+    fn laid_out(app: &App, entity: Entity) -> (f32, f32) {
+        let node = app.world().get::<ComputedNode>(entity).unwrap();
+        (node.outline_width(), node.outline_offset())
+    }
+
+    /// A game's `Paint<Outline>` on a node is its outline: laid out at the
+    /// paint's width and offset, drawn in its colour, which a fade dims,
+    /// width and offset left as they are, and which comes back in full.
+    ///
+    /// Wrong answers: a derivation of the outline's colour alone, which
+    /// leaves the outline the paint brings, Bevy's 1 px default, laid out
+    /// (ruled out by 3 px and 2 px laid out); and one that dims the width
+    /// too, or the whole outline (ruled out by the width and offset under
+    /// the fade).
+    #[test]
+    fn a_painted_outline_is_laid_out_and_drawn_from_its_paint() {
+        let mut app = outline_app();
+        let root = app
+            .world_mut()
+            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .id();
+        let node = app
+            .world_mut()
+            .spawn((Node::default(), Paint(gold()), ChildOf(root)))
+            .id();
+        app.update();
+        assert_eq!(outline(&app, node), Some(gold()), "drawn");
+        assert_eq!(laid_out(&app, node), (6.0, 4.0), "laid out");
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(1.0, AfterFade::Stay));
+        ui_testkit::frames(&mut app, 20);
+        let left = drawn(&app, root).alpha();
+        assert!(0.0 < left && left < 1.0, "fading: {left}");
+        let dimmed = Outline {
+            color: faded(gold().color, left),
+            ..gold()
+        };
+        assert_eq!(outline(&app, node), Some(dimmed), "dimmed");
+        assert_eq!(laid_out(&app, node), (6.0, 4.0), "laid out, dimmed");
+        app.world_mut().entity_mut(root).remove::<FadeOut>();
+        app.update();
+        assert_eq!(outline(&app, node), Some(gold()), "back");
+    }
+
+    /// What a node's outline is once layout has read it, in a frame.
+    #[derive(Resource, Default)]
+    struct AfterLayout(Option<Outline>);
+
+    fn after_layout(outlines: Query<&Outline>, mut seen: ResMut<AfterLayout>) {
+        seen.0 = outlines.single().ok().copied();
+    }
+
+    /// A paint written before layout is laid out in its frame, and drawn
+    /// in it: its width and offset are the outline's as layout reads it,
+    /// and its colour is the outline's from `FinalPaint` on, not before.
+    ///
+    /// Wrong answers: the whole outline derived in `FinalPaint`, after
+    /// layout read it, which lays the new width out a frame late (ruled
+    /// out by the blue width as layout reads it, and laid out); and the
+    /// whole outline derived before layout, so the colour has two owners
+    /// in a frame (ruled out by the gold colour still, after layout).
+    #[test]
+    fn an_outlines_width_is_laid_out_before_layout_and_its_colour_drawn_last() {
+        let mut app = outline_app();
+        app.init_resource::<AfterLayout>()
+            .add_systems(PostUpdate, after_layout.in_set(UiPhase::AfterLayout));
+        let node = app.world_mut().spawn((Node::default(), Paint(gold()))).id();
+        app.update();
+        app.world_mut().entity_mut(node).insert(Paint(blue()));
+        app.update();
+        let seen = app.world().resource::<AfterLayout>().0.unwrap();
+        assert_eq!((seen.width, seen.offset), (blue().width, blue().offset));
+        assert_eq!(seen.color, gold().color, "coloured last");
+        assert_eq!(laid_out(&app, node), (10.0, 2.0), "laid out in its frame");
+        assert_eq!(outline(&app, node), Some(blue()), "drawn in its frame");
+    }
+
+    /// Taking a node's `Paint<Outline>` away under a fade leaves it the
+    /// paint as an outline of its own, which the fade dims once from
+    /// there, and puts back in full; while an indicator, whose outline is
+    /// the kit's painted or not, has none once its paint goes. Neither
+    /// warns.
+    ///
+    /// Wrong answers: the outline left as last drawn, dimmed, which the
+    /// fade dims again and puts back dimmed (ruled out by the plain node's
+    /// gold exactly the share of the paint, and in full after); the paint
+    /// handed back on the indicator too, as the node's own (ruled out by
+    /// none on it); and that hand-back taken for someone else's write as
+    /// the indicator's outline is taken off (ruled out by no warning).
+    #[test]
+    fn a_paint_taken_away_under_a_fade_leaves_a_plain_node_its_outline_and_an_indicator_none() {
+        let mut app = outline_app();
+        let warnings = Warnings::listen(&mut app);
+        let root = app
+            .world_mut()
+            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .id();
+        let plain = app
+            .world_mut()
+            .spawn((Node::default(), Paint(gold()), ChildOf(root)))
+            .id();
+        let indicator = app
+            .world_mut()
+            .spawn((
+                Node::default(),
+                Paint(gold()),
+                crate::focus::FocusIndicator,
+                ChildOf(root),
+            ))
+            .id();
+        app.update();
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(1.0, AfterFade::Stay));
+        ui_testkit::frames(&mut app, 10);
+        for node in [plain, indicator] {
+            app.world_mut().entity_mut(node).remove::<Paint<Outline>>();
         }
+        let mut warned = warnings.in_a_frame(&mut app);
+        let left = drawn(&app, root).alpha();
+        assert!(0.0 < left && left < 1.0, "fading: {left}");
+        let dimmed = Outline {
+            color: faded(gold().color, left),
+            ..gold()
+        };
+        assert_eq!(outline(&app, plain), Some(dimmed), "dimmed once");
+        assert_eq!(outline(&app, indicator), None, "the indicator");
+        app.world_mut().entity_mut(root).remove::<FadeOut>();
+        warned.extend(warnings.in_a_frame(&mut app));
+        assert_eq!(outline(&app, plain), Some(gold()), "back in full");
+        assert_eq!(outline(&app, indicator), None, "the indicator, after");
+        assert_eq!(warned, Vec::<String>::new());
+    }
+
+    /// A game's raw `Outline` on a node the kit draws an outline on is
+    /// undone in its frame, and a debug build warns of it once: on a
+    /// painted node, the paint again; on an indicator with no paint and no
+    /// ring, none. A plain node with no paint keeps its own.
+    ///
+    /// Wrong answers: the kit's outline written only as the paint changes,
+    /// last writer winning (ruled out by the gold paint again in the frame
+    /// of the write); a raw outline left on an indicator that shows no
+    /// ring (ruled out by none on it); every outline taken over (ruled out
+    /// by the plain one kept); and no warning, or one a frame (ruled out by
+    /// one for each node, over two frames of writes).
+    #[test]
+    fn a_raw_outline_where_the_kit_draws_one_is_undone_and_warned_of() {
+        let mut app = outline_app();
+        let warnings = Warnings::listen(&mut app);
+        let painted = app.world_mut().spawn((Node::default(), Paint(gold()))).id();
+        let indicator = app
+            .world_mut()
+            .spawn((Node::default(), crate::focus::FocusIndicator))
+            .id();
+        let plain = app.world_mut().spawn((Node::default(), gold())).id();
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        let mut warned = Vec::new();
+        for _ in 0..2 {
+            for node in [painted, indicator, plain] {
+                app.world_mut().entity_mut(node).insert(blue());
+            }
+            warned.extend(warnings.in_a_frame(&mut app));
+            assert_eq!(outline(&app, painted), Some(gold()), "the paint");
+            assert_eq!(laid_out(&app, painted), (6.0, 4.0), "laid out so");
+            assert_eq!(outline(&app, indicator), None, "none");
+            assert_eq!(outline(&app, plain), Some(blue()), "its own");
+        }
+        #[cfg(debug_assertions)]
+        {
+            assert_eq!(warned.len(), 2, "{warned:?}");
+            for node in [painted, indicator] {
+                let named = format!("{node}");
+                assert!(warned.iter().any(|w| w.contains(&named)), "{warned:?}");
+            }
+            assert!(warned.iter().all(|w| w.contains("Paint<Outline>")));
+        }
+        #[cfg(not(debug_assertions))]
+        assert_eq!(warned, Vec::<String>::new());
+    }
+
+    /// Whether the game writes a painted outline's colour, in `Last` before
+    /// the colours are drawn, or its width, after layout, once.
+    #[derive(Resource)]
+    struct FieldWrite(Option<bool>);
+
+    fn write_a_field<const COLOUR: bool>(
+        mut write: ResMut<FieldWrite>,
+        mut outlines: Query<&mut Outline>,
+    ) {
+        if write.0 == Some(COLOUR) {
+            write.0 = None;
+            for mut outline in &mut outlines {
+                if COLOUR {
+                    outline.color = BLUE;
+                } else {
+                    outline.width = px(9);
+                }
+            }
+        }
+    }
+
+    /// A raw write to one field of a painted outline is undone and warned
+    /// of once: its colour, written in `Last` before the colours are
+    /// drawn, in its frame; its width, written after layout, as the
+    /// outline is next laid out.
+    ///
+    /// Wrong answers: a write the outline's layout never saw taken for
+    /// the kit's own as the colours are drawn (ruled out by the colour's
+    /// warning); and a width the colours' draw passed over taken for the
+    /// kit's as the outline is next laid out, since the colours drew after
+    /// it (ruled out by the width's warning).
+    #[test]
+    fn a_write_to_one_field_of_a_painted_outline_is_warned_of() {
+        for colour in [true, false] {
+            let mut app = outline_app();
+            app.insert_resource(FieldWrite(None))
+                .add_systems(Last, write_a_field::<true>.before(UiPhase::FinalPaint));
+            app.add_systems(
+                PostUpdate,
+                write_a_field::<false>.in_set(UiPhase::AfterLayout),
+            );
+            let warnings = Warnings::listen(&mut app);
+            let node = app.world_mut().spawn((Node::default(), Paint(gold()))).id();
+            app.update();
+            app.insert_resource(FieldWrite(Some(colour)));
+            let mut warned = Vec::new();
+            for frame in 0..3 {
+                warned.extend(warnings.in_a_frame(&mut app));
+                if colour || frame > 0 {
+                    assert_eq!(outline(&app, node), Some(gold()), "{colour} {frame}");
+                }
+            }
+            assert_eq!(laid_out(&app, node), (6.0, 4.0), "{colour}");
+            let expected = if cfg!(debug_assertions) { 1 } else { 0 };
+            assert_eq!(warned.len(), expected, "{colour}: {warned:?}");
+        }
+    }
+
+    /// A clone that denies a node's `Paint<Outline>` copies its outline
+    /// as drawn: on a plain node, as a raw outline of the copy's own; on an
+    /// indicator, whose outline is the kit's, the copy has none, as one
+    /// spawned so. One that denies the outline denies the paint, which
+    /// requires it, and the copy has neither.
+    ///
+    /// Wrong answers: the indicator's copy left the raw outline it was
+    /// copied with (ruled out by none on it); and a paint that brings its
+    /// outline by a hook, copied without it (ruled out by no paint on the
+    /// copy that denied the outline).
+    #[test]
+    fn a_clone_that_denies_a_paint_copies_its_outline_as_drawn() {
+        let mut app = outline_app();
+        let plain = app.world_mut().spawn((Node::default(), Paint(gold()))).id();
+        let indicator = app
+            .world_mut()
+            .spawn((Node::default(), Paint(gold()), crate::focus::FocusIndicator))
+            .id();
+        app.update();
+        let copy = |app: &mut App, node: Entity, deny: fn(&mut EntityClonerBuilder<OptOut>)| {
+            let copy = app
+                .world_mut()
+                .entity_mut(node)
+                .clone_and_spawn_with_opt_out(deny);
+            app.update();
+            copy
+        };
+        use bevy::ecs::entity::{EntityClonerBuilder, OptOut};
+        let deny_paint: fn(&mut EntityClonerBuilder<OptOut>) = |b| {
+            b.deny::<Paint<Outline>>();
+        };
+        let plain_copy = copy(&mut app, plain, deny_paint);
+        assert_eq!(outline(&app, plain_copy), Some(gold()), "as drawn");
+        assert!(!app.world().entity(plain_copy).contains::<Paint<Outline>>());
+        let indicator_copy = copy(&mut app, indicator, deny_paint);
+        assert_eq!(outline(&app, indicator_copy), None, "the indicator's");
+        let deny_outline: fn(&mut EntityClonerBuilder<OptOut>) = |b| {
+            b.deny::<Outline>();
+        };
+        let bare = copy(&mut app, plain, deny_outline);
+        let bare = app.world().entity(bare);
+        assert!(!bare.contains::<Paint<Outline>>(), "no paint");
+        assert!(!bare.contains::<Outline>(), "no outline");
+        assert!(bare.contains::<Node>(), "a node still");
+    }
+
+    /// A clone onto a node under `InsertMode::Keep` leaves the node what
+    /// it has: one with a paint of its own is drawn from it; one with a raw
+    /// outline and no paint is given the paint, which it is drawn from,
+    /// without a warning; a ringed indicator with no paint is given the
+    /// paint, and stays ringed.
+    ///
+    /// Wrong answers: the copied paint drawn over the node's own (ruled out
+    /// by the blue paint drawn); the node's raw outline kept over the paint
+    /// it was given (ruled out by the gold drawn); that outline taken for
+    /// someone else's write over the paint (ruled out by no warning); and
+    /// the paint given drawn over the ring (ruled out by the ring, laid
+    /// out).
+    #[test]
+    fn a_keep_clone_leaves_a_node_its_own_paint_and_draws_the_one_it_gives() {
+        let mut app = outline_app();
+        let warnings = Warnings::listen(&mut app);
+        let node = app.world_mut().spawn((Node::default(), Paint(gold()))).id();
+        let painted = app.world_mut().spawn((Node::default(), Paint(blue()))).id();
+        let raw = app.world_mut().spawn((Node::default(), blue())).id();
+        let ringed = app
+            .world_mut()
+            .spawn((Node::default(), crate::focus::FocusIndicator))
+            .id();
+        app.world_mut()
+            .resource_mut::<bevy::input_focus::InputFocusVisible>()
+            .0 = true;
+        app.world_mut()
+            .resource_mut::<bevy::input_focus::InputFocus>()
+            .set(ringed, bevy::input_focus::FocusCause::Navigated);
+        app.update();
+        let ring = app.world().resource::<crate::focus::FocusRing>().outline();
+        assert_eq!(outline(&app, ringed), Some(ring), "ringed");
+        for target in [painted, raw, ringed] {
+            crate::hold::How::Keep.clone::<()>(app.world_mut(), node, target);
+        }
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        assert_eq!(outline(&app, painted), Some(blue()), "its own paint");
+        assert_eq!(outline(&app, raw), Some(gold()), "the paint given");
+        assert_eq!(laid_out(&app, raw), (6.0, 4.0), "laid out so");
+        assert_eq!(outline(&app, ringed), Some(ring), "still ringed");
+        assert_eq!(laid_out(&app, ringed), (4.0, 6.0), "laid out as the ring");
+    }
+
+    /// A paint taken away from an indicator together with its marker, in
+    /// one removal, under a fade, leaves the node, plain now, the paint as
+    /// an outline of its own, as taking them away one by one does: dimmed
+    /// once by the fade, and back in full after it.
+    ///
+    /// Wrong answer: the node left its outline as last drawn, dimmed,
+    /// because the marker was still on as the paint went, which the fade
+    /// then dims again and puts back dimmed for good (ruled out by the
+    /// gold exactly the fade's share of the paint, and in full after).
+    #[test]
+    fn a_paint_taken_away_with_its_indicator_leaves_the_node_its_paint() {
+        let mut app = outline_app();
+        let root = app
+            .world_mut()
+            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .id();
+        let node = app
+            .world_mut()
+            .spawn((
+                Node::default(),
+                Paint(gold()),
+                crate::focus::FocusIndicator,
+                ChildOf(root),
+            ))
+            .id();
+        app.update();
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(1.0, AfterFade::Stay));
+        ui_testkit::frames(&mut app, 10);
+        app.world_mut()
+            .entity_mut(node)
+            .remove::<(Paint<Outline>, crate::focus::FocusIndicator)>();
+        app.update();
+        let left = drawn(&app, root).alpha();
+        assert!(0.0 < left && left < 1.0, "fading: {left}");
+        let dimmed = Outline {
+            color: faded(gold().color, left),
+            ..gold()
+        };
+        assert_eq!(outline(&app, node), Some(dimmed), "dimmed once");
+        app.world_mut().entity_mut(root).remove::<FadeOut>();
+        app.update();
+        assert_eq!(outline(&app, node), Some(gold()), "back in full");
+    }
+
+    /// The fade leaves alone the outline of an indicator with no paint
+    /// and no ring, which is the kit's as every indicator's is: a raw one
+    /// written there after layout, under a fade, is not dimmed, and the
+    /// kit takes it off in the next frame. A plain node's raw outline
+    /// beside it is dimmed, as the control.
+    ///
+    /// Wrong answer: the fade taking the indicator's outline for a raw
+    /// colour of the node's own, because it has neither paint nor ring
+    /// (ruled out by the blue undimmed).
+    #[test]
+    fn the_fade_leaves_a_bare_indicators_outline_to_the_kit() {
+        let mut app = outline_app();
+        let root = app
+            .world_mut()
+            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .id();
+        let indicator = app
+            .world_mut()
+            .spawn((Node::default(), crate::focus::FocusIndicator, ChildOf(root)))
+            .id();
+        let plain = app
+            .world_mut()
+            .spawn((Node::default(), blue(), ChildOf(root)))
+            .id();
+        app.update();
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(1.0, AfterFade::Stay));
+        ui_testkit::frames(&mut app, 5);
+        app.add_systems(
+            Last,
+            (move |mut commands: Commands, mut once: Local<bool>| {
+                if !*once {
+                    *once = true;
+                    commands.entity(indicator).insert(blue());
+                }
+            })
+            .before(UiPhase::FinalPaint),
+        );
+        app.update();
+        let left = drawn(&app, root).alpha();
+        assert!(0.0 < left && left < 1.0, "fading: {left}");
+        assert_eq!(outline(&app, indicator), Some(blue()), "left alone");
+        let dimmed = Outline {
+            color: faded(BLUE, left),
+            ..blue()
+        };
+        assert_eq!(outline(&app, plain), Some(dimmed), "the control");
+        app.update();
+        assert_eq!(outline(&app, indicator), None, "taken off");
+    }
+
+    /// A colour component taken off a painted node after layout, in `Last`
+    /// before the colours are drawn, is given back in that frame, drawn
+    /// from the paint: an outline (laid out as its paint all the same),
+    /// and a background. A debug build warns of each.
+    ///
+    /// Wrong answer: the derivation going over only the nodes that have
+    /// the component, so the node is drawn without it, the outline until
+    /// it is next laid out and the background for good (ruled out by
+    /// both back in the frame).
+    #[test]
+    fn a_colour_taken_off_a_painted_node_is_given_back_in_its_frame() {
+        let mut app = outline_app();
+        let warnings = Warnings::listen(&mut app);
+        let node = app
+            .world_mut()
+            .spawn((Node::default(), Paint(gold()), paint(RED)))
+            .id();
+        app.update();
+        app.add_systems(
+            Last,
+            (move |mut commands: Commands, mut once: Local<bool>| {
+                if !*once {
+                    *once = true;
+                    commands.entity(node).remove::<(Outline, BackgroundColor)>();
+                }
+            })
+            .before(UiPhase::FinalPaint),
+        );
+        let warned = warnings.in_a_frame(&mut app);
+        assert_eq!(outline(&app, node), Some(gold()), "the outline");
+        assert_eq!(drawn(&app, node), RED, "the background");
+        #[cfg(debug_assertions)]
+        assert_eq!(warned.len(), 2, "{warned:?}");
+        #[cfg(not(debug_assertions))]
+        assert_eq!(warned, Vec::<String>::new());
     }
 }
