@@ -5,11 +5,10 @@
 //!
 //! One rule for all: while any holder holds a node, the component is held
 //! as the component's own policy says ([`Holdable::HELD`]): off the node,
-//! on it (a marker), or at a value, which the policy reads from the
-//! world as a holder takes the node over. A write by anyone else
-//! meanwhile is seen and recorded, and the node is held back again; once
-//! the last holder lets go, the latest write recorded is put back, or,
-//! with none, what the node had before.
+//! on it (a marker), or at a value. A write by anyone else meanwhile is
+//! seen and recorded, and the node is held back again; once the last
+//! holder lets go, the latest write recorded is put back, or, with none,
+//! what the node had before.
 //!
 //! The held value belongs to the component, not to a holder, so every
 //! holder of it on a node holds it alike, and they share one record of it
@@ -81,16 +80,15 @@ pub(crate) enum HeldAs<T: Holdable> {
     /// marker, as a held node does (`insert_if_new`, or a component that
     /// requires it), makes no `Insert` and is not seen.
     On(T),
-    /// At a value, read from the world as the first holder takes a node
-    /// over, and kept in the node's record. A write is a change, seen by
-    /// the component's change tick when it is next held back
-    /// ([`hold_back`], [`Held::hold_back`]), or a removal, seen as it is
-    /// made and put back at the next command flush. A write past change
-    /// detection is not seen, as Bevy means it, nor is an insert that
-    /// inserts nothing, as for a marker. Made by [`HeldAs::at`].
+    /// At a value. A write is a change, seen by the component's change
+    /// tick when it is next held back ([`hold_back`],
+    /// [`Held::hold_back`]), or a removal, seen as it is made and put back
+    /// at the next command flush. A write past change detection is not
+    /// seen, as Bevy means it, nor is an insert that inserts nothing, as
+    /// for a marker. Made by [`HeldAs::at`].
     At {
-        /// What it is held at, read from the world.
-        value: fn(&World) -> T,
+        /// What it is held at.
+        value: T,
         /// Whether two of it are the same. A write in place made as the
         /// kit puts it on lands at the kit's own tick, and is told from
         /// the kit's by its value ([`write_as_put_on`]).
@@ -99,8 +97,8 @@ pub(crate) enum HeldAs<T: Holdable> {
 }
 
 impl<T: Holdable + PartialEq> HeldAs<T> {
-    /// Held at `value`, read from the world ([`HeldAs::At`]).
-    pub(crate) const fn at(value: fn(&World) -> T) -> Self {
+    /// Held at `value` ([`HeldAs::At`]).
+    pub(crate) const fn at(value: T) -> Self {
         HeldAs::At { value, same: T::eq }
     }
 }
@@ -1233,8 +1231,6 @@ pub(crate) struct Whole<T> {
     /// What the node would have if no holder held it: the latest write by
     /// anyone else, or, with none, what it had before.
     without: Option<T>,
-    /// What the node is held at, or on; none for a component held off.
-    at: Option<T>,
     /// The tick of the kit's own last write to the component: made from
     /// a command, as it takes the node over or holds it anew, or by a
     /// system that holds it back ([`Held::hold_back`]). A write found at
@@ -1305,7 +1301,7 @@ impl<T: Holdable> Whole<T> {
         let HeldAs::At { same, .. } = T::HELD else {
             return false;
         };
-        let written = self.at.as_ref().is_some_and(|at| !same(found, at));
+        let written = held_value::<T>().is_some_and(|at| !same(found, &at));
         if written {
             self.without = Some(found.clone());
         }
@@ -1318,8 +1314,8 @@ impl<T: Holdable> Whole<T> {
     where
         T: PartialEq,
     {
-        if let Some(at) = &self.at
-            && found.set_if_neq(at.clone())
+        if let Some(at) = held_value::<T>()
+            && found.set_if_neq(at)
         {
             self.ours = Some(found.last_changed());
         }
@@ -1370,7 +1366,6 @@ impl<T: Holdable> Kind for Whole<T> {
     fn record(world: &World, node: Entity) -> Self {
         Whole {
             without: world.get::<T>(node).cloned(),
-            at: held_value::<T>(world),
             ours: None,
         }
     }
@@ -1720,13 +1715,11 @@ impl Holders {
     }
 }
 
-/// The value a node taken over is held at, or on, as `world` has it now;
-/// none for one held off.
-fn held_value<T: Holdable>(world: &World) -> Option<T> {
+/// The value a node held is held at, or on; none for one held off.
+fn held_value<T: Holdable>() -> Option<T> {
     match T::HELD {
         HeldAs::Off => None,
-        HeldAs::On(held) => Some(held),
-        HeldAs::At { value, .. } => Some(value(world)),
+        HeldAs::On(held) | HeldAs::At { value: held, .. } => Some(held),
     }
 }
 
@@ -1748,7 +1741,7 @@ fn hold_node<T: Holdable>(node: &mut EntityWorldMut) -> Result<(), Gone> {
     let Some(kind) = record.held_mut() else {
         return Ok(());
     };
-    let Some(held) = kind.at.clone() else {
+    let Some(held) = held_value::<T>() else {
         // The stand-in goes on beside `T`, before it is taken off.
         Whole::<T>::stand(node)?;
         if node.contains::<T>() {
@@ -1983,7 +1976,7 @@ mod tests {
     struct Shade(u8);
 
     impl Holdable for Shade {
-        const HELD: HeldAs<Self> = HeldAs::at(|_| Shade(0));
+        const HELD: HeldAs<Self> = HeldAs::at(Shade(0));
 
         /// Holds `Holdable::holders_changed` to its word: never called on
         /// a node gone, nor on one whose record doesn't hold it yet (a
