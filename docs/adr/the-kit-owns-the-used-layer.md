@@ -921,12 +921,19 @@ writes raw colours sees.
      - The red tests, in `headless_ui/src/used.rs` unless named:
        `a_painted_text_and_span_are_drawn_from_their_paints_under_fades`
        (a game's paint on a text and on a span, under two fades, beside
-       a raw span), `a_text_paint_taken_away_under_a_fade_fades_once_and_comes_back_in_full`,
-       `a_write_to_a_painted_text_colour_is_undone_and_warned_of`,
-       `the_fade_draws_a_painted_texts_background_again_without_a_warning`,
-       `a_clone_of_a_faded_text_copies_its_paint_or_its_colour_as_drawn`
-       and `a_keep_clone_onto_a_text_leaves_its_own_paint_and_draws_the_one_it_gives`;
-       in `paint.rs`, `a_widgets_ink_covers_the_text_under_it_unless_it_keeps_its_own`
+       a raw span) and
+       `the_fade_draws_a_painted_texts_background_again_without_a_warning`;
+       the tests that hold for every component the kit draws from a paint
+       are written once, generic over a `Fixture` (the node it is on, and
+       its colour), and run for `BackgroundColor` and `TextColor`:
+       `a_paint_taken_away_under_a_fade_fades_once_and_comes_back_in_full`,
+       `a_write_to_a_painted_colour_is_undone_in_its_frame` (in `Update`
+       and in `Last`), `a_clone_copies_the_paint_and_draws_its_own_colour`,
+       `a_clone_that_denies_the_paint_copies_its_colour_as_drawn`,
+       `a_clone_that_denies_the_colour_copies_no_paint` and
+       `a_keep_clone_leaves_a_node_its_own_colours_paint_and_draws_the_one_it_gives`.
+       Slice 4 adds a `Fixture` and a line to each for a component.
+       In `paint.rs`, `a_widgets_ink_covers_the_text_under_it_unless_it_keeps_its_own`
        (raw and painted text under a widget, and both under
        `OwnTextColor`, as the ink changes and under a fade, with the
        game's paint kept and no warning); in neon's `widgets.rs`,
