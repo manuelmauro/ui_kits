@@ -93,7 +93,8 @@ impl SkinEasing {
 
     /// Easing that is most of the way (95%) there after `seconds` for the
     /// colours and `glow_seconds` for the glow, as a CSS transition of that
-    /// duration would be. No time at all is no easing.
+    /// duration would be. No time at all is no easing; endless seconds never
+    /// get anywhere, and ask for no frame.
     pub fn from_seconds(seconds: f32, glow_seconds: f32) -> SkinEasing {
         // e^-3 is 5% left.
         let rate = |seconds: f32| {
@@ -107,6 +108,14 @@ impl SkinEasing {
             rate: rate(seconds),
             glow_rate: rate(glow_seconds),
         }
+    }
+
+    /// Whether an ease at these rates comes to its end: whether each
+    /// rate moves the look at all. One of endless seconds (a rate of 0)
+    /// never gets anywhere, so a widget easing at it is on no way, and
+    /// asks for no frame.
+    fn ends(&self) -> bool {
+        self.rate > 0.0 && self.glow_rate > 0.0
     }
 
     /// How far to go towards the target this frame, at `rate`.
@@ -154,6 +163,7 @@ pub(super) fn animate_skins(
 ) {
     let t = SkinEasing::step(easing.rate, time.delta_secs());
     let glow_t = SkinEasing::step(easing.glow_rate, time.delta_secs());
+    let ends = easing.ends();
     let mut moving = false;
     for item in &mut widgets {
         let (
@@ -177,7 +187,12 @@ pub(super) fn animate_skins(
             Some(current) if current.distance(&target) > 0.002 => current.mix(&target, t, glow_t),
             _ => target,
         };
-        moving |= look != target;
+        moving |= ends && look != target;
+        if shown.0 == Some(look) && gradient_matches {
+            // An ease that didn't move the look (endless, or in a frame
+            // that took no time) has nothing new to draw.
+            continue;
+        }
         shown.0 = Some(look);
 
         match (gradient, skin.has_gradient()) {

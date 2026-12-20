@@ -124,7 +124,9 @@ pub enum AfterFade {
 ///   that time, so the fade never starts over, but a longer `seconds`
 ///   lightens the node (a second's fade half way, lengthened to two, is a
 ///   quarter of the way), a shorter one darkens it, and one lengthened
-///   past its end, even after it ended, picks up from there.
+///   past its end, even after it ended, picks up from there. An endless
+///   fade keeps no time: one shortened from it picks up where it was made
+///   endless.
 /// - Removing it puts the node back, in that frame's [`UiPhase::FinalPaint`]: its
 ///   colours unfaded, and on the pointer, in the tab order, on the arrows
 ///   and before screen readers as it was, or as last written while it
@@ -139,7 +141,7 @@ pub enum AfterFade {
 pub struct FadeOut {
     /// How long the fade takes. None, less or NaN is over at once;
     /// [`f32::INFINITY`] never gets anywhere, though the node is off the
-    /// pointer all the same.
+    /// pointer all the same, and asks for no frame.
     pub seconds: f32,
     pub then: AfterFade,
 }
@@ -326,7 +328,7 @@ fn adopt_orphaned_popup(
 /// and asked for it. In `Update`, before the UI is laid out, so what lies
 /// beside such a node closes up in the frame its fade ends, which is the
 /// frame it would have been drawn clear. Asks for the next frame while a
-/// fade is not over.
+/// fade that can end is not over.
 fn tick_fades(
     time: Res<Time>,
     mut roots: Query<(Entity, &FadeOut, &mut Fading)>,
@@ -335,12 +337,14 @@ fn tick_fades(
 ) {
     let mut moving = false;
     for (root, fade, mut fading) in &mut roots {
-        // A fade that is over leaves its clock alone.
-        if fade.progress(fading.elapsed) < 1.0 {
+        // A fade that is over leaves its clock alone, and so does an
+        // endless one, which never gets anywhere.
+        if fade.progress(fading.elapsed) < 1.0 && fade.seconds.is_finite() {
             fading.elapsed += time.delta_secs();
         }
         let over = fade.progress(fading.elapsed) >= 1.0;
-        moving |= !over;
+        // An endless fade never gets anywhere, so it is on no way.
+        moving |= !over && fade.seconds.is_finite();
         if over && fade.then == AfterFade::Despawn {
             commands.entity(root).try_despawn();
         }
@@ -1116,6 +1120,45 @@ mod tests {
         }
         assert_eq!(alpha(&app, root), 1.0);
         assert!(app.world().get_entity(root).is_ok());
+    }
+
+    /// An endless fade keeps no time, so one shortened from it starts
+    /// where it was made endless.
+    ///
+    /// Wrong answer: an endless fade's clock running on with the frames
+    /// that happen to come, which an idle app doesn't run: shortened, it
+    /// would be further along the more frames came. Ruled out by: a fade
+    /// made endless part way, shortened back after four frames, as far as
+    /// one never made endless.
+    #[test]
+    fn a_fade_made_endless_keeps_no_time() {
+        // Frames of 0.1 s, the fade a second long: `paused` frames made
+        // endless after `before`, then `after` back at a second.
+        let run = |before: usize, paused: usize, after: usize| {
+            let mut app = app();
+            let root = app
+                .world_mut()
+                .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+                .id();
+            app.update();
+            let fade = |seconds| FadeOut::new(seconds, AfterFade::Stay);
+            app.world_mut().entity_mut(root).insert(fade(1.0));
+            for _ in 0..before {
+                app.update();
+            }
+            app.world_mut().entity_mut(root).insert(fade(f32::INFINITY));
+            for _ in 0..paused {
+                app.update();
+            }
+            app.world_mut().entity_mut(root).insert(fade(1.0));
+            for _ in 0..after {
+                app.update();
+            }
+            alpha(&app, root)
+        };
+        let straight = run(3, 0, 2);
+        assert!(straight > 0.0 && straight < 1.0, "part way: {straight}");
+        assert_eq!(run(3, 4, 2), straight);
     }
 
     /// Colours to fade, unalike in hue and alpha, so that a colour put

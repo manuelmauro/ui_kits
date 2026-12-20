@@ -90,9 +90,10 @@ impl Kit {
         }
     }
 
-    /// Makes easing so slow that it never arrives.
+    /// Makes easing so slow that it doesn't arrive while timed, and still
+    /// moves each frame: a skin's look a frame doesn't move is not drawn.
     fn ease_forever(self, app: &mut App) {
-        const AGES: f32 = 1e9;
+        const AGES: f32 = 1e3;
         match self {
             Kit::Neon => {
                 app.insert_resource(neon_ui::skin::SkinEasing::from_seconds(AGES, AGES));

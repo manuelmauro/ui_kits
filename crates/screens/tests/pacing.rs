@@ -355,3 +355,50 @@ fn an_idle_app_springs_a_carousel_to_its_page() {
     assert!(pan.settled());
     assert_eq!(pan.pan(), 1.0);
 }
+
+/// A fade of endless seconds never gets anywhere, as `FadeOut` says, so it
+/// asks for no frame: the screen it covers lets an idle app sleep.
+///
+/// Wrong answer: a fade taken as on its way while it isn't over, which an
+/// endless one never is: the app never sleeps again.
+#[test]
+fn an_endless_fade_lets_an_idle_app_sleep() {
+    for (name, mut app) in tea_parties(900) {
+        let root = one::<SafeAreaRoot>(&mut app);
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(f32::INFINITY, AfterFade::Stay));
+        frames_stop(&mut app);
+        assert_eq!(changes_in_a_frame(&mut app), at_rest(), "{name}");
+    }
+}
+
+/// Skins whose easing takes endless seconds never get anywhere, so a
+/// button pressed and held asks for no frame to ease to its pressed look.
+///
+/// Wrong answer: a look taken as on its way while it isn't at its
+/// target, which one that never moves never is: the app never sleeps
+/// again.
+#[test]
+fn endless_easing_lets_an_idle_app_sleep() {
+    for (name, mut app) in tea_parties(900) {
+        if name == "neon" {
+            app.insert_resource(neon_ui::skin::SkinEasing::from_seconds(
+                f32::INFINITY,
+                f32::INFINITY,
+            ));
+        } else {
+            app.insert_resource(pastel_ui::skin::SkinEasing::from_seconds(
+                f32::INFINITY,
+                f32::INFINITY,
+            ));
+        }
+        let button = all::<With<Button>>(&mut app)[0];
+        let at = rect(&app, button).center();
+        touch(&mut app, TouchPhase::Started, at);
+        frames_stop(&mut app);
+        assert_eq!(changes_in_a_frame(&mut app), at_rest(), "{name}");
+        let state = app.world().get::<VisualState>(button).copied();
+        assert_eq!(state, Some(VisualState::Pressed), "{name}: held");
+    }
+}
