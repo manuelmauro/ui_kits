@@ -90,6 +90,12 @@ fn every_kit_system_is_in_one_phase() {
         ] {
             assert!(seen.iter().any(|name| name == system), "{kit}: {system}");
         }
+        // One for each paintable component, whatever Bevy's path to it.
+        let derivation = "headless_ui::used::derive_colours<";
+        assert!(
+            seen.iter().any(|name| name.starts_with(derivation)),
+            "{kit}: {derivation}"
+        );
     }
 }
 

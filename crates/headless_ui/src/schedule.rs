@@ -119,10 +119,13 @@ pub enum UiPhase {
     /// showed is hidden again.
     AfterLayout,
     /// In `Last`: the focus rings held back from the game's writes made
-    /// after layout, and the fades, which hold back a node's `Pickable`
-    /// and its focus ring's `Outline`, dim its colours and put back what no fade
-    /// covers any more, after everything `Update` and `PostUpdate`
-    /// spawn, move or colour: what a fade dims is dimmed in the frame
+    /// after layout; painted nodes drawn in their
+    /// [`Paint`](crate::paint::Paint), dimmed under a fade, over anyone
+    /// else's write to what the kit draws; and the fades, which hold back
+    /// a node's `Pickable` and its focus ring's `Outline`, dim its colours
+    /// and put back what no fade covers any more, after everything
+    /// `Update` and `PostUpdate` spawn, move or colour: what a fade dims
+    /// is dimmed in the frame
     /// that draws it, however late in it a node came under the fade or was
     /// given a colour. Bevy's UI and text read those colours only to draw
     /// them, so dimming them last costs no frame. A

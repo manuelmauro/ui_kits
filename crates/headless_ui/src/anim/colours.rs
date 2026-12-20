@@ -6,7 +6,6 @@
 use bevy::{
     ecs::{
         change_detection::Tick,
-        component::Mutable,
         query::{QueryData, QueryState},
     },
     prelude::*,
@@ -15,6 +14,10 @@ use bevy::{
 
 use crate::{
     hold::{Gone, Held, Kind, Record, Thing},
+    paint::{
+        Paint,
+        sealed::{Colours, dim},
+    },
     redraw::{ImageRedraw, ImageRedrawItem},
 };
 
@@ -265,19 +268,11 @@ struct Track {
     base: Color,
 }
 
-/// `colour` with `left` of its alpha.
-fn dim(colour: Color, left: f32) -> Color {
-    colour.with_alpha(colour.alpha() * left)
-}
-
-/// The colours Bevy's UI draws from a component.
-trait Colours: Component<Mutability = Mutable> {
+/// A component whose [`Colours`] the fade dims, and what a write to it
+/// says of them.
+trait Shaped: Colours {
     /// What a write to the component says of its colours.
     const SHAPE: Shape;
-
-    /// Hands each of them to `paint`, in an order that holds while the
-    /// component keeps its shape.
-    fn each(&mut self, paint: impl FnMut(&mut Color));
 }
 
 /// What a write to a component says of its colours, which tells a colour
@@ -382,13 +377,24 @@ impl<'a> Brush<'a> {
     /// Paints the next component in [`Painted`], if the node has it, and
     /// says whether that changed it. A component the node lacks takes its
     /// number all the same, so that each keeps its own.
+    ///
+    /// A `match`, not `is_some_and`: its closure is a call rustc's MIR
+    /// inliner may choose not to inline into the fade's loop, and then
+    /// `set_changed`'s store to the archetype's change tick (Bevy's
+    /// `AtomicTick::set`, which only that inliner can inline) stays a call
+    /// in each component's paint. That costs a fading screen 6%
+    /// (`fading/*` in the benches), and any change to what a component's
+    /// paint inlines can tip the choice.
     #[inline(always)]
     fn component(&mut self, canvas: Option<&mut impl Canvas>) -> bool {
         self.component += 1;
         self.slot = 0;
         self.written = false;
         self.moves = false;
-        canvas.is_some_and(|canvas| canvas.paint(self))
+        match canvas {
+            Some(canvas) => canvas.paint(self),
+            None => false,
+        }
     }
 
     /// Fades `colour`, or puts it back, and says whether that changed it.
@@ -502,7 +508,7 @@ trait Canvas {
 /// only if a colour is, so that a fade that has finished writes nothing.
 /// One marked since the fade last painted it is someone else's: the
 /// fade's own marks are made at that tick.
-impl<T: Colours> Canvas for Mut<'_, T> {
+impl<T: Shaped> Canvas for Mut<'_, T> {
     #[inline(always)]
     fn paint(&mut self, brush: &mut Brush) -> bool {
         brush.written =
@@ -510,7 +516,7 @@ impl<T: Colours> Canvas for Mut<'_, T> {
         brush.moves = T::SHAPE == Shape::Moving;
         let mut changed = false;
         self.bypass_change_detection()
-            .each(|colour| changed |= brush.stroke(colour));
+            .each(None, |colour, _| changed |= brush.stroke(colour));
         if changed {
             self.set_changed();
         }
@@ -538,6 +544,9 @@ impl Canvas for ImageRedrawItem<'_, '_> {
 #[query_data(mutable)]
 pub(crate) struct Painted {
     background: Option<&'static mut BackgroundColor>,
+    /// Whether the kit draws the background, from its paint: the fade
+    /// leaves it out (see [`crate::used`]).
+    kit_draws_background: Has<Paint<BackgroundColor>>,
     outer: Option<&'static mut OuterColor>,
     border: Option<&'static mut BorderColor>,
     outline: Option<&'static mut Outline>,
@@ -554,6 +563,16 @@ pub(crate) struct Painted {
     inline_image: Option<&'static mut InlineImage>,
 }
 
+/// `component`, unless the kit draws it from its paint, which the fade
+/// leaves out: it takes its number all the same.
+#[inline(always)]
+fn unpainted<'a, 'w, T>(
+    component: &'a mut Option<Mut<'w, T>>,
+    kit_draws: bool,
+) -> Option<&'a mut Mut<'w, T>> {
+    component.as_mut().filter(|_| !kit_draws)
+}
+
 impl PaintedItem<'_, '_> {
     /// The node's outline, if it has one.
     pub(super) fn outline(&mut self) -> Option<Mut<'_, Outline>> {
@@ -563,7 +582,7 @@ impl PaintedItem<'_, '_> {
     /// Goes over each component, always in this order, which numbers them.
     #[inline(always)]
     fn paint(&mut self, brush: &mut Brush) {
-        brush.component(self.background.as_mut());
+        brush.component(unpainted(&mut self.background, self.kit_draws_background));
         debug_assert_eq!(brush.component, BACKGROUND, "the background's number");
         brush.component(self.outer.as_mut());
         debug_assert_eq!(brush.component, OUTER, "the outer colour's number");
@@ -598,135 +617,18 @@ impl PaintedItem<'_, '_> {
     }
 }
 
-impl Colours for BackgroundColor {
-    const SHAPE: Shape = Shape::Colour;
-
-    fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
-        paint(&mut self.0);
-    }
-}
-
-impl Colours for OuterColor {
-    const SHAPE: Shape = Shape::Colour;
-
-    fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
-        paint(&mut self.0);
-    }
-}
-
-impl Colours for BorderColor {
-    const SHAPE: Shape = Shape::Fixed;
-
-    fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
-        paint(&mut self.top);
-        paint(&mut self.right);
-        paint(&mut self.bottom);
-        paint(&mut self.left);
-    }
-}
-
-impl Colours for Outline {
-    const SHAPE: Shape = Shape::Fixed;
-
-    fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
-        paint(&mut self.color);
-    }
-}
-
-/// Each stop of each gradient, gradient after gradient.
-fn each_stop(gradients: &mut [Gradient], mut paint: impl FnMut(&mut Color)) {
-    for gradient in gradients {
-        match gradient {
-            Gradient::Linear(g) => g.stops.iter_mut().for_each(|s| paint(&mut s.color)),
-            Gradient::Radial(g) => g.stops.iter_mut().for_each(|s| paint(&mut s.color)),
-            Gradient::Conic(g) => g.stops.iter_mut().for_each(|s| paint(&mut s.color)),
+/// Each component the fade dims, and what a write to it says.
+macro_rules! shaped {
+    ($($shape:ident: $($component:ty),+;)+) => {$($(
+        impl Shaped for $component {
+            const SHAPE: Shape = Shape::$shape;
         }
-    }
+    )+)+};
 }
 
-impl Colours for BackgroundGradient {
-    const SHAPE: Shape = Shape::Moving;
-
-    fn each(&mut self, paint: impl FnMut(&mut Color)) {
-        each_stop(&mut self.0, paint);
-    }
-}
-
-impl Colours for BorderGradient {
-    const SHAPE: Shape = Shape::Moving;
-
-    fn each(&mut self, paint: impl FnMut(&mut Color)) {
-        each_stop(&mut self.0, paint);
-    }
-}
-
-impl Colours for BoxShadow {
-    const SHAPE: Shape = Shape::Moving;
-
-    fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
-        for shadow in &mut self.0 {
-            paint(&mut shadow.color);
-        }
-    }
-}
-
-impl Colours for TextColor {
-    const SHAPE: Shape = Shape::Colour;
-
-    fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
-        paint(&mut self.0);
-    }
-}
-
-impl Colours for TextShadow {
-    const SHAPE: Shape = Shape::Fixed;
-
-    fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
-        paint(&mut self.color);
-    }
-}
-
-impl Colours for TextBackgroundColor {
-    const SHAPE: Shape = Shape::Colour;
-
-    fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
-        paint(&mut self.0);
-    }
-}
-
-impl Colours for StrikethroughColor {
-    const SHAPE: Shape = Shape::Colour;
-
-    fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
-        paint(&mut self.0);
-    }
-}
-
-impl Colours for UnderlineColor {
-    const SHAPE: Shape = Shape::Colour;
-
-    fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
-        paint(&mut self.0);
-    }
-}
-
-impl Colours for TextCursorStyle {
-    const SHAPE: Shape = Shape::Fixed;
-
-    fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
-        paint(&mut self.color);
-        paint(&mut self.selection_color);
-        paint(&mut self.unfocused_selection_color);
-        if let Some(colour) = &mut self.selected_text_color {
-            paint(colour);
-        }
-    }
-}
-
-impl Colours for InlineImage {
-    const SHAPE: Shape = Shape::Fixed;
-
-    fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
-        paint(&mut self.color);
-    }
+shaped! {
+    Colour: BackgroundColor, OuterColor, TextColor, TextBackgroundColor,
+        StrikethroughColor, UnderlineColor;
+    Fixed: BorderColor, Outline, TextShadow, TextCursorStyle, InlineImage;
+    Moving: BackgroundGradient, BorderGradient, BoxShadow;
 }

@@ -131,6 +131,9 @@ Slice by slice:
   anyway, in the same frame. A debug build warns once per entity and
   component, naming the `Paint<C>` to write instead. From slice 1 on
   that covers painted backgrounds.
+- **Taking a `Paint<C>` away** leaves the node the paint's colours,
+  undimmed, as its own. Under a fade, the fade dims them from there and
+  puts them back in full.
 - **From slice 2 on, you give a focus indicator its own outline with
   `Paint<Outline>`**, and a raw `Outline` there is replaced, with a
   warning.

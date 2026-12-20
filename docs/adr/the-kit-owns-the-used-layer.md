@@ -20,6 +20,11 @@ Accepted. It supersedes the colour and outline parts of
 `order-the-kits-systems-by-phases` do (`BeforeLayout`, `FinalPaint`).
 Both of those stay as they are until the slices below land.
 
+Slice 1 has landed: `Paint<BackgroundColor>`, its derivation in
+`FinalPaint` (`headless_ui::used`), and neon's skins painting their fill.
+What it found is written into the slice, into settled questions 2 and 7
+and into the benchmarks below.
+
 ## Context
 
 ### What the hold model costs
@@ -39,13 +44,13 @@ the things it holds that way are colours:
   `BoxShadow`, the `ImageNode` tint (through `ImageRedraw`), `TextColor`,
   `TextShadow`, `TextBackgroundColor`, `StrikethroughColor`,
   `UnderlineColor`, `TextCursorStyle` and `InlineImage` (`Painted`,
-  `anim/colours.rs:527-548`). Three cases it can't tell apart are listed in
+  `anim/colours.rs:527-546`). Three cases it can't tell apart are listed in
   `FadeOut`'s doc (`anim/mod.rs:30-131`) and tracked in #44.
 - **The focus ring** holds a widget's `Outline` at `FocusRing` while it
   shows (`focus::Ringed`, `Holdable for Outline`, `hold_rings_back`,
   `crates/headless_ui/src/focus.rs:82-143`). The fade dims a held ring
   through that hold (`Held::write_over`, `hold.rs:1044-1074`;
-  `anim/mod.rs:348-399`).
+  `anim::fade`, `anim/mod.rs:379-420`).
 
 The defects these PRs fixed share one source: the kit writes over an
 authored component and remembers what was there. Each fix closed one
@@ -210,11 +215,15 @@ There are three layers, named as in CSS:
 that already holds `ContentInk`. It holds the value of the Bevy component
 `C` that a node is drawn in, before the fade and the ring. `C` is one of
 the 15 components the fade handles today, which are the components
-listed under `Painted` in `anim/colours.rs:527-548`.
+listed under `Painted` in `anim/colours.rs:527-546`.
 
-- **`Paint<C>` brings `C`.** Slice 1 checks whether Bevy's derive can
-  express a requirement on a type parameter. If it can't, `Paint<C>`'s
-  `on_add` hook inserts `C` instead.
+- **`Paint<C>` brings `C`.** It requires `C` through its type parameter
+  (`#[require(C)]`), which Bevy's derive can express (settled question
+  7).
+- **Only what is derived can be painted.** `C` is bound by a sealed
+  trait, `paint::Paintable`, implemented for each component as its slice
+  derives it: after slice 1, `BackgroundColor` alone. A `Paint<TextColor>`
+  doesn't compile until slice 3, rather than being accepted and ignored.
 - **The image tint.** For the `ImageNode` tint, the paint is the tint
   alone. A whole `ImageNode` would copy the handle, and a write to it makes
   Bevy measure the image again (#45 item 5). The type is decided in
@@ -266,9 +275,14 @@ debug build says so.
   for one frame, then overwritten.
 - **In a debug build,** the first such write on each entity and component
   logs a warning. It names the entity, the component and the `Paint<C>`
-  to write instead. Release builds overwrite silently. `derive_outlines`
-  notes the outlines it wrote in the frame, in a set cleared each frame,
-  so that `derive_colours` doesn't count those writes as another's.
+  to write instead. Release builds overwrite silently. What counts as
+  another's write is a fact, not a guess: every kit system that writes
+  a painted node's `C` runs in `used::Derive` and stamps the tick it
+  drew at (`used::Drawn<C>`). A `C` changed after the last such tick,
+  and after its paint came, was written by someone else. So
+  `derive_outlines`' writes in `BeforeLayout` are the kit's, and a
+  raw colour the fade dimmed before a paint was put on is the paint's
+  to draw over.
 - **A write to a skin's `Paint<C>`** (the third case above) is not
   detected. The skin writes over it the next time the look eases. This
   is documented on `Skin`.
@@ -329,9 +343,9 @@ For a node `n` and a colour component `C` the kit owns there:
    - With no `Paint<Outline>`, the node has no `Outline`.
 3. **Fade:** `left` is the product of `FadeOut::left` over every fade
    above `n` in the `UiTree`. This is the same product as today's
-   `fade` (`anim/mod.rs:357-363`).
+   `fade` (`anim::Fades::left`, `anim/mod.rs:356-362`).
 4. **Used:** each colour of the value from steps 1 and 2 keeps `left` of
-   its alpha (`dim`, `anim/colours.rs:262`), and every other field is
+   its alpha (`paint::sealed::dim`), and every other field is
    copied as it is. It is written only if it differs from what the node
    has.
 
@@ -342,20 +356,27 @@ components it ended up with.
 
 ### Which phase works it out
 
-The derivation is one module in headless_ui (named in slice 1). It has
-two systems, one owner per field:
+The derivation is one module in headless_ui, `used` (crate-private). It
+has two systems, one owner per field:
 
 | System | Phase | Owns | Why there |
 |---|---|---|---|
 | `derive_outlines` | `UiPhase::BeforeLayout` | An `Outline`'s presence, `width` and `offset`, on indicators and on nodes with `Paint<Outline>`. A new `Outline` is inserted with `Color::NONE` | Layout reads the outline's width and offset (`ui_layout_system`). `BeforeLayout` runs after every system ordered before layout (`order-the-kits-systems-by-phases`, the `BeforeLayout` bullet), so a `Paint<Outline>` written before layout is laid out in that frame |
-| `derive_colours` | `UiPhase::FinalPaint` | Every colour field of the 15 components, including `Outline::color` | Bevy reads colours only to draw them. `FinalPaint` comes after everything that spawns, moves or colours nodes in `Update` and `PostUpdate`, as the fade does today (`crates/headless_ui/src/schedule.rs:121-133`) |
+| `derive_colours::<C>`, one system per paintable `C`, in `used::Derive` | `UiPhase::FinalPaint` | Every colour field of the 15 components, including `Outline::color`. Each writes only `C`'s colours, in place, so the systems share no component and run side by side | Bevy reads colours only to draw them. `FinalPaint` comes after everything that spawns, moves or colours nodes in `Update` and `PostUpdate`, as the fade does today (`crates/headless_ui/src/schedule.rs:121-133`) |
 
 **What each system goes over in a frame:**
 
-- every node under a fade (as the fade does today, `anim/mod.rs:348-399`);
+- every node under a fade (as the fade does today, `anim/mod.rs:379-420`);
 - nodes whose `Paint<C>` or `C` changed;
 - nodes that came out from under a fade;
 - the indicators, when the ring or `FocusRing` changed.
+
+`derive_colours` runs before the fade's own system in `FinalPaint`
+(`anim::fade`). A node no fade covers any more is still marked `Faded`
+then, since the fade lets go of it only as it runs. So the derivation
+goes over it with the other faded nodes, finds no fade around it, and
+draws it in its paint, in the frame the fade is taken away or the node
+moved out. It needs no list of the nodes that came out.
 
 **Moved out of the derivation:**
 
@@ -443,7 +464,7 @@ Counted on `origin/main` (5f3a4de), with `wc -l` and `grep`:
 
 | Where | Goes | Stays |
 |---|---|---|
-| `anim/colours.rs` (725 lines, no tests) | About 610 lines: `ColourTracks` and its `Thing`/`Kind` impls; the `Painting` resource; `Track`, `Shape`, `Stroke`, `Brush`, the `Canvas` trait and its two impls; the `Painted` query and its `paint`; the component numbers and `changed_since` | About 115 lines move to the derivation: `dim`, the `Colours` trait without `SHAPE`, and its 14 impls |
+| `anim/colours.rs` (725 lines, no tests) | About 610 lines: `ColourTracks` and its `Thing`/`Kind` impls; the `Painting` resource; `Track`, `Shape`, `Stroke`, `Brush`, the `Canvas` trait and its two impls; the `Painted` query and its `paint`; the component numbers and `changed_since` | About 115 lines move to the derivation: `dim`, the `Colours` trait without `SHAPE`, and its 14 impls. Slice 1 moved them to `paint::sealed`; the fade keeps `SHAPE` as `Shaped` |
 | `anim/mod.rs` (422 non-test lines) | `fade` and `paint` (lines 334-421, 88 lines), which the derivation replaces; the `Dimmed` alias; `ColourTracks` in `Faded`'s holds (`anim/mod.rs:176`) | The fade's clock, its observers, and inertness |
 | `focus.rs` (210 non-test lines) | About 30 lines: `Holdable for Outline` (88-96), `hold_rings_back` (132-143), `hold::watch::<Ringed>` (109), `hold_back::<Outline>` in `FinalPaint` (125-128). `Ringed` becomes a plain marker, not a holder (82-86) | `update_focus_rings`, `FocusRing`, the indicators |
 | `hold.rs` (1446 non-test lines) | `Held::hold_at` and `Held::write_over` (1029-1074, 46 lines), which only the ring and the fade's ring path call | The rest. The remaining kinds still need records, stages, copies, orphans and `settle`. `HeldAs::At`'s read from the world served only the ring (`focus.rs:95`), so it could become a constant again |
@@ -532,7 +553,9 @@ accepted:
    such nodes without the kit recording their colours.
 2. **Detecting a game's write to a used component falls back to debug
    builds only**, if slice 1's benchmarks show an idle cost. Release
-   builds are then last-writer-wins.
+   builds are then last-writer-wins. Slice 1 measured
+   an idle cost of about 1% for the detection on fully painted lists,
+   and kept it in release builds (see "Benchmarks").
 3. **The cursor moves out of the hold model in a later slice.** It
    passes this decision's test for leaving the hold. It stays held now
    only to keep the first slices narrow.
@@ -544,10 +567,25 @@ accepted:
    colour**, dimmed or ringed, as a raw colour. This is documented
    behaviour, not a defect: the clone was told to copy the used value
    and not the specified one.
-7. **Whether `Paint<C>` can require `C` through its type parameter** is
-   checked first in slice 1. If Bevy can't, a hook inserts `C`, and the
-   consequence (denying `C` then no longer denies the paint) is written
-   here when slice 1 lands.
+7. **`Paint<C>` requires `C` through its type parameter**, as slice 1
+   checked in bevy_ecs 0.20.1's source and pinned in tests. The derive
+   emits `required_components.register_required::<C>(<C as
+   Default>::default)` for `#[require(C)]`
+   (`bevy_ecs_macro_logic-0.20.1/src/component.rs:276-289`), inside the
+   generic `impl<C: …> Component for Paint<C>` (`:360-369`), so each
+   `Paint<C>` registers its own `C`. No hook is needed. So a clone that
+   denies `C` denies the paint too, as `deny` adds what requires a denied
+   component (`filter_deny`, `entity/clone_entities.rs:1157-1163`). That
+   is the default (`attach_required_by_components`, `:1121`). A clone
+   made `without_required_by_components` (`:910-915`) copies the paint,
+   and `C` comes back by the requirement, so the copy is drawn from its
+   paint. Pinned
+   by `used::tests::a_paint_brings_its_colour` and
+   `a_clone_that_denies_the_colour_copies_no_paint`. One more thing the
+   source shows: Bevy's `Node` requires `BackgroundColor` and
+   `BorderColor` (`bevy_ui-0.20.1/src/ui_node.rs:463-477`), so on a UI
+   node, denying either denies the `Node` as well. For those two, the
+   paint's requirement matters only on an entity that is not a node.
 
 ### Migration, in vertical slices
 
@@ -583,6 +621,59 @@ writes raw colours sees.
        still finds no change.
    - What a game sees: nothing, unless it writes `BackgroundColor` on a
      skinned widget, which the skin already overwrote.
+   - **What landed.**
+     - `paint::Paint<C>`, reflected, and the sealed `paint::Paintable`,
+       for `BackgroundColor`; `used::derive_colours::<BackgroundColor>`,
+       in the crate-private `used::Derive` set, before `anim::fade` in
+       `FinalPaint`; the fade's `Painted` leaves a background out where
+       the node has its paint (`unpainted`); neon's `skinned` spawns
+       `Paint<BackgroundColor>` and `animate_skins` writes it.
+     - The shape the later slices build on. A component's colours have
+       one description, `paint::sealed::Colours`, which the fade dims and
+       the derivation draws a paint's into: in place, the colours only,
+       and `C` marked as changed only if one changes. So
+       `derive_colours::<Outline>` will leave width and offset to
+       `derive_outlines`, and an image's tint can be drawn beside its
+       handle. A component is made paintable by naming it once, in
+       `used`'s `derived!`, which implements `Paintable` and registers
+       its system, its paint's reflection and its removal observer.
+       `used::UsedPlugin` is added by `HeadlessUiPlugin` and
+       `AnimPlugin`.
+     - The red tests, in `headless_ui/src/used.rs` unless named:
+       `a_paint_brings_its_colour`,
+       `a_painted_node_fades_from_its_paint_and_comes_back`,
+       `a_paint_written_under_a_fade_fades_from_the_new_value`,
+       `a_raw_coloured_node_still_fades_beside_a_painted_one`,
+       `a_write_to_a_painted_colour_is_undone_in_its_frame` (its debug
+       warning too), `a_clone_copies_the_paint_and_draws_its_own_colour`
+       (the copy of a faded painted node, outside the fade, drawn in
+       full), `a_clone_that_denies_the_colour_copies_no_paint`, and
+       neon's `skin_motion::a_skin_paints_its_fill_and_the_kit_draws_it`
+       (one writer of a skinned fill's `BackgroundColor`).
+       `phases::every_kit_system_is_in_one_phase` now also looks for
+       `derive_colours`, and `a_settled_screen_writes_nothing` still
+       finds no change.
+     - From the review: `a_paint_taken_away_under_a_fade_fades_once_and_comes_back_in_full`,
+       `a_paint_put_on_a_colour_the_fade_wrote_is_drawn_without_a_warning`,
+       `a_write_after_the_paint_came_in_its_frame_is_warned_of`,
+       `a_write_after_the_paint_is_drawn_is_undone_in_the_next_frame`,
+       `a_painted_node_under_two_fades_takes_both_shares`,
+       `a_node_painted_again_is_warned_of_again` and
+       `a_paint_is_reflected`.
+     - One count changed: as a neon button eases, each frame writes its
+       `Paint<BackgroundColor>` as well as its `BackgroundColor`
+       (`counts::a_press_repaints_only_its_button_from_the_frame_it_lands`).
+     - Two details the slice settled. A `C` that comes with the node, as
+       the paint's requirement brings it or as a spawn gives it with the
+       paint, is drawn over without a warning: no one wrote it over the
+       paint. Taking the paint away leaves the node the paint's colours,
+       undimmed, as its own from then on (an observer on
+       `Remove<Paint<C>>`), which a fade then dims from there and puts
+       back in full. Leaving `C` as it was last drawn would have the
+       fade take the dimmed colour for the node's own, dim it again and
+       put it back dimmed for good: #61's defect, which "Alternatives
+       considered" rejects. Pinned by
+       `a_paint_taken_away_under_a_fade_fades_once_and_comes_back_in_full`.
 2. **The outline and the ring.**
    - What it delivers: `Paint<Outline>`, `derive_outlines` in
      `BeforeLayout`, and the outline's colour in `derive_colours`. It
@@ -640,6 +731,106 @@ alternating rounds from separate builds:
 This ADR claims no speed-up. Fewer records and observers, but one more
 component per coloured node and a per-frame change check, could come
 out either way. The numbers decide.
+
+**Slice 1's run**, in two parts, each base `origin/main` against slice
+1's head: three alternating rounds, separate builds, binaries checked to
+differ (shasum), each run started with no `rustc` running; `just
+bench`'s `frames`, Criterion medians in µs, least of three. The machine
+was quiet (85-93% idle at each start, load falling from 7 to 1).
+
+The full list, base 2867f9e against the head before #64 merged:
+
+| Bench | Base | Head | Change | Base rounds | Head rounds |
+|---|---|---|---|---|---|
+| `easing/neon/100` | 89.0 | 90.8 | +2.1% | 91.1, 89.3, 89.0 | 91.0, 97.3, 90.8 |
+| `easing/pastel/100` | 103.0 | 103.6 | +0.6% | 144.8, 108.2, 103.0 | 105.5, 119.2, 103.6 |
+| `fading/neon/100` | 104.1 | 108.5 | +4.2% | 122.1, 104.1, 104.7 | 109.2, 112.7, 108.5 |
+| `fading/pastel/100` | 128.1 | 131.2 | +2.5% | 136.8, 133.1, 128.1 | 131.2, 153.2, 131.2 |
+| `idle/bare` | 9.5 | 9.5 | -0.8% | 9.5, 9.8, 9.6 | 9.7, 9.5, 9.6 |
+| `idle/neon/10` | 19.3 | 19.2 | -0.7% | 19.6, 19.3, 19.4 | 19.5, 19.3, 19.2 |
+| `idle/neon/100` | 66.0 | 67.1 | +1.7% | 67.0, 66.1, 66.0 | 67.6, 67.8, 67.1 |
+| `idle/neon/1000` | 521.8 | 533.1 | +2.2% | 528.9, 521.8, 522.7 | 539.9, 570.0, 533.1 |
+| `idle/neon/tea_party` | 21.3 | 21.3 | -0.3% | 21.6, 21.3, 21.3 | 21.7, 21.3, 21.3 |
+| `idle/pastel/10` | 20.5 | 20.5 | -0.4% | 20.5, 20.5, 20.7 | 20.8, 20.9, 20.5 |
+| `idle/pastel/100` | 78.7 | 79.4 | +0.8% | 79.5, 79.3, 78.7 | 80.9, 80.7, 79.4 |
+| `idle/pastel/1000` | 655.3 | 655.2 | 0.0% | 658.9, 660.5, 655.3 | 669.5, 676.2, 655.2 |
+| `idle/pastel/tea_party` | 30.8 | 30.9 | +0.3% | 31.2, 31.1, 30.8 | 31.6, 31.5, 30.9 |
+| `idle/plain/10` | 15.2 | 15.2 | +0.4% | 15.6, 15.4, 15.2 | 15.6, 15.2, 15.2 |
+| `idle/plain/100` | 57.3 | 57.1 | -0.5% | 57.8, 58.8, 57.3 | 58.6, 57.1, 57.6 |
+| `idle/plain/1000` | 478.3 | 470.5 | -1.6% | 500.5, 479.7, 478.3 | 480.0, 475.7, 470.5 |
+| `palette_swaps/neon` | 24.2 | 24.1 | -0.2% | 24.3, 25.8, 24.2 | 24.6, 24.1, 24.1 |
+| `palette_swaps/pastel` | 33.4 | 33.5 | +0.3% | 34.5, 33.6, 33.4 | 34.3, 33.5, 33.7 |
+| `popup_spawns/neon` | 118.8 | 118.7 | 0.0% | 120.8, 124.3, 118.8 | 121.7, 118.7, 119.5 |
+| `screen_appears/neon` | 244.2 | 245.2 | +0.4% | 248.8, 256.1, 244.2 | 250.4, 245.2, 246.5 |
+| `screen_appears/pastel` | 518.1 | 514.9 | -0.6% | 1206.9, 663.4, 518.1 | 525.6, 514.9, 515.3 |
+
+Again after #64 merged, for what a hold change could move: base 5ff8080
+(the kits' code as at 8bd7050) against the head merged with it:
+
+| Bench | Base | Head | Change | Base rounds | Head rounds |
+|---|---|---|---|---|---|
+| `fading/neon/100` | 104.2 | 112.1 | +7.6% | 104.2, 105.4, 104.4 | 112.6, 112.1, 113.1 |
+| `fading/pastel/100` | 127.9 | 135.3 | +5.8% | 128.8, 128.0, 127.9 | 135.9, 135.3, 137.3 |
+| `idle/neon/tea_party` | 21.3 | 21.6 | +1.4% | 21.3, 21.5, 21.3 | 21.6, 21.6, 21.6 |
+| `idle/pastel/tea_party` | 31.1 | 31.4 | +1.0% | 31.4, 31.2, 31.1 | 31.4, 31.4, 31.4 |
+| `popup_spawns/neon` | 121.7 | 120.7 | -0.8% | 122.3, 121.7, 121.9 | 121.7, 121.6, 120.7 |
+| `screen_appears/neon` | 253.8 | 254.6 | +0.3% | 253.9, 253.8, 254.1 | 254.6, 255.1, 254.6 |
+| `screen_appears/pastel` | 530.3 | 530.7 | +0.1% | 530.3, 531.2, 535.2 | 530.7, 534.1, 532.6 |
+
+`just bench-memory` (after #64): each frame's allocations are the
+same; a moment's are within 4 of 800-2800; an app holds 15-45 KiB
+more, pastel's too (`neon, showing tea_party` 16142 → 16187 KiB, +0.3%),
+which is the new types and systems, not a component per node.
+
+- **Idle frames are slower only where every node is painted, and only
+  a little.** neon's lists, where every row is a skinned widget and so
+  painted, are +1.7% at 100 rows and +2.2% at 1000, in every round:
+  about 11 ns per painted node per frame. The tea party, the plain
+  lists and pastel's lists, nearly or wholly unpainted, are within
+  ±1.6%. That cost is the derivation's filter, checking each painted
+  node's change ticks every frame: for `Paint<C>`, which any
+  derivation needs, and for `C`, which is the write detection.
+- **Settled question 2, revisited.** Its trigger, an idle cost, is met
+  on painted lists. The fallback is still not taken: it would drop only
+  the `Changed<C>` half of that check, about 1% of a 1000-row idle
+  frame, and in exchange a game's write would stand on some frames and
+  not others, by executor order, which is the ambiguity this decision
+  exists to remove. This is a judgment against the question's letter,
+  recorded here for the deciders.
+- **The fade got dearer, in both kits, and most of that is back.**
+  `fading/*` was +4.2% and +2.5% before #64, and +7.6% and +5.8% after
+  it, steady across rounds. pastel paints nothing, yet it was not the
+  fade's per-node check of whether the kit draws the background: the
+  fade without that check was no faster. A profile put the time in the
+  fade's own loop. Its code showed Bevy's `AtomicTick::set`, the
+  summary-tick store in `Mut::set_changed`, called out of line in each
+  of the 14 components' paints, where on main it is inlined. Only
+  rustc's MIR inliner can inline it; to LLVM its definition is
+  unavailable. That inliner had stopped inlining `Brush::component`'s
+  `is_some_and` closure once the slice changed what a component's paint
+  inlines. Marking each colour `#[inline(always)]` made it worse
+  (+16%). A `match` in its place restores main's calls. In three more
+  alternating rounds, base 5ff8080 against the head before and after
+  it (least of three, µs):
+
+  | Bench | Base | Before | Change | After | Change |
+  |---|---|---|---|---|---|
+  | `fading/neon/100` | 104.5 | 112.4 | +7.5% | 107.5 | +2.8% |
+  | `fading/pastel/100` | 127.8 | 134.9 | +5.5% | 129.1 | +1.0% |
+  | `easing/neon/100` | 89.4 | 89.7 | +0.4% | 89.9 | +0.5% |
+  | `idle/neon/1000` | 519.3 | 527.6 | +1.6% | 527.7 | +1.6% |
+  | `idle/pastel/tea_party` | 30.7 | 31.0 | +1.0% | 30.8 | +0.3% |
+  | `screen_appears/neon` | 253.7 | 252.9 | -0.3% | 253.7 | 0.0% |
+  | `screen_appears/pastel` | 532.2 | 531.8 | -0.1% | 532.0 | 0.0% |
+
+  What is left in neon, where rows are painted, is the derivation's
+  work under a fade. Most of it is a second walk up the tree for the
+  fades' share (`Fades::left`), once in the derivation and once in the
+  fade. Slice 4, which takes the fade's colour work away, decides
+  whether the derivation under a fade costs what the fade did.
+- `easing/neon/100`, where each frame now writes the paint and the
+  derived colour, is +2.1%. `screen_appears/*`, `palette_swaps/*` and
+  `popup_spawns/neon` did not move.
 
 ## Consequences
 

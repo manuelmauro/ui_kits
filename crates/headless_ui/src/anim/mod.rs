@@ -4,7 +4,11 @@ mod colours;
 mod inert;
 
 use bevy::{
-    ecs::{change_detection::Tick, relationship::Relationship, system::SystemChangeTick},
+    ecs::{
+        change_detection::Tick,
+        relationship::Relationship,
+        system::{SystemChangeTick, SystemParam},
+    },
     picking::Pickable,
     prelude::*,
 };
@@ -44,6 +48,10 @@ pub enum AfterFade {
 /// [`ViewportNode`]'s camera image, which it draws untinted, and a
 /// `UiMaterial`'s own uniforms, which only the material knows.
 ///
+/// - A colour component a node has a [`Paint`](crate::paint::Paint) of
+///   is drawn by the kit from the paint, which the fade dims, each colour
+///   by the fades' share of its alpha: nothing is kept of the node, and
+///   the rest below is of colours a node has without their paint.
 /// - It fades the colours they would have without it, so a skin easing to
 ///   another look meanwhile fades too instead of showing through. Each
 ///   colour is its own: a write to one shadow, stop or side leaves the
@@ -199,7 +207,8 @@ impl Plugin for AnimPlugin {
         // Watching what a fade holds watches the mark's hidden flag too, so
         // this plugin is enough for the mark.
         hold::watch::<Faded>(app);
-        app.add_plugins(crate::popup::PopupPlugin)
+        // The fade leaves painted colours to the derivation.
+        app.add_plugins((crate::popup::PopupPlugin, crate::used::UsedPlugin))
             .register_type::<FadeOut>()
             .add_observer(start_fade)
             .add_observer(stop_fade)
@@ -222,10 +231,12 @@ impl Plugin for AnimPlugin {
             )
             // A `Pickable` written by someone else is held back before
             // `fade` takes a node no fade covers any more off the fade's
-            // books, so a write made along with the removal stands.
+            // books, so a write made along with the removal stands. The
+            // painted nodes are drawn before it too, as they are still
+            // marked as faded.
             .add_systems(
                 Last,
-                (hold_back::<Pickable>, fade)
+                (hold_back::<Pickable>, fade.after(crate::used::Derive))
                     .chain()
                     .in_set(UiPhase::FinalPaint),
             );
@@ -331,6 +342,26 @@ fn tick_fades(
     }
 }
 
+/// The fades around nodes, and how far each has gone.
+#[derive(SystemParam)]
+pub(crate) struct Fades<'w, 's> {
+    roots: Query<'w, 's, (&'static FadeOut, &'static Fading)>,
+    tree: UiTree<'w, 's>,
+}
+
+impl Fades<'_, '_> {
+    /// How much of its alpha the fades around `entity`, its own included,
+    /// leave each of its colours: the product of their shares, or none
+    /// with no fade around it.
+    pub(crate) fn left(&self, entity: Entity) -> Option<f32> {
+        self.tree
+            .up(entity)
+            .filter_map(|e| self.roots.get(e).ok())
+            .map(|(fade, fading)| fade.left(fading.elapsed))
+            .reduce(|a, b| a * b)
+    }
+}
+
 /// Dims every node under a fade by as much as its fades have gone, and
 /// puts back the nodes no fade covers any more.
 ///
@@ -346,21 +377,14 @@ fn tick_fades(
 /// all of them, is painted as it was before rings were held (`fading/*`
 /// in the benches).
 fn fade(
-    roots: Query<(&FadeOut, &Fading)>,
+    fades: Fades,
     mut nodes: Query<(Entity, &mut Dimmed, Painted), Without<Held<Outline>>>,
     mut rings: Query<(Entity, &mut Dimmed, Painted, &mut Held<Outline>)>,
-    tree: UiTree,
     ticks: SystemChangeTick,
     mut commands: Commands,
 ) {
     let now = ticks.this_run();
-    // Every fade around the node, its own included, takes its share.
-    let left = |entity| {
-        tree.up(entity)
-            .filter_map(|e| roots.get(e).ok())
-            .map(|(fade, fading): (&FadeOut, &Fading)| fade.left(fading.elapsed))
-            .reduce(|a, b| a * b)
-    };
+    let left = |entity| fades.left(entity);
     // No one reads a record's change.
     for (entity, mut record, mut painted) in &mut nodes {
         if let Some(colours) = record.bypass_change_detection().held_mut() {

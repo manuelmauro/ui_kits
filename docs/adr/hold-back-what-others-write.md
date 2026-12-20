@@ -18,13 +18,16 @@ deciders: [manuelmauro]
 Proposed
 
 The accepted ADR `the-kit-owns-the-used-layer` supersedes the colour and
-outline parts of this one, as its migration slices land: the fade's colours (`anim::ColourTracks`) and
-the focus ring's hold of `Outline` (`focus::Ringed`).
+outline parts of this one, as its migration slices land: the fade's
+colours (`anim::ColourTracks`) and the focus ring's hold of `Outline`
+(`focus::Ringed`). Slice 1 has landed: `ColourTracks` leaves out a
+`BackgroundColor` whose node has its `Paint<BackgroundColor>`, which the
+kit draws instead.
 
-Until then those two hold as below. The colours have no stand-ins, and
-their limits with filtered clones are accepted until its slice 4 (that
-ADR's "What happens to #64"). The outline keeps `Own<Outline>` until its
-slice 2 takes `Outline` out of the hold.
+Until their slices land, those two hold as below. The colours have no
+stand-ins, and their limits with filtered clones are accepted until its
+slice 4 (that ADR's "What happens to #64"). The outline keeps
+`Own<Outline>` until its slice 2 takes `Outline` out of the hold.
 
 ## Context
 

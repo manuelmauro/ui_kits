@@ -62,6 +62,7 @@ pub mod safe_area;
 pub mod schedule;
 pub mod scroll;
 pub mod tokens;
+mod used;
 
 pub use layout::ResponsivePlugin;
 
@@ -124,6 +125,7 @@ impl Plugin for HeadlessUiPlugin {
                 ),
             )
             .add_plugins((
+                used::UsedPlugin,
                 anim::AnimPlugin,
                 headless::HeadlessPlugin,
                 focus::FocusPlugin,
