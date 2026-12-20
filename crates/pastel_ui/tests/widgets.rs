@@ -944,3 +944,28 @@ fn a_modal_taller_than_the_window_scrolls() {
     assert_eq!(rect(&app, card), Rect::new(50.0, 16.0, 350.0, 784.0));
     assert_eq!(rect(&app, scroll), Rect::new(71.0, 37.0, 329.0, 763.0));
 }
+
+#[derive(Component, Clone, Default)]
+struct Written;
+
+/// The kit's text helpers spawn text with its paint on, from the palette,
+/// so the kit draws it from the frame it comes, and fades it.
+///
+/// Wrong answer: a helper that spawns a raw `TextColor`, which the fade
+/// tracks as before (ruled out by the paint).
+#[test]
+fn the_text_helpers_spawn_text_painted() {
+    let mut app = app();
+    spawn(
+        &mut app,
+        bsn_list! { @theme::hand("hello", theme::FONT_LG, Tint::TEXT_MUTED) Written },
+    );
+    let text = one::<Written>(&mut app);
+    let muted = Palette::PASTEL.text_muted;
+    let world = app.world();
+    assert_eq!(
+        world.get::<headless_ui::paint::Paint<TextColor>>(text),
+        Some(&headless_ui::paint::Paint(TextColor(muted)))
+    );
+    assert_eq!(world.get::<TextColor>(text).unwrap().0, muted);
+}

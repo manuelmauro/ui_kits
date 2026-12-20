@@ -2,6 +2,7 @@
 //! percentage.
 
 use bevy::prelude::*;
+use headless_ui::paint::Paint;
 
 use super::NeonBar;
 use crate::theme::{self, Palette, Tint};
@@ -94,7 +95,7 @@ type MeterTexts<'w, 's> = Query<
     'w,
     's,
     (
-        &'static mut TextColor,
+        &'static mut Paint<TextColor>,
         Option<&'static mut Text>,
         Has<MeterReadout>,
     ),
@@ -102,7 +103,7 @@ type MeterTexts<'w, 's> = Query<
 >;
 
 /// Fills each new or changed meter's bar to its value and writes the
-/// readout.
+/// readout, its text painted as the value is shown or not.
 pub(super) fn update_meters(
     meters: Query<(Entity, &NeonMeter), Changed<NeonMeter>>,
     children: Query<&Children>,
@@ -120,8 +121,8 @@ pub(super) fn update_meters(
             if let Ok(mut bar) = bars.get_mut(part) {
                 bar.value = meter.shown().unwrap_or(0.0);
             }
-            if let Ok((mut text_color, text, is_readout)) = texts.get_mut(part) {
-                text_color.0 = color;
+            if let Ok((mut paint, text, is_readout)) = texts.get_mut(part) {
+                paint.0.0 = color;
                 if is_readout && let Some(mut text) = text {
                     text.0 = meter.readout();
                 }

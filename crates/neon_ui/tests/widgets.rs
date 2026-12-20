@@ -22,6 +22,7 @@ use neon_ui::{
         StatValue, TableRow,
     },
     headless::{PageChanged, Pager, PagerStep, Stepper, StepperKey, stepper_self_update},
+    paint::Paint,
     skin::{self, OwnTextColor},
     theme::{self, Palette, Tint, neon},
 };
@@ -271,32 +272,84 @@ struct Nested;
 #[derive(Component, Clone, Default)]
 struct Kept;
 
+/// Text deep in a button is painted in the skin's ink, which the kit
+/// draws; text under `OwnTextColor` keeps its own paint, and a raw text
+/// there is given none.
+///
+/// Wrong answers: `OwnTextColor` stopping the colour but not the paint,
+/// so the kept text painted over (ruled out by its red) or the raw one
+/// given a paint (ruled out by none on it); and the deep text left
+/// unpainted, drawn as spawned (ruled out by the white it came with,
+/// gone).
 #[test]
 fn text_deep_in_a_button_follows_its_skin_unless_it_keeps_its_own() {
     let mut app = app();
     let kept = Color::srgb(1.0, 0.0, 0.0);
+    let raw = Color::srgb(0.0, 0.0, 1.0);
     let caption = bsn_list! {
         Node
         Children [ Text("deep") TextColor(Color::WHITE) Nested ]
         --
         Node
         OwnTextColor
-        Children [ Text("kept") TextColor(kept) Kept ]
+        Kept
     };
     app.world_mut().commands().spawn_scene(bsn! {
         @NeonButton { @skin: skin::KEY, @caption: caption }
     });
     app.update();
+    let kept_box = find::<Kept>(&mut app);
+    let own = app
+        .world_mut()
+        .spawn((Text::new("kept"), Paint(TextColor(kept)), ChildOf(kept_box)))
+        .id();
+    let own_raw = app
+        .world_mut()
+        .spawn((Text::new("raw"), TextColor(raw), ChildOf(kept_box)))
+        .id();
     app.update();
 
     let nested = find::<Nested>(&mut app);
-    let own = find::<Kept>(&mut app);
     let world = app.world();
+    let ink = skin::KEY.idle.text.resolve(&Palette::NEON);
     assert_eq!(
-        world.get::<TextColor>(nested).unwrap().0,
-        skin::KEY.idle.text.resolve(&Palette::NEON)
+        world.get::<Paint<TextColor>>(nested),
+        Some(&Paint(TextColor(ink)))
+    );
+    assert_eq!(world.get::<TextColor>(nested).unwrap().0, ink);
+    assert_eq!(
+        world.get::<Paint<TextColor>>(own),
+        Some(&Paint(TextColor(kept)))
     );
     assert_eq!(world.get::<TextColor>(own).unwrap().0, kept);
+    assert_eq!(world.get::<Paint<TextColor>>(own_raw), None);
+    assert_eq!(world.get::<TextColor>(own_raw).unwrap().0, raw);
+}
+
+/// The kit's text helpers spawn text with its paint on, from the
+/// palette, so the kit draws it from the frame it comes, and fades it.
+///
+/// Wrong answer: a helper that spawns a raw `TextColor`, which the fade
+/// tracks as before (ruled out by the paint).
+#[test]
+fn the_text_helpers_spawn_text_painted() {
+    let mut app = app();
+    app.insert_resource(EMBER);
+    app.world_mut().commands().spawn_scene(bsn! {
+        Node Children [
+            @theme::text("body", theme::FONT_SM, Tint::CHROME) Inside
+            --
+            @theme::caption("caption")
+        ]
+    });
+    app.update();
+    let body = find::<Inside>(&mut app);
+    let world = app.world();
+    assert_eq!(
+        world.get::<Paint<TextColor>>(body),
+        Some(&Paint(TextColor(EMBER.chrome)))
+    );
+    assert_eq!(world.get::<TextColor>(body).unwrap().0, EMBER.chrome);
 }
 
 #[test]
@@ -321,6 +374,11 @@ fn a_meter_fills_to_its_value_and_follows_it() {
     assert_eq!(world.get::<Node>(fill).unwrap().width, percent(0));
     assert_eq!(world.get::<Text>(readout).unwrap().0, "—");
     assert_eq!(world.get::<TextColor>(readout).unwrap().0, neon::TEXT_FAINT);
+    assert_eq!(
+        world.get::<Paint<TextColor>>(readout),
+        Some(&Paint(TextColor(neon::TEXT_FAINT))),
+        "written as the readout's paint"
+    );
 }
 
 /// The pages a pager turned to, in order.
@@ -813,11 +871,73 @@ fn what_comes_into_a_settled_skin_is_painted() {
     let text = world
         .spawn((Text::new("x"), TextColor(Color::WHITE), ChildOf(widget)))
         .id();
+    // A paint there is the skin's to write, and the skin writes over it.
+    let painted = world
+        .spawn((
+            Text::new("y"),
+            Paint(TextColor(Color::WHITE)),
+            ChildOf(widget),
+        ))
+        .id();
     app.update();
     let world = app.world();
     assert_eq!(world.get::<ImageNode>(icon).unwrap().color, neon::VIOLET);
     assert_eq!(world.get::<BorderColor>(mark).unwrap().top, neon::VIOLET);
-    assert_eq!(world.get::<TextColor>(text).unwrap().0, neon::VIOLET);
+    for text in [text, painted] {
+        assert_eq!(
+            world.get::<Paint<TextColor>>(text),
+            Some(&Paint(TextColor(neon::VIOLET)))
+        );
+        assert_eq!(world.get::<TextColor>(text).unwrap().0, neon::VIOLET);
+    }
+}
+
+/// A span added to a button's label under a fade takes the label's ink
+/// as its paint, and is dimmed by the fade in the frame it comes: drawn
+/// as the label is.
+///
+/// Wrong answers: the newcomer painted a frame late, or drawn from its
+/// paint a frame late, so shown white in its first frame (ruled out by
+/// its colour in that frame); and the fade dimming it from the ink the
+/// kit drew, so twice (ruled out by the label's colour exactly).
+#[test]
+fn a_span_added_to_a_label_under_a_fade_fades_in_its_frame() {
+    use neon_ui::anim::{AfterFade, FadeOut};
+    let mut app = timed_app();
+    app.world_mut().commands().spawn_scene(bsn! {
+        @NeonTextButton { @label: "GO", @skin: skin::ROW }
+    });
+    app.update();
+    app.update();
+    let button = find::<NeonTextButton>(&mut app);
+    let label = find::<Text>(&mut app);
+    app.world_mut()
+        .entity_mut(button)
+        .insert(FadeOut::new(1.0, AfterFade::Stay));
+    for _ in 0..10 {
+        app.update();
+    }
+    let span = app
+        .world_mut()
+        .spawn((TextSpan::new("!"), TextColor(Color::WHITE), ChildOf(label)))
+        .id();
+    app.update();
+    let world = app.world();
+    let ink = skin::ROW.idle.text.resolve(&Palette::NEON);
+    let shown = world.get::<TextColor>(label).unwrap().0;
+    assert!(
+        0.0 < shown.alpha() && shown.alpha() < ink.alpha(),
+        "{shown:?}"
+    );
+    assert_eq!(
+        world.get::<Paint<TextColor>>(span),
+        Some(&Paint(TextColor(ink)))
+    );
+    assert_eq!(
+        world.get::<TextColor>(span).unwrap().0,
+        shown,
+        "as the label"
+    );
 }
 
 /// What is moved into a settled skinned widget is painted as the widget is
