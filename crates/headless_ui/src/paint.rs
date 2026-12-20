@@ -181,6 +181,14 @@ pub(crate) fn paint_newcomers(
 /// - **Taking the paint away** leaves the node its paint's colours,
 ///   undimmed, as colours of its own from then on: under a fade, the fade
 ///   dims them from there, and puts them back in full.
+/// - **An outline** (`Paint<Outline>`) is laid out from its paint's width
+///   and offset in [`UiPhase::BeforeLayout`](crate::schedule::UiPhase::BeforeLayout),
+///   so a paint written before layout is laid out in its frame, and its
+///   colour is drawn in `FinalPaint`, as every colour is. On a focus
+///   indicator the kit draws the outline painted or not: the ring covers
+///   the paint while it shows, an indicator with neither has no outline,
+///   and taking its paint away leaves it the ring, or none (see
+///   [`FocusIndicator`](crate::focus::FocusIndicator)).
 ///
 /// The components a node can be painted in are the implementors of
 /// [`Paintable`]; the fade dims every other as it finds it, as it does a
