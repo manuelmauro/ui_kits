@@ -918,6 +918,14 @@ which is the new types and systems, not a component per node.
   derived colour, is +2.1%. `screen_appears/*`, `palette_swaps/*` and
   `popup_spawns/neon` did not move.
 
+**Slice 2's run** (base 76dd655 against its head dd074f2, same method)
+settled nothing: the machine was shared with other builds and
+benchmarks (load 4 to 49), and base alone moved by up to 2x between
+rounds. Where base and head both ran quiet they agreed
+(`screen_appears/neon` 257.9 and 256.8 µs, `idle/pastel/1000` 681 and
+684 µs), and `just bench-memory` was the same within 4 allocations and
+16 KiB. The numbers are left to the validator's run.
+
 ## Consequences
 
 - **Copies, moves, despawns and filtered clones of coloured nodes
