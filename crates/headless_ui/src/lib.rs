@@ -35,7 +35,8 @@
 //! - [`a11y`]: names controls to screen readers by what they say, and
 //!   keeps from them what isn't to be read.
 //! - [`schedule`]: the [`UiPhase`](schedule::UiPhase)s of a frame every
-//!   system here and in the kits runs in, which games order against.
+//!   system here and in the kits runs in, which games order against
+//!   through their kit's re-export (`neon_ui::schedule::UiPhase`).
 //! - [`color`]: compositing and WCAG contrast, for palettes and their tests.
 //!
 //! A kit adds [`HeadlessUiPlugin`] (it may be added more than once: each

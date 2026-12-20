@@ -54,7 +54,8 @@ The kit is mobile first (see [the ADR](docs/adr/mobile-first-dp-layout.md)):
   lacks, shared with every kit on the `headless_ui` crate (as are `a11y`,
   `anim`, `focus`, `grip`, `interaction`, `layout`, `overscroll`,
   `paint`, `popup`, `redraw`, `safe_area` and `schedule`, re-exported
-  here, so a game names only the kit). `Choice` keeps which of a few options is chosen, checking its
+  here, and `scroll`, whose module here re-exports the shared one beside
+  `NeonScroll`, so a game names only the kit). `Choice` keeps which of a few options is chosen, checking its
   `ChoiceOption` radio buttons, and triggers `ChoiceChanged`. `Stepper` keeps a whole number within a range, stepped by
   `StepperKey` buttons; it is controlled, triggering `ValueChange<i64>`
   (`stepper_self_update` applies it), and disables a key at its end of the

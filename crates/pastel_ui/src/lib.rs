@@ -8,7 +8,8 @@
 //! uses: [`a11y`], [`anim`], [`focus`], [`grip`], [`headless`],
 //! [`interaction`], [`layout`], [`overscroll`], [`paint`], [`popup`],
 //! [`redraw`], [`safe_area`] and [`schedule`], so a game names only its
-//! kit. ([`scroll`] is the kit's own, built on the shared one.)
+//! kit. [`scroll`] re-exports the shared one beside the kit's own
+//! scroll, and [`theme`] the shared tokens and colour helpers.
 //!
 //! - [`theme`]: the [`Palette`](theme::Palette) of roles (chrome, pointer,
 //!   forward, each as an ink and a wash), the faces (a flourished script

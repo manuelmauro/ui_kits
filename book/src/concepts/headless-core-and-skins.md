@@ -36,8 +36,10 @@ in step with its palette.
 
 The kits re-export every shared module a game uses under the same
 paths: `a11y`, `anim`, `focus`, `grip`, `headless`, `interaction`,
-`layout`, `overscroll`, `paint`, `popup`, `redraw`, `safe_area` and
-`schedule`. So `neon_ui::headless::Stepper` and
+`layout`, `overscroll`, `paint`, `popup`, `redraw`, `safe_area`,
+`schedule` and `scroll` (the kit's own `scroll` re-exports the shared
+one and adds the kit's scroll, `NeonScroll` or `PastelScroll`). The
+tokens and colour helpers come through each kit's `theme`. So `neon_ui::headless::Stepper` and
 `pastel_ui::headless::Stepper` are the same type, and a game names only
 its kit, never headless_ui.
 
