@@ -11,7 +11,7 @@ use bevy::{
 };
 use headless_ui::{
     anim::{AfterFade, FadeOut},
-    headless::{Carousel, Dropdown},
+    headless::{Carousel, Dropdown, Pager},
     interaction::Interactive,
     safe_area::SafeAreaRoot,
     scroll::Scroll,
@@ -153,6 +153,7 @@ pub fn steady() -> Vec<Scenario<Steady>> {
     let mut all = vec![
         Scenario::new("idle/bare", Steady::bare),
         Scenario::new("panning/neon", Steady::panning),
+        Scenario::new("springing/neon", Steady::springing),
     ];
     for rows in LISTS {
         all.push(Scenario::new(format!("idle/plain/{rows}"), move || {
@@ -418,6 +419,23 @@ impl Steady {
         let finger = rect(&app, carousel).center();
         // Towards the second page: the first has none before it.
         Self::stroking(app, finger, Vec2::NEG_X)
+    }
+
+    /// The neon gallery's carousel turned to its other page every other
+    /// frame, from code: always springing, so it asks for each next frame.
+    pub fn springing() -> Self {
+        let mut app = showing(Kit::Neon.ready(), screens::neon::gallery());
+        let carousel = one::<Carousel>(&mut app);
+        let mut page = 0;
+        let mut turn = true;
+        Self::new(app, move |app| {
+            if turn {
+                page = 1 - page;
+                let mut pager = app.world_mut().get_mut::<Pager>(carousel);
+                pager.as_mut().expect("a carousel pages").page = page;
+            }
+            turn = !turn;
+        })
     }
 
     /// Lands a finger at `from`, drags it `way`, and strokes from there.

@@ -119,6 +119,17 @@ fn the_edge_glows_anew_every_frame() {
     }
 }
 
+/// The carousel turned every other frame springs, and asks for the next
+/// frame, in every frame it is timed.
+#[test]
+fn the_carousel_springs_for_as_long_as_it_is_timed() {
+    let mut screen = Steady::springing();
+    for frame in 0..200 {
+        let asked = screen.frame(ui_testkit::asks_for_a_frame);
+        assert!(asked, "frame {frame}");
+    }
+}
+
 #[test]
 fn the_finger_moves_the_content_every_frame() {
     let scrolling = Kit::ALL.map(|kit| {
