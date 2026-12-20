@@ -359,47 +359,68 @@ fn an_idle_app_springs_a_carousel_to_its_page() {
 /// A fade of endless seconds never gets anywhere, as `FadeOut` says, so it
 /// asks for no frame: the screen it covers lets an idle app sleep.
 ///
-/// Wrong answer: a fade taken as on its way while it isn't over, which an
-/// endless one never is: the app never sleeps again.
+/// Wrong answers: a fade taken as on its way while it isn't over, which
+/// an endless one never is: the app never sleeps again. And one put on
+/// that asks for the frame to start in, though it never starts.
 #[test]
 fn an_endless_fade_lets_an_idle_app_sleep() {
     for (name, mut app) in tea_parties(900) {
         let root = one::<SafeAreaRoot>(&mut app);
-        app.world_mut()
-            .entity_mut(root)
-            .insert(FadeOut::new(f32::INFINITY, AfterFade::Stay));
-        frames_stop(&mut app);
+        fade_in_last(&mut app, root, FadeOut::new(f32::INFINITY, AfterFade::Stay));
+        let (ran, _) = frames_stop(&mut app);
+        assert_eq!(ran, 1, "{name}: not even as it is put on");
         assert_eq!(changes_in_a_frame(&mut app), at_rest(), "{name}");
     }
 }
 
 /// Skins whose easing takes endless seconds never get anywhere, so a
-/// button pressed and held asks for no frame to ease to its pressed look.
+/// button pressed and held asks for no frame to ease to its pressed look,
+/// whether it is endless in everything or only in its colours or its
+/// glow or motion: an ease that can't end is on no way.
 ///
 /// Wrong answer: a look taken as on its way while it isn't at its
 /// target, which one that never moves never is: the app never sleeps
-/// again.
+/// again. And an ease taken to end if any of its rates moves, or a rate
+/// of 0 taken to move.
 #[test]
 fn endless_easing_lets_an_idle_app_sleep() {
-    for (name, mut app) in tea_parties(900) {
-        if name == "neon" {
-            app.insert_resource(neon_ui::skin::SkinEasing::from_seconds(
-                f32::INFINITY,
-                f32::INFINITY,
-            ));
-        } else {
-            app.insert_resource(pastel_ui::skin::SkinEasing::from_seconds(
-                f32::INFINITY,
-                f32::INFINITY,
-            ));
+    let endless = f32::INFINITY;
+    for (seconds, slow) in [(endless, endless), (endless, 0.3), (0.3, endless)] {
+        for (name, mut app) in tea_parties(900) {
+            if name == "neon" {
+                app.insert_resource(neon_ui::skin::SkinEasing::from_seconds(seconds, slow));
+            } else {
+                app.insert_resource(pastel_ui::skin::SkinEasing::from_seconds(seconds, slow));
+            }
+            let button = all::<With<Button>>(&mut app)[0];
+            let at = rect(&app, button).center();
+            touch(&mut app, TouchPhase::Started, at);
+            frames_stop(&mut app);
+            let state = app.world().get::<VisualState>(button).copied();
+            assert_eq!(state, Some(VisualState::Pressed), "{name}: held");
+            if seconds == slow {
+                // Nothing moves at all, so nothing is written.
+                assert_eq!(changes_in_a_frame(&mut app), at_rest(), "{name}");
+            }
         }
-        let button = all::<With<Button>>(&mut app)[0];
-        let at = rect(&app, button).center();
-        touch(&mut app, TouchPhase::Started, at);
-        frames_stop(&mut app);
-        assert_eq!(changes_in_a_frame(&mut app), at_rest(), "{name}");
-        let state = app.world().get::<VisualState>(button).copied();
-        assert_eq!(state, Some(VisualState::Pressed), "{name}: held");
+    }
+}
+
+/// An over fade put on again, in a frame, asks for no frame: it has
+/// nowhere to go.
+///
+/// Wrong answer: a fade put on taken as on its way when it has just come
+/// to its end.
+#[test]
+fn a_fade_put_on_again_once_over_lets_an_idle_app_sleep() {
+    for (name, mut app) in tea_parties(900) {
+        let root = one::<SafeAreaRoot>(&mut app);
+        let fade = FadeOut::new(0.25, AfterFade::Stay);
+        app.world_mut().entity_mut(root).insert(fade);
+        left_alone(&mut app, &at_rest());
+        fade_in_last(&mut app, root, fade);
+        let (ran, _) = frames_stop(&mut app);
+        assert_eq!(ran, 1, "{name}");
     }
 }
 
@@ -541,23 +562,29 @@ fn a_motion_set_off_after_a_sleep_starts_from_a_frame_step() {
 /// unfaded until the next input.
 #[test]
 fn an_idle_app_fades_a_screen_faded_late_in_the_frame() {
-    #[derive(Resource)]
-    struct FadeNow(Entity);
     for (_, mut app) in tea_parties(900) {
         let root = one::<SafeAreaRoot>(&mut app);
-        app.insert_resource(FadeNow(root)).add_systems(
-            Last,
-            |now: Option<Res<FadeNow>>, mut commands: Commands| {
-                if let Some(now) = now {
-                    commands
-                        .entity(now.0)
-                        .insert(FadeOut::new(0.5, AfterFade::Stay));
-                    commands.remove_resource::<FadeNow>();
-                }
-            },
-        );
+        fade_in_last(&mut app, root, FadeOut::new(0.5, AfterFade::Stay));
         left_alone(&mut app, &at_rest());
     }
+}
+
+/// A fade a game puts on `root` in the next frame's `Last`, after the
+/// kit's fades ticked.
+#[derive(Resource)]
+struct FadeNow(Entity, FadeOut);
+
+/// Has the next frame put `fade` on `root` from a game's system in `Last`.
+fn fade_in_last(app: &mut App, root: Entity, fade: FadeOut) {
+    app.insert_resource(FadeNow(root, fade)).add_systems(
+        Last,
+        |now: Option<Res<FadeNow>>, mut commands: Commands| {
+            if let Some(now) = now {
+                commands.entity(now.0).insert(now.1);
+                commands.remove_resource::<FadeNow>();
+            }
+        },
+    );
 }
 
 /// The kit systems that read a clock only to time input (when a finger
