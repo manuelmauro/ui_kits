@@ -153,22 +153,21 @@ setting so every token follows it.
 Putting content that may not fit in a `NeonScroll` or a `PastelScroll`
 with `Node { flex_grow: 1., min_height: px(0) }`: touch drags, the mouse
 wheel and the trackpad, flings, the overscroll glow at either end, and
-why a screen root never grows with its content. It will explain the
-`ScrollFeel` a fling follows, from the [fling
-ADR](https://github.com/manuelmauro/ui_kits/blob/main/docs/adr/fling-as-each-platform-flings.md):
-Android's on Android, desktops and the web (the release speed from a
-least-squares fit of the last 100 ms of moves, and `OverScroller`'s
-spline, so a hard flick goes far and stops quickly), Apple's on Apple's
-platforms (`UIScrollView`'s exponential glide at its normal rate), how a
-game inserts the other, and why a finger still for 40 ms before it lifts
-doesn't fling.
+why a screen root never grows with its content. It will explain, from
+the [fling
+ADR](https://github.com/manuelmauro/ui_kits/blob/main/docs/adr/fling-as-android-flings.md),
+that a game gets one fling on every platform, Android's: the release
+speed from a least-squares fit of the last 100 ms of moves, and
+`OverScroller`'s spline, so a hard flick goes far and stops crisply; and
+why a finger still for more than 40 ms, through a whole frame, before it
+lifts doesn't fling.
 
 ### Carousels and page swipes
 
 `Pager`, `PageSwipe` and `Carousel` from the headless core: turning
 pages with buttons, keys or a swipe, `SWIPE_DISTANCE` and
-`FLICK_VELOCITY` (a swipe's speed measured as the `ScrollFeel`
-measures a scroll's), a carousel's `pan()` for a game to follow, spawning
+`FLICK_VELOCITY` (a swipe's speed measured as a scroll's release is), a
+carousel's `pan()` for a game to follow, spawning
 only the pages near the pan, `CarouselFocus`, nesting carousels, and
 `ReducedMotion` to have carousels cut instead of slide.
 

@@ -102,7 +102,6 @@ impl Plugin for HeadlessPlugin {
     fn build(&self, app: &mut App) {
         crate::schedule::add_phases(app);
         app.init_resource::<PartsMoved>()
-            .init_resource::<crate::fling::ScrollFeel>()
             .add_observer(parts_put_on)
             .add_observer(parts_taken_off)
             .register_type::<Choice>()

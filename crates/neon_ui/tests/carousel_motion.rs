@@ -30,9 +30,7 @@ const SETTLE_LIMIT: usize = 120;
 
 fn app() -> App {
     let mut app = ui_testkit::headless_app();
-    app.add_plugins(HeadlessPlugin)
-        // The same release speeds on every host.
-        .insert_resource(neon_ui::scroll::ScrollFeel::Android);
+    app.add_plugins(HeadlessPlugin);
     app
 }
 

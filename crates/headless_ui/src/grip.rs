@@ -43,7 +43,9 @@
 //! the headless parts' alike.
 
 use bevy::{
+    diagnostic::FrameCount,
     ecs::{
+        component::Mutable,
         entity::{ComponentCloneCtx, SourceComponent},
         event::EventPattern,
         system::SystemParam,
@@ -62,6 +64,7 @@ use bevy::{
 };
 
 use crate::{
+    fling::{Stamp, VelocityTracker},
     headless::PageSwipe,
     hold::{self, HeldAs, Holdable},
     interaction::{self, TouchPress},
@@ -450,6 +453,27 @@ pub(crate) trait DragArea {
     /// The finger the area has the gesture under: the one it follows,
     /// once its drag is the area's.
     fn gesture(&self) -> Option<Finger>;
+
+    /// The moves of the finger the area follows, to tell how fast it lifts.
+    fn track_mut(&mut self) -> &mut VelocityTracker;
+}
+
+/// `finger` pressed on `area` at `now`: noted, unseen by change detection,
+/// if the area follows no finger, so that if its drag goes on to follow
+/// that finger, where it pressed is the first move it measures, as
+/// Android measures a pointer from its `ACTION_DOWN`.
+pub(crate) fn note_press<A: DragArea + Component<Mutability = Mutable>>(
+    area: &mut Mut<A>,
+    finger: Finger,
+    now: Stamp,
+    down: &FingersDown,
+) {
+    if area.grip().followed().is_none() {
+        let down = |finger| down.down(finger);
+        area.bypass_change_detection()
+            .track_mut()
+            .press(finger, now, down);
+    }
 }
 
 /// Every drag area, read. The one list of the kinds of area, so that no
@@ -895,6 +919,9 @@ impl Plugin for GripPlugin {
             // has no fingers down.
             .init_resource::<PointerState>()
             .init_resource::<LettingGo>()
+            // `FrameCountPlugin` counts it (in `MinimalPlugins` and
+            // `DefaultPlugins`); the fingers' moves are stamped with it.
+            .init_resource::<FrameCount>()
             .add_observer(note_hold_taken_off)
             .add_observer(tap_on_press_in_drag_area)
             .add_observer(tap_where_moved::<Insert<ChildOf>>)

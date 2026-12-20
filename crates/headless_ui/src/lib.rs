@@ -19,9 +19,8 @@
 //!   an image is drawn, its colour, the part of its texture it shows or the
 //!   texture itself, without laying the screen out again.
 //! - [`scroll`]: [`Scroll`](scroll::Scroll), a column that scrolls by touch
-//!   drag and wheel, flings as Android's or Apple's lists do
-//!   ([`ScrollFeel`](scroll::ScrollFeel)), and lets controls in it activate
-//!   on a tap.
+//!   drag and wheel, flings as Android's lists do, on every platform, and
+//!   lets controls in it activate on a tap.
 //! - [`overscroll`]: the edge glow of a scroll or swipe pulled past its end.
 //! - [`anim`]: [`FadeOut`](anim::FadeOut), which fades a node and all under
 //!   it, whatever its look.
