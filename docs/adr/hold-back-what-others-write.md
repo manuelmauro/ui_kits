@@ -22,12 +22,19 @@ outline parts of this one, as its migration slices land: the fade's
 colours (`anim::ColourTracks`) and the focus ring's hold of `Outline`
 (`focus::Ringed`). Slice 1 has landed: `ColourTracks` leaves out a
 `BackgroundColor` whose node has its `Paint<BackgroundColor>`, which the
-kit draws instead.
+kit draws instead. Slice 2 has landed: `Outline` is no longer held. The
+kit derives it from the ring and `Paint<Outline>` (`used::derive_outlines`
+and `derive_colours::<Outline>`), `Ringed` is a plain marker, the fade
+leaves out an outline the kit draws, and `Holdable for Outline`,
+`Own<Outline>`, `Held::hold_at` and `Held::write_over` are gone. With the
+ring gone from it, a value held is a constant again (`HeldAs::at(T)`).
+What this ADR said of the outline is taken out below. A write to an
+outline the kit draws is undone by the kit's next derivation, not held,
+and nothing is kept to copy or put back; one limit is left (below).
 
-Until their slices land, those two hold as below. The colours have no
-stand-ins, and their limits with filtered clones are accepted until its
-slice 4 (that ADR's "What happens to #64"). The outline keeps
-`Own<Outline>` until its slice 2 takes `Outline` out of the hold.
+Until slice 4 lands, the fade's colours hold as below. They have no
+stand-ins, and their limits with filtered clones are accepted until then
+(that ADR's "What happens to #64").
 
 ## Context
 
@@ -43,7 +50,7 @@ parts of the kit. Each writer used to override the others:
 | A neon dropdown | `InteractionDisabled`, with a flag of whether the lock was its own | A lock the game put on while its own was there |
 | A scroll | `InteractionDisabled` on the control it took a drag from, in a record of its own (`HeldByScroll { locked }`, a public field a game could write), which the dropdown had to know by name | |
 | `interactive()` | The "not allowed" `EntityCursor` as `InteractionDisabled` came, and the pointer as it went | A game's own cursor; a control a scroll held showed "not allowed" while it looked enabled |
-| The focus rings | The ring's `Outline` on each lit indicator, and none on every other | A game's own outline, as soon as focus moved |
+| The focus rings | The ring's `Outline` on each lit indicator, and none on every other | A game's own outline, as soon as focus moved (held from #55; derived from slice 2 of `the-kit-owns-the-used-layer` on) |
 | `tap_inside_scrolls` | `ActivateOnPress` off and `TapToActivate` on, once, as a control was given one inside a scroll | A control moved out tapped for good; one moved in kept activating on press |
 | `Decoration` | The hidden flag, by a rule of its own that knew of the fade's by name | |
 
@@ -67,10 +74,6 @@ The Bevy 0.20.1 facts the design relies on:
 - **Cursor.** Picking (`bevy_picking`, `cursor.rs`, `update_cursor`, in
   `PreUpdate` at `PickingSystems::Last`) copies the hovered entity's
   `EntityCursor`, or its nearest ancestor's, to the window.
-- **Outline.** The UI extraction redraws a node only for a change
-  (`extract_uinode_changes`, bevy_ui_render), so a fade's dimming of a
-  ring marks the `Outline` changed. Layout reads the outline too
-  (`ui_layout_system`, the `ComputedNode`'s outline width and offset).
 - **Hooks and observers.** An insert runs the added components'
   `on_add` hooks, then `Add` observers, then `on_insert` hooks, then
   `Insert` observers (`bundle/insert.rs`, `after_insert`). A removal
@@ -152,19 +155,16 @@ It holds by construction:
   hidden flag (`a11y::HiddenFlag`). How a held node has a component is
   the component's own policy (`Holdable::HELD`, a `HeldAs`), not the
   holder's: **off** the node (the keys), **on** it, a marker
-  (`InteractionDisabled`, `TapToActivate`), or **at a value** read from
-  the world as the node is held (`HeldAs::at(fn(&World) -> T)`:
-  `Pickable` at `IGNORE`, `EntityCursor` at "not allowed", a ring's
-  `Outline` at what `FocusRing` says). The owner of what a value is read
-  from moves every node held to it as that changes (`Held::hold_at`,
-  which `focus::hold_rings_back` calls).
+  (`InteractionDisabled`, `TapToActivate`), or **at a value**, a
+  constant (`HeldAs::at(T)`: `Pickable` at `IGNORE`, `EntityCursor` at
+  "not allowed").
 - **A record** (`hold::Record<K>`) is one per node per thing held,
   shared by every holder of it there. It keeps the holders, by
   component id, and how far it has come (`Stage`: landed, a copy
   landing or landed, or holding the node): the count's own, which no
   kind can reach. What it keeps of the node is its kind's (`hold::Kind`):
   `Whole<T>` for a component (what the node would have without any
-  holder, the value held at, the tick of the kit's last write),
+  holder, and the tick of the kit's last write),
   `HiddenFlag` for the flag (whether the node would be hidden without
   any), and a fade's `ColourTracks` for the colours (each as it would
   be without the fade). `Held<T>` is a component's record, and can say whether the node
@@ -255,9 +255,8 @@ It holds by construction:
     It is needed only where the clone writes no record: under
     `InsertMode::Keep` over a held node, which keeps that node's record.
   - None for the fade's colours, which leave the hold for a layer the
-    kit derives (`the-kit-owns-the-used-layer`, slice 4). The ring's
-    outline, a whole component, has `Own<Outline>` like any other until
-    that ADR's slice 2 takes it out of the hold.
+    kit derives (`the-kit-owns-the-used-layer`, slice 4). The outline
+    left the hold in that ADR's slice 2, and with it `Own<Outline>`.
 
   A held node has its stand-ins from the first command flush after it
   lands, at which it is held (`hold_now`, `copy_now`): a node cloned
@@ -328,9 +327,7 @@ and the latest is the node's once the last holder lets go:
 
 Each reader of a value held schedules its `hold_back` before it reads
 it: the fade's in `Last` before it dims, the cursor's in `PreUpdate`
-before picking, the ring's in `UiPhase::BeforeLayout` (inside Bevy's
-`UiSystems::Layout`, just before `ui_layout_system`) and again before
-`UiPhase::FinalPaint`, and the fade's of each ring it dims. A value held
+before picking. A value held
 that lets go puts back what was recorded only if the component is still
 as the kit last wrote it: one changed since is a write `hold_back`
 hasn't seen yet, and stays.
@@ -340,11 +337,8 @@ hasn't seen yet, and stays.
 Every write of the kit's to a held node is marked as its own in the
 record, by its tick, so that no reader takes it for another's: those
 made from a command (holding a node, holding it anew after a removal),
-those `hold_back` makes (so that it can run before each of several
-readers), and those of a kit system that writes over the held value as
-it reads it (`Held::write_over`: the fade dims a held ring's colour,
-holding the node back first, so a game's write made since is recorded,
-not dimmed). A write from a command moves the world's change tick on,
+and those `hold_back` makes (so that it can run before each of several
+readers). A write from a command moves the world's change tick on,
 so that a write straight after isn't taken for the kit's. A value the
 kit puts on a node that had none is the one write a tick can't tell:
 an observer's or a hook's write in place lands at the kit's own tick,
@@ -374,7 +368,6 @@ after the node comes so (below):
 | `choice::OfALockedChoice` | `InteractionDisabled` | the option is a child of a `disabled` `Choice` |
 | `dropdown::LockedDropdown` | `InteractionDisabled` | the `Dropdown`'s `disabled` is set; a neon dropdown keeps its own in step both ways |
 | `interaction::LooksDisabled` | `EntityCursor`, at "not allowed" | the widget is interactive and looks disabled: locked, unless only the kit's refusals lock it (a drag area's hold, another button's), and then only while it would be locked without them (`looks_disabled`, which the look uses too) |
-| `focus::Ringed` | `Outline`, at the ring | the indicator's ring shows |
 | `grip::TapsInDragArea` | `ActivateOnPress`, off; `TapToActivate`, on | the control is inside a drag area, a `Scroll` or a `PageSwipe` (under one by `ChildOf`), and has `ActivateOnPress`, or would without the hold |
 | `anim::Faded` | `Pickable`, at `IGNORE`; the keys; the hidden flag; the colours, dimmed | the node is under a fade |
 | `carousel::OnParkedPage` | the keys; the hidden flag | the node, or anything it is under, is a page off the keys (`Parked`) |
@@ -397,10 +390,6 @@ How each is kept to its rule:
   or leaving (`holders_changed`, since nothing else marks that). So it
   follows a lock before picking next copies the cursor to the window.
   The pointer `interactive()` gives is only the one it starts with.
-- **A ring** is held by `update_focus_rings`, which puts `Ringed` on
-  where a ring comes and takes it off where one goes, only as the focus,
-  its visibility or the indicators change. A ring restyled is followed
-  by its hold.
 - **A drag area's hold** has several claimants on one node: the scrolls
   and swipes on its path, each claiming the control under each of its
   fingers in its `Grip`. The claims live in the claimants, not in the
@@ -491,9 +480,10 @@ painted the node at, for a component that is a colour and nothing else,
 and by its value elsewhere. So a copy, a move, a despawn and a let go
 go through the record as for every other kind: a copy's colours, which
 the clone wrote as the fade left the node's, are the fade's own from the
-tick they landed at, and are put back as the copy is let go of. They
-lie over what the hold holds of a ring: the fade dims a held ring's
-outline as it shows, and puts it back, through the ring's hold.
+tick they landed at, and are put back as the copy is let go of. An
+outline the kit draws (on a node with its paint, and on every focus
+indicator) is left out: the kit derives it
+(`the-kit-owns-the-used-layer`, `used::Owner`).
 
 ## Alternatives considered
 
@@ -524,8 +514,8 @@ outline as it shows, and puts it back, through the ring's hold.
   forget, or to order.
 - **A copy held by the node's holders,** every holder copied with it:
   a kit's holder is held while something about the node in the kit is
-  so, which a copy needn't be (a ring on the focus, a scroll's drag, a
-  page off the keys for a copy with no parent). Most rules let go of a
+  so, which a copy needn't be (a scroll's drag, a page off the keys for
+  a copy with no parent). Most rules let go of a
   stray at their next run, which would make the copy held a while for
   nothing, but the carousel's finds no copy put nowhere, which would be
   held for good. A copy recorded as it lands, as a
@@ -587,8 +577,8 @@ What a game sees:
   half way to it.
 - A game's write to anything the kit holds is the node's once the kit
   lets go: a lock on a stepper's key, a pager's step, a choice's option
-  or a dropdown; a cursor on a control that stops looking disabled; an
-  outline on a widget whose ring goes; a press or a tap on a control
+  or a dropdown; a cursor on a control that stops looking disabled; a
+  press or a tap on a control
   out of its scroll; a key or a group on a carousel page; a node shown
   or hidden from screen readers by its accessibility node. A write made
   as a holder lands, from the game's observer of it, is the node's own.
@@ -618,7 +608,7 @@ What a game sees:
   copy of a page that denies its tab index has none. The fade's colours
   are the exception (the limits below).
 - A node the game gives a component the kit can hold (the keys, a lock,
-  a tap, a cursor, a picking policy, an outline) has a stand-in of it,
+  a tap, a cursor, a picking policy) has a stand-in of it,
   held or not; a held node has one beside its accessibility node. They
   are sparse, immutable and of no data, and none is public, so a game's
   query sees them only by type name (in an archetype, a remote `list`,
@@ -685,9 +675,11 @@ The limits of what a write can be seen as:
   command flush, so for that moment the node is without it to `Remove`
   and `Add` observers.
 - A game's cursor written in `PreUpdate` after the kit holds it back
-  shows for that frame; an outline written in `Last` after
-  `UiPhase::FinalPaint` is drawn for that frame, around the ring as laid
-  out, and held back in the next.
+  shows for that frame.
+- An outline the kit draws, written in `Last` after `UiPhase::FinalPaint`,
+  is drawn in the written colour for that frame, at the width and offset
+  the kit laid out, and undone in the next (`the-kit-owns-the-used-layer`,
+  "What happens if it does").
 
 What it costs:
 
@@ -707,8 +699,7 @@ What it costs:
   once per node; while it fades, it tells a colour written by its tick,
   as Bevy's `Changed` does (`fading/*` in the benches).
 - A settled screen costs nothing: the parts' checks read a tick and the
-  owners' change ticks, the cursor is held by observers, each lit ring
-  costs two looks at its outline's change tick per frame, and
+  owners' change ticks, the cursor is held by observers, and
   `hide_again` visits only the nodes whose accessibility node changed.
   A frame in which a part, an owner or any node's parent came or went
   costs a walk up from each stepper key and pager step and a look at

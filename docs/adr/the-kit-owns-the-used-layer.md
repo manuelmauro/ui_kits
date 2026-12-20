@@ -25,6 +25,12 @@ Slice 1 has landed: `Paint<BackgroundColor>`, its derivation in
 What it found is written into the slice, into settled questions 2 and 7
 and into the benchmarks below.
 
+Slice 2 has landed: `Paint<Outline>`, `used::derive_outlines` in
+`BeforeLayout`, the outline's colour in `FinalPaint`, and `Ringed` as a
+plain marker; the outline is out of the hold model. What it found is
+written into the slice, into the write detection under "The token
+contract", into "Which phase works it out" and into the benchmarks.
+
 ## Context
 
 ### What the hold model costs
@@ -270,19 +276,39 @@ debug build says so.
   run). It works out the used value again from the inputs. If the value
   found differs, it writes the derived one over it. So a write made
   before `FinalPaint` never reaches extraction. A write to an outline's
-  width or offset made before layout is undone in `BeforeLayout`.
+  width or offset made before layout is undone in `BeforeLayout`. Taking
+  `C` away is a write too: the derivation gives it back, drawn, through
+  its commands, which land before extraction; `derive_outlines` gives an
+  outline back before layout.
 - **After `FinalPaint`.** A write in `Last` after `FinalPaint` is drawn
   for one frame, then overwritten.
 - **In a debug build,** the first such write on each entity and component
   logs a warning. It names the entity, the component and the `Paint<C>`
   to write instead. Release builds overwrite silently. What counts as
-  another's write is a fact, not a guess: every kit system that writes
-  a painted node's `C` runs in `used::Derive` and stamps the tick it
-  drew at (`used::Drawn<C>`). A `C` changed after the last such tick,
-  and after its paint came, was written by someone else. So
-  `derive_outlines`' writes in `BeforeLayout` are the kit's, and a
-  raw colour the fade dimmed before a paint was put on is the paint's
-  to draw over.
+  another's write is a fact, not a guess. Which nodes the kit draws `C`
+  on is said once, `used::Owner<C>`: the paint, what covers it (the
+  ring) and the component's marks (an outline's indicator markers), and
+  the derivation, the outline's layout, the fade and the paint's removal
+  observer all ask it. Every kit system that writes a node's `C` where
+  the kit owns it stamps the tick it drew at (`used::Drawn<C>`, one stamp
+  per writer): `derive_colours::<C>`, in `used::Derive`, and, for the
+  outline, `derive_outlines` in `BeforeLayout`. One check,
+  `Drawn::written`, serves both. A `C` was written by someone else if it
+  changed after the writer's own stamp, and after the kit came to draw
+  the node, which it has since the *first* of what makes it so came; not
+  at another writer's stamp; and not as the paint or the cover brought it
+  (their requirement, or a spawn with them). So `derive_outlines`'
+  writes in `BeforeLayout` are the kit's to `derive_colours`, and its
+  writes in `FinalPaint` are the kit's to `derive_outlines`. A raw
+  colour the fade dimmed before a paint was put on is the paint's to
+  draw over. A write made just before the ring came, to an indicator the
+  kit already drew, is still a write. `derive_outlines` marks an outline
+  only as it lays it out anew, warning then of a write it lays over; a
+  write that changed no width or offset keeps its own tick, so the
+  colours judge it.
+  A node warned of is not warned of again until it loses its paint or
+  stops being an indicator: both systems share one list of the nodes
+  warned of.
 - **A write to a skin's `Paint<C>`** (the third case above) is not
   detected. The skin writes over it the next time the look eases. This
   is documented on `Skin`.
@@ -338,9 +364,12 @@ For a node `n` and a colour component `C` the kit owns there:
    - For `Outline` on an indicator that shows its ring (the plain marker
      `Ringed`, put on and taken off in `FocusRings` by
      `update_focus_rings`), the outline is `FocusRing`'s width, offset and
-     colour.
+     colour. The ring covers the paint without touching it, so the paint
+     is the outline again in the frame the ring goes.
    - Otherwise it is `Paint<Outline>`.
-   - With no `Paint<Outline>`, the node has no `Outline`.
+   - On an indicator with no `Paint<Outline>`, the node has no
+     `Outline`. A node that is neither painted nor an indicator is not
+     the kit's, and keeps any outline it has.
 3. **Fade:** `left` is the product of `FadeOut::left` over every fade
    above `n` in the `UiTree`. This is the same product as today's
    `fade` (`anim::Fades::left`, `anim/mod.rs:356-362`).
@@ -364,12 +393,37 @@ has two systems, one owner per field:
 | `derive_outlines` | `UiPhase::BeforeLayout` | An `Outline`'s presence, `width` and `offset`, on indicators and on nodes with `Paint<Outline>`. A new `Outline` is inserted with `Color::NONE` | Layout reads the outline's width and offset (`ui_layout_system`). `BeforeLayout` runs after every system ordered before layout (`order-the-kits-systems-by-phases`, the `BeforeLayout` bullet), so a `Paint<Outline>` written before layout is laid out in that frame |
 | `derive_colours::<C>`, one system per paintable `C`, in `used::Derive` | `UiPhase::FinalPaint` | Every colour field of the 15 components, including `Outline::color`. Each writes only `C`'s colours, in place, so the systems share no component and run side by side | Bevy reads colours only to draw them. `FinalPaint` comes after everything that spawns, moves or colours nodes in `Update` and `PostUpdate`, as the fade does today (`crates/headless_ui/src/schedule.rs:121-133`) |
 
+Two Bevy facts the split rests on, in 0.20.1. Layout reads an
+outline's width and offset every frame (`ui_layout_system`,
+`bevy_ui-0.20.1/src/layout/mod.rs`), into the `ComputedNode`. The UI
+extraction draws a node again only for a change, among them
+`Changed<Outline>` and `Changed<ComputedNode>`
+(`extract_uinode_changes`, `bevy_ui_render-0.20.1/src/lib.rs:439-475`),
+so a derived colour is marked as changed when it changes, and only then.
+Look at both again when Bevy is upgraded.
+
 **What each system goes over in a frame:**
 
 - every node under a fade (as the fade does today, `anim/mod.rs:379-420`);
 - nodes whose `Paint<C>` or `C` changed;
 - nodes that came out from under a fade;
 - the indicators, when the ring or `FocusRing` changed.
+
+As slice 2 built it, `derive_outlines` goes over the nodes whose paint
+or `Outline` changed or that just became painted, ringed or an
+indicator; those that lost a paint, the ring, the indicator marker or
+their `Outline`; and every ringed node when `FocusRing` changed. It
+marks an `Outline` changed only as it lays it out anew. A component's
+`used::Derived` says what covers its paint (a resource, `FocusRing` for
+the outline, read for each covered node) and what marks make the kit
+draw it, so one generic `derive_colours` draws both components. It
+follows the cover itself: it goes over the nodes covered or uncovered
+since it last ran, and every covered node when the cover changed. So a
+ring that comes, goes or is restyled is drawn in that frame's
+`FinalPaint`, whether or not its width changed, and a `FocusRing`
+restyled after layout shows its colour in that frame on every ring, and
+its width and offset from the next, when layout first sees them. A
+`FocusRing` written with the value it had marks no outline.
 
 `derive_colours` runs before the fade's own system in `FinalPaint`
 (`anim::fade`). A node no fade covers any more is still marked `Faded`
@@ -467,7 +521,7 @@ Counted on `origin/main` (5f3a4de), with `wc -l` and `grep`:
 | `anim/colours.rs` (725 lines, no tests) | About 610 lines: `ColourTracks` and its `Thing`/`Kind` impls; the `Painting` resource; `Track`, `Shape`, `Stroke`, `Brush`, the `Canvas` trait and its two impls; the `Painted` query and its `paint`; the component numbers and `changed_since` | About 115 lines move to the derivation: `dim`, the `Colours` trait without `SHAPE`, and its 14 impls. Slice 1 moved them to `paint::sealed`; the fade keeps `SHAPE` as `Shaped` |
 | `anim/mod.rs` (422 non-test lines) | `fade` and `paint` (lines 334-421, 88 lines), which the derivation replaces; the `Dimmed` alias; `ColourTracks` in `Faded`'s holds (`anim/mod.rs:176`) | The fade's clock, its observers, and inertness |
 | `focus.rs` (210 non-test lines) | About 30 lines: `Holdable for Outline` (88-96), `hold_rings_back` (132-143), `hold::watch::<Ringed>` (109), `hold_back::<Outline>` in `FinalPaint` (125-128). `Ringed` becomes a plain marker, not a holder (82-86) | `update_focus_rings`, `FocusRing`, the indicators |
-| `hold.rs` (1446 non-test lines) | `Held::hold_at` and `Held::write_over` (1029-1074, 46 lines), which only the ring and the fade's ring path call | The rest. The remaining kinds still need records, stages, copies, orphans and `settle`. `HeldAs::At`'s read from the world served only the ring (`focus.rs:95`), so it could become a constant again |
+| `hold.rs` (1446 non-test lines) | `Held::hold_at` and `Held::write_over` (1029-1074, 46 lines), which only the ring and the fade's ring path call | The rest. The remaining kinds still need records, stages, copies, orphans and `settle`. `HeldAs::At`'s read from the world served only the ring (`focus.rs:95`), so it could become a constant again, as slice 2 made it |
 | Holders, records and hooks | `Ringed`'s two hooks; `Held<Outline>`'s record and hooks; `Record<ColourTracks>` on every faded node | |
 | Observers | On main: `taken::<Outline>` (from `Whole::watch`, `hold.rs:1147`). The colours have none on main, because the fade sees writes as it paints. On #64's head: the 30 colour stand-in observers and the two for `Own<Outline>` | |
 | Tests | In `anim/mod.rs` (57 tests), 15 pin how the fade tells another's write to a used colour from its own, and go (listed below). In `focus.rs` (10 tests), 9 pin the game's outline under the ring, and are rewritten against `Paint<Outline>` | The 14 "*fades and comes back*" tests, each rewritten through `Paint<C>` |
@@ -686,6 +740,82 @@ writes raw colours sees.
      `Paint<Outline>`.
    - What a game sees: an outline on an indicator is given as
      `Paint<Outline>`. A raw `Outline` there is replaced, with a warning.
+   - **What landed.**
+     - `Outline` is paintable (`derived!(BackgroundColor, Outline)`).
+       `used::derive_outlines`, in `BeforeLayout`, lays out each
+       outline the kit owns: its presence, width and offset, the ring's
+       on a `Ringed` indicator, else the paint's, and none on an
+       indicator with neither; a new one goes in clear.
+       `derive_colours::<Outline>`, in `used::Derive`, draws its colour.
+       `used::UsedPlugin` is now added by `FocusPlugin` too, and sets up
+       `FocusRing`.
+     - `focus::Ringed` is a sparse marker that requires a clear outline
+       (`Outline::new(Val::ZERO, Val::ZERO, Color::NONE)`), so an
+       indicator ringed with no outline gets one as the marker goes on,
+       not a frame of Bevy's default white one. Its clone behaviour is
+       `Ignore`: a copy is ringed by `update_focus_rings`, as one spawned
+       there would be.
+     - Gone: `Holdable for Outline`, `holder!` for `Ringed`,
+       `hold_rings_back`, `hold::watch::<Ringed>`,
+       `hold_back::<Outline>` in `FinalPaint`, `Held::hold_at`,
+       `Held::write_over`, the fade's ring path (`fade`'s rings query,
+       `ColourTracks::see_through`, `PaintedItem::outline`), and so
+       `Own<Outline>`. `HeldAs::At` holds a constant
+       (`HeldAs::at(T)`), and a record keeps no copy of it. The fade's
+       `Painted` leaves an outline out where the node has its paint or
+       its ring.
+     - The red tests, in `headless_ui/src/used.rs`:
+       `a_painted_outline_is_laid_out_and_drawn_from_its_paint` (a
+       game's `Paint<Outline>`, laid out, dimmed under a fade at its
+       width and offset, and back in full), `an_outlines_width_is_laid_out_before_layout_and_its_colour_drawn_last`
+       (the phase split, read between the phases),
+       `a_paint_taken_away_under_a_fade_leaves_a_plain_node_its_outline_and_an_indicator_none`,
+       `a_raw_outline_where_the_kit_draws_one_is_undone_and_warned_of`,
+       `a_write_to_one_field_of_a_painted_outline_is_warned_of`,
+       `a_clone_that_denies_a_paint_copies_its_outline_as_drawn` and
+       `a_keep_clone_leaves_a_node_its_own_paint_and_draws_the_one_it_gives`.
+       In `focus.rs`, the nine tests ported to `Paint<Outline>`; the
+       three that wrote the used outline became
+       `an_outline_written_as_the_ring_goes_is_overwritten_in_its_frame`,
+       `a_ring_written_each_frame_before_layout_is_laid_out_as_the_ring`
+       (warned of once) and
+       `a_field_of_a_ring_written_under_a_fade_is_overwritten_in_its_frame`.
+       New there: `a_copy_that_leaves_the_indicator_out_keeps_the_ring_as_drawn`
+       (settled question 6, for the ring) and
+       `the_kits_own_writes_to_an_outline_warn_of_nothing` (a ring over a
+       painted outline and over none, coming and going, restyled and
+       under a fade). In `anim/mod.rs`,
+       `an_outline_written_just_before_the_fade_is_held_back_and_kept`
+       goes, as listed above, and the ring under a fade is
+       `an_outline_put_on_under_a_fade_is_as_faint_as_its_node`.
+       `phases::every_kit_system_is_in_one_phase` now also looks for
+       `derive_outlines`.
+     - Two details the ADR was silent on. Taking the paint away from an
+       indicator leaves its outline to `derive_outlines` (the ring, or
+       none), not the paint's colours as on any other node: the kit
+       still owns it. And the warnings of slice 1's tests caught too few
+       about one run in fifteen, once outlines warn from two phases:
+       tracing's callsite interest is one cache for every thread, so a
+       subscriber of the test's thread alone could be left out of it.
+       The tests now listen through one subscriber for the whole run.
+     - From the review (#71): who owns a node's `C` is said once,
+       `used::Owner<C>`, which the fade asks too (it had left out the
+       outline of a bare indicator); the write check is one,
+       `Drawn::written` (it had excused a colour written as the ring was
+       restyled, or as the ring came, and anything written just before
+       focus came); `derive_colours` follows the cover itself, so
+       `derive_outlines` marks an outline only as it lays it out anew; a
+       paint taken off with the indicator marker in one removal leaves a
+       plain node the paint (`unpaint` reads the archetype the node ends
+       up in); and a colour component taken off a painted node is given
+       back in its frame. Pinned by
+       `a_raw_write_as_the_ring_comes_or_is_recoloured_is_warned_of`,
+       `a_ring_of_the_paints_size_changes_its_colour_as_it_comes_and_goes`,
+       `a_ring_restyled_after_layout_takes_its_colour_in_that_frame`,
+       `a_ring_inserted_again_unchanged_writes_no_outline` (in
+       `focus.rs`), `a_paint_taken_away_with_its_indicator_leaves_the_node_its_paint`,
+       `the_fade_leaves_a_bare_indicators_outline_to_the_kit` and
+       `a_colour_taken_off_a_painted_node_is_given_back_in_its_frame`.
 3. **Text.**
    - What it delivers: `ContentPainter` writes `Paint<TextColor>` on each
      text and span under a widget, including newcomers (`paint_newcomers`).
@@ -707,6 +837,28 @@ writes raw colours sees.
    - What a game sees: **this is the breaking slice.** A node under a
      fade that is coloured only with raw components is no longer faded.
      A debug build warns once per node.
+   - **What `used::Derived` leaves to this slice, and why.** Slice 2's
+     review asked whether `Derived` carries these components as it
+     stands. Three things it doesn't, each left here on purpose:
+     - *How `C` is written and marked.* `derive_colours` takes `&mut C`,
+       reads `Changed<C>` and marks `C`. The image tint writes through
+       `ImageRedraw`, past `ImageNode`'s change detection, and marks
+       `ImageNodeSize`; a `TextBackgroundColor` needs its text's
+       `TextColor` marked for Bevy 0.20 to draw it again (as
+       `anim/colours.rs` does). The tint's paint type is not decided
+       yet (settled under "The rule"), and the shape of that hook (a
+       `QueryData` for the used value, with its own write, mark and
+       last-change tick) follows from it, so it is added with the tint,
+       not guessed now. It is local to `derive_colours` and the removal
+       observer: no other code changes with it. The write check,
+       `Drawn::written`, already takes the tick and not the component,
+       so an `ImageRedraw` writer passes it `ImageNode`'s tick, which
+       its own writes never move.
+     - *A cover per node.* `Derived::cover` is given the node's covered
+       marker, so a cover that varies by node (a selection's or an
+       error's outline) can read it there. No slice needs one.
+     - *Bare components.* `derived!` writes a bare component's
+       `Derived`, so each of the 12 is one name in its list.
 5. **The records.**
    - What it delivers: `hold-back-what-others-write` is marked
      superseded in its colour and outline parts, and the phases ADR's
@@ -831,6 +983,32 @@ which is the new types and systems, not a component per node.
 - `easing/neon/100`, where each frame now writes the paint and the
   derived colour, is +2.1%. `screen_appears/*`, `palette_swaps/*` and
   `popup_spawns/neon` did not move.
+
+**Slice 2's run** (base 76dd655 against its head dd074f2, same method)
+settled nothing: the machine was shared with other builds and
+benchmarks (load 4 to 49), and base alone moved by up to 2x between
+rounds. Where base and head both ran quiet they agreed
+(`screen_appears/neon` 257.9 and 256.8 µs, `idle/pastel/1000` 681 and
+684 µs), and `just bench-memory` was the same within 4 allocations and
+16 KiB. The numbers are left to the validator's run.
+
+**Slice 2's validation run**, base 3ba6b3e (`origin/main`) against the
+reviewed head (efeb690), four benchmarks the slice's paths touch, two
+alternating rounds from separate builds, binaries checked to differ
+(shasum `aff9a78` against `cfbdba4`), started with no `rustc` running
+(load falling from 24 to 7; Godot and a browser running). Criterion
+medians in µs, least of two; every pair of rounds agreed within 1.5%:
+
+| Bench | Base | Head | Change | Base rounds | Head rounds |
+|---|---|---|---|---|---|
+| `idle/neon/1000` | 566.5 | 555.3 | -2.0% | 569.6, 566.5 | 556.4, 555.3 |
+| `fading/neon/100` | 111.7 | 112.2 | +0.4% | 112.7, 111.7 | 112.2, 112.3 |
+| `screen_appears/neon` | 268.2 | 270.1 | +0.7% | 268.2, 271.1 | 270.1, 270.5 |
+| `palette_swaps/neon` | 25.2 | 25.7 | +2.0% | 25.5, 25.2 | 25.7, 25.8 |
+
+Nothing moved by more than 2%, so nothing was profiled. The fade,
+which now asks `used::Owner` for each node's background and outline
+in place of two `Has` checks, costs what it did.
 
 ## Consequences
 

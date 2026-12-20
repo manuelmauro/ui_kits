@@ -13,12 +13,10 @@ use bevy::{
 };
 
 use crate::{
-    hold::{Gone, Held, Kind, Record, Thing},
-    paint::{
-        Paint,
-        sealed::{Colours, dim},
-    },
+    hold::{Gone, Kind, Record, Thing},
+    paint::sealed::{Colours, dim},
     redraw::{ImageRedraw, ImageRedrawItem},
+    used::Owner,
 };
 
 /// Each colour a node under a fade draws, as it would be without the fade,
@@ -69,24 +67,6 @@ impl ColourTracks {
         self.ours = now;
     }
 
-    /// Sees the fade's own dimming through in `outline`, a write to the
-    /// node's outline recorded as it was found, which the fade may have
-    /// dimmed: a colour as the fade left the outline is the one it dims
-    /// from, as the fade itself takes a colour found so ([`Shape::Fixed`]).
-    /// A ring's field written under a fade is so recorded with the ring's
-    /// own colour, not with the fade's dimming of it.
-    pub(super) fn see_through(&self, outline: &mut Outline) {
-        let track = self
-            .tracks
-            .iter()
-            .find(|t| (t.component, t.slot) == (OUTLINE, 0));
-        if let Some(track) = track
-            && dim(track.base, self.left) == outline.color
-        {
-            outline.color = track.base;
-        }
-    }
-
     /// Puts each of the node's colours back as it would be without the
     /// fade, at the tick `now`, but for those written since the fade last
     /// painted them.
@@ -103,10 +83,9 @@ impl ColourTracks {
 }
 
 /// The colours of every node, to put them back from a command
-/// ([`ColourTracks::put_back`]), where no system's query reaches them;
-/// and a ring's outline held at the ring, which they are put back through.
+/// ([`ColourTracks::put_back`]), where no system's query reaches them.
 #[derive(Resource)]
-struct Painting(QueryState<(Painted, Option<&'static mut Held<Outline>>)>);
+struct Painting(QueryState<Painted>);
 
 impl FromWorld for Painting {
     fn from_world(world: &mut World) -> Self {
@@ -141,32 +120,15 @@ impl Kind for ColourTracks {
     }
 
     /// Puts the colours back as the last fade lets go, as
-    /// [`super::fade`] paints them: a ring's through its hold, which sees
-    /// the ring's write made since, and takes the colours put back for
-    /// the kit's own.
+    /// [`super::fade`] paints them.
     fn put_back(self, node: &mut EntityWorldMut) -> Result<(), Gone> {
         let entity = node.id();
         node.world_scope(|world| {
             let now = world.change_tick();
             world.resource_scope(|world, mut painting: Mut<Painting>| {
-                let Ok((mut painted, ring)) = painting.0.get_mut(world, entity) else {
-                    return;
-                };
-                let Some(mut ring) = ring else {
+                if let Ok(mut painted) = painting.0.get_mut(world, entity) {
                     self.put_back_now(&mut painted, now);
-                    return;
-                };
-                // No one reads a record's change: only the outline's is marked.
-                ring.bypass_change_detection().write_over(
-                    &mut painted,
-                    PaintedItem::outline,
-                    |painted, written| {
-                        if let Some(written) = written {
-                            self.see_through(written);
-                        }
-                        self.put_back_now(painted, now);
-                    },
-                );
+                }
             });
         });
         Ok(())
@@ -232,10 +194,9 @@ fn changed_since<T: Component>(node: &EntityWorldMut, ours: Tick, now: Tick) -> 
 }
 
 /// The numbers of the components [`Painted`] goes over that are a colour
-/// and nothing else ([`Shape::Colour`]), and of the outline.
+/// and nothing else ([`Shape::Colour`]).
 const BACKGROUND: u8 = 1;
 const OUTER: u8 = 2;
-const OUTLINE: u8 = 4;
 const TEXT: u8 = 9;
 const TEXT_BACKGROUND: u8 = 11;
 const STRIKETHROUGH: u8 = 12;
@@ -546,10 +507,13 @@ pub(crate) struct Painted {
     background: Option<&'static mut BackgroundColor>,
     /// Whether the kit draws the background, from its paint: the fade
     /// leaves it out (see [`crate::used`]).
-    kit_draws_background: Has<Paint<BackgroundColor>>,
+    background_owner: Owner<BackgroundColor>,
     outer: Option<&'static mut OuterColor>,
     border: Option<&'static mut BorderColor>,
     outline: Option<&'static mut Outline>,
+    /// Whether the kit draws the outline, from its paint or the ring, or
+    /// on an indicator with neither: the fade leaves it out too.
+    outline_owner: Owner<Outline>,
     background_gradient: Option<&'static mut BackgroundGradient>,
     border_gradient: Option<&'static mut BorderGradient>,
     shadow: Option<&'static mut BoxShadow>,
@@ -574,21 +538,18 @@ fn unpainted<'a, 'w, T>(
 }
 
 impl PaintedItem<'_, '_> {
-    /// The node's outline, if it has one.
-    pub(super) fn outline(&mut self) -> Option<Mut<'_, Outline>> {
-        self.outline.as_mut().map(Mut::reborrow)
-    }
-
     /// Goes over each component, always in this order, which numbers them.
     #[inline(always)]
     fn paint(&mut self, brush: &mut Brush) {
-        brush.component(unpainted(&mut self.background, self.kit_draws_background));
+        brush.component(unpainted(
+            &mut self.background,
+            self.background_owner.owned(),
+        ));
         debug_assert_eq!(brush.component, BACKGROUND, "the background's number");
         brush.component(self.outer.as_mut());
         debug_assert_eq!(brush.component, OUTER, "the outer colour's number");
         brush.component(self.border.as_mut());
-        brush.component(self.outline.as_mut());
-        debug_assert_eq!(brush.component, OUTLINE, "the outline's number");
+        brush.component(unpainted(&mut self.outline, self.outline_owner.owned()));
         brush.component(self.background_gradient.as_mut());
         brush.component(self.border_gradient.as_mut());
         brush.component(self.shadow.as_mut());

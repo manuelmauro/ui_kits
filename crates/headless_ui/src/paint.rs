@@ -174,13 +174,22 @@ pub(crate) fn paint_newcomers(
 /// - **Write the paint, not `C`.** A write to `C` on a painted node is
 ///   undone: one made in the same frame before `FinalPaint` (by a system
 ///   ordered before it, in `Last`) is never drawn; one made after it is
-///   drawn for that frame and undone in the next. A debug build warns of
-///   the first such write on each node while it has its paint. A `C` the
-///   node had before its paint came, or given along with it, is the
-///   paint's to draw over, and nothing is said of it.
+///   drawn for that frame and undone in the next. So is taking `C` away:
+///   it is given back, drawn. A debug build warns of the first such write
+///   on each node while it has its paint. A `C` the node had before its
+///   paint came, or given along with it, is the paint's to draw over, and
+///   nothing is said of it.
 /// - **Taking the paint away** leaves the node its paint's colours,
 ///   undimmed, as colours of its own from then on: under a fade, the fade
 ///   dims them from there, and puts them back in full.
+/// - **An outline** (`Paint<Outline>`) is laid out from its paint's width
+///   and offset in [`UiPhase::BeforeLayout`](crate::schedule::UiPhase::BeforeLayout),
+///   so a paint written before layout is laid out in its frame, and its
+///   colour is drawn in `FinalPaint`, as every colour is. On a focus
+///   indicator the kit draws the outline painted or not: the ring covers
+///   the paint while it shows, an indicator with neither has no outline,
+///   and taking its paint away leaves it the ring, or none (see
+///   [`FocusIndicator`](crate::focus::FocusIndicator)).
 ///
 /// The components a node can be painted in are the implementors of
 /// [`Paintable`]; the fade dims every other as it finds it, as it does a

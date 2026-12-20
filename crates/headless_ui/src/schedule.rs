@@ -7,9 +7,9 @@
 //!
 //! - nothing layout or visibility propagation reads is written after
 //!   [`UiPhase::FocusRings`], except past change detection, as
-//!   [`ImageRedraw`](crate::redraw::ImageRedraw) does, or to hold back
-//!   what others wrote in [`UiPhase::BeforeLayout`]; after layout, write
-//!   only what is drawn or read by the accessibility tree;
+//!   [`ImageRedraw`](crate::redraw::ImageRedraw) does, or to derive the
+//!   outline in [`UiPhase::BeforeLayout`]; after layout, write only what
+//!   is drawn or read by the accessibility tree;
 //! - a pass that needs the last word goes at a schedule boundary;
 //! - each field has one owner, which writes it only on a real change;
 //! - invariants are kept in structure (relationships, required components,
@@ -24,9 +24,9 @@
 //! [`UiPhase::Looks`]. One that spawns, despawns or moves a kit's widgets
 //! or their parts in `PostUpdate` (a carousel's pages, a skinned widget)
 //! goes before [`UiPhase::Structure`], where the kits take up the tree.
-//! One that writes what layout reads in `PostUpdate`, a widget's
-//! `Outline` among it, goes before Bevy's layout (`UiSystems::Layout`), as
-//! Bevy has it. One that colours nodes in `Last`
+//! One that writes what layout reads in `PostUpdate`, a node's
+//! `Paint<Outline>` among it, goes before Bevy's layout
+//! (`UiSystems::Layout`), as Bevy has it. One that colours nodes in `Last`
 //! goes before [`UiPhase::FinalPaint`]. A system ordered against none of them may run
 //! on either side of any phase of its schedule, from frame to frame.
 
@@ -104,8 +104,8 @@ pub enum UiPhase {
     /// In `PostUpdate`, in Bevy's [`UiSystems::Layout`] just before layout
     /// reads the nodes (`ui_layout_system`), so after every system ordered
     /// before layout: the last word over what layout reads that the kit
-    /// holds at a value. The game's writes to a focus ring's outline are
-    /// held back, and the rings restyled.
+    /// derives. Outlines are laid out from their paint or their focus
+    /// ring, over anyone else's write to them.
     BeforeLayout,
     /// In `PostUpdate`, after layout and what Bevy works out from it
     /// (`UiSystems::PostLayout`: clipping, text, the accessibility nodes'
@@ -118,12 +118,11 @@ pub enum UiPhase {
     /// under a fade, or on a carousel page off the keys) that someone
     /// showed is hidden again.
     AfterLayout,
-    /// In `Last`: the focus rings held back from the game's writes made
-    /// after layout; painted nodes drawn in their
-    /// [`Paint`](crate::paint::Paint), dimmed under a fade, over anyone
-    /// else's write to what the kit draws; and the fades, which hold back
-    /// a node's `Pickable` and its focus ring's `Outline`, dim its colours
-    /// and put back what no fade covers any more, after everything
+    /// In `Last`: painted nodes drawn in their
+    /// [`Paint`](crate::paint::Paint), and focus rings in the ring's, dimmed
+    /// under a fade, over anyone else's write to what the kit draws; and
+    /// the fades, which hold back a node's `Pickable`, dim its other
+    /// colours and put back what no fade covers any more, after everything
     /// `Update` and `PostUpdate` spawn, move or colour: what a fade dims
     /// is dimmed in the frame
     /// that draws it, however late in it a node came under the fade or was

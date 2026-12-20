@@ -22,6 +22,10 @@ one as its migration slices land: `BeforeLayout` derives the outline, and
 `FinalPaint` every colour, instead of holding them back. Slice 1 has
 landed: `FinalPaint` draws a node's `BackgroundColor` from its
 `Paint<BackgroundColor>` (`used::derive_colours`, before the fades).
+Slice 2 has landed: `BeforeLayout` lays out the outline of every
+painted node and focus indicator from its paint or its ring
+(`used::derive_outlines`), and `FinalPaint` draws its colour; nothing
+holds the outline back any more.
 
 ## Context
 
@@ -94,18 +98,18 @@ The phases, in the order they run:
 | `Behaviour` | `Update` | what widgets do: popups open and close, carousels move, scrolls fling, fades tick, labels and displays show their values |
 | `Looks` | `Update`, the kits' last | how widgets show what they now are: skins ease, content is painted, the palette's shared parts are lit, controls are named to screen readers |
 | `Structure` | `PostUpdate`, before `UiSystems::Prepare`, `UiSystems::Stack` and `VisibilityPropagate` | the tree and layout inputs: nodes spawned, despawned or reparented, skins dressed, pages and popups placed, the text scale and safe area applied |
-| `FocusRings` | `PostUpdate`, after `MenuFocusSystem`, before `InputFocusSystems::FocusChangeEvents` and `UiSystems::Layout` | focus that can't stay (under a fade, on a page off the keys) is let go, then focus rings are drawn |
-| `BeforeLayout` | `PostUpdate`, in `UiSystems::Layout`, before `ui_layout_system` | the last word over what layout reads that the kit holds at a value: a game's writes to a focus ring's outline are held back, and the rings restyled |
+| `FocusRings` | `PostUpdate`, after `MenuFocusSystem`, before `InputFocusSystems::FocusChangeEvents` and `UiSystems::Layout` | focus that can't stay (under a fade, on a page off the keys) is let go, then each indicator whose ring shows is marked (`focus::Ringed`) |
+| `BeforeLayout` | `PostUpdate`, in `UiSystems::Layout`, before `ui_layout_system` | the last word over what layout reads that the kit derives: outlines laid out from their paint or their focus ring, over anyone else's write |
 | *Layout* | Bevy's `ui_layout_system`, in `UiSystems::Layout` | |
 | `AfterLayout` | `PostUpdate`, after `UiSystems::Layout` and `UiSystems::PostLayout`, before `AccessibilitySystems::Update` | writes only for drawing or the accessibility tree, past layout's change detection: pattern layers cut and fitted to their laid-out nodes, a node held hidden from screen readers (`a11y::hide_again`) hidden again |
-| `FinalPaint` | `Last` | focus rings held back from writes made after layout, painted backgrounds drawn from their paint, and the fades: what a frame draws under a fade is dimmed, however late it came |
+| `FinalPaint` | `Last` | painted backgrounds and outlines, and focus rings, drawn from their paint or ring, and the fades: what a frame draws under a fade is dimmed, however late it came |
 | *Extraction* | Bevy's render extraction | |
 
 The rules every phase keeps:
 
 - Nothing layout or visibility propagation reads is written after
   `FocusRings`, except past change detection (as `ImageRedraw` does),
-  or to hold back what others wrote, in `BeforeLayout`.
+  or to derive the outline, in `BeforeLayout`.
   After layout, write only what is drawn or read by the accessibility
   tree.
 - Order phases, not pairs of systems.
@@ -130,8 +134,9 @@ The rules every phase keeps:
   their parts in `PostUpdate` (a carousel's pages, a skinned widget) goes
   before `Structure`, where the kits take up the tree: a page spawned
   after it is given its shield, and a skin dressed, a frame late. One
-  that writes what layout reads in `PostUpdate`, a widget's `Outline`
-  among it, goes before `UiSystems::Layout`, as Bevy has it. One that colours nodes in `Last` goes before `FinalPaint`.
+  that writes what layout reads in `PostUpdate`, a node's
+  `Paint<Outline>` among it, goes before `UiSystems::Layout`, as Bevy
+  has it. One that colours nodes in `Last` goes before `FinalPaint`.
 
 Five phases were added to the design first agreed (Input, State,
 Behaviour, Looks, Structure, Placement, the fades), and three systems
@@ -194,7 +199,11 @@ fit:
   Inside the set, before `ui_layout_system`, every system ordered before
   layout has run, as Bevy has it for anything layout reads, and nothing
   else writes the outline before layout does. It is a phase of its own,
-  so that the hold, too, is in exactly one.
+  so that the hold, too, is in exactly one. Since slice 2 of
+  `the-kit-owns-the-used-layer`, the kit derives the outline there from
+  its paint or its ring instead of holding the game's back; it sits
+  there for the same reason, and a game's write to an outline the kit
+  draws is undone there before it is laid out.
 - **`Structure` before `UiSystems::Stack`.** Bevy builds its UI stack,
   the order picking and drawing go by, in a set it orders against none
   of its others, so it may run before `Structure`, and leave out what
