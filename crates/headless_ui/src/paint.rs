@@ -493,7 +493,7 @@ mod tests {
     use crate::{
         anim::{AfterFade, FadeOut},
         schedule::UiPhase,
-        used::tests::Warnings,
+        used::tests::{BLUE, GREEN, RED, Warnings, faded, glyphs},
     };
 
     /// The ink the widgets of [`look`] paint with.
@@ -523,18 +523,11 @@ mod tests {
         }
     }
 
-    const RED: Color = Color::srgba(0.9, 0.1, 0.2, 0.8);
-    const GREEN: Color = Color::srgba(0.1, 0.7, 0.3, 0.6);
-    const BLUE: Color = Color::srgba(0.2, 0.3, 0.9, 0.9);
     const GOLD: Color = Color::srgba(0.9, 0.8, 0.1, 0.7);
     const VIOLET: Color = Color::srgba(0.6, 0.2, 0.9, 0.5);
 
     fn paint_of(app: &App, text: Entity) -> Option<Color> {
         app.world().get::<Paint<TextColor>>(text).map(|p| p.0.0)
-    }
-
-    fn glyphs(app: &App, text: Entity) -> Color {
-        app.world().get::<TextColor>(text).unwrap().0
     }
 
     /// A widget with a raw text, a text with a paint of its own, and a box
@@ -644,7 +637,7 @@ mod tests {
         app.insert_resource(Look(ink(RED)));
         assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
         let left = glyphs_of_root(&app, s.root);
-        let faded = |c: Color| c.with_alpha(c.alpha() * left);
+        let faded = |c: Color| faded(c, left);
         for text in [s.raw, s.painted] {
             assert_eq!(glyphs(&app, text), faded(RED), "dimmed once");
         }
@@ -693,7 +686,7 @@ mod tests {
         }
         assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
         let left = glyphs_of_root(&app, s.root);
-        let faded = |c: Color| c.with_alpha(c.alpha() * left);
+        let faded = |c: Color| faded(c, left);
         assert_eq!(paint_of(&app, s.raw), None, "no paint left");
         assert_eq!(glyphs(&app, s.raw), faded(GOLD), "the ink, dimmed once");
         assert_eq!(glyphs(&app, s.painted), faded(RED), "its own paint");

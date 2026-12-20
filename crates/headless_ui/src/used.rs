@@ -721,9 +721,9 @@ pub(crate) mod tests {
 
     /// Colours unalike in hue and alpha, so that one dimmed by another's
     /// share, or dimmed twice, shows.
-    const RED: Color = Color::srgba(0.9, 0.1, 0.2, 0.8);
-    const GREEN: Color = Color::srgba(0.1, 0.7, 0.3, 0.6);
-    const BLUE: Color = Color::srgba(0.2, 0.3, 0.9, 0.9);
+    pub(crate) const RED: Color = Color::srgba(0.9, 0.1, 0.2, 0.8);
+    pub(crate) const GREEN: Color = Color::srgba(0.1, 0.7, 0.3, 0.6);
+    pub(crate) const BLUE: Color = Color::srgba(0.2, 0.3, 0.9, 0.9);
 
     fn app() -> App {
         let mut app = App::new();
@@ -745,7 +745,7 @@ pub(crate) mod tests {
     }
 
     /// `colour` with `left` of its alpha.
-    fn faded(colour: Color, left: f32) -> Color {
+    pub(crate) fn faded(colour: Color, left: f32) -> Color {
         colour.with_alpha(colour.alpha() * left)
     }
 
@@ -1827,7 +1827,7 @@ pub(crate) mod tests {
     }
 
     /// The colour `entity`'s glyphs are drawn in.
-    fn glyphs(app: &App, entity: Entity) -> Color {
+    pub(crate) fn glyphs(app: &App, entity: Entity) -> Color {
         app.world().get::<TextColor>(entity).unwrap().0
     }
 
