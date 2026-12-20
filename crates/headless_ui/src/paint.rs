@@ -66,16 +66,21 @@ pub struct InkMark;
 
 type PaintStop = Or<(With<ContentInk>, With<OwnTextColor>)>;
 
-/// Paints the content of widgets.
+/// Paints the content of widgets: a text's [`Paint<TextColor>`], which
+/// the kit draws, given to a text that has none (a command, so it lands
+/// in the frame's [`UiPhase::FinalPaint`](crate::schedule::UiPhase::FinalPaint),
+/// before the text is drawn); an icon's tint and a mark's border, as
+/// Bevy's components.
 #[derive(SystemParam)]
 pub struct ContentPainter<'w, 's> {
     children: Query<'w, 's, &'static Children>,
-    colors: Query<'w, 's, &'static mut TextColor>,
+    texts: Query<'w, 's, (Entity, Option<&'static mut Paint<TextColor>>), With<TextColor>>,
     icons: Query<'w, 's, ImageRedraw, With<InkIcon>>,
     marks: Query<'w, 's, &'static mut BorderColor, (With<InkMark>, Without<ContentInk>)>,
     /// Where painting stops: nested widgets paint their own content.
     stops: Query<'w, 's, (), PaintStop>,
     stack: Local<'s, Vec<Entity>>,
+    commands: Commands<'w, 's>,
 }
 
 impl ContentPainter<'_, '_> {
@@ -102,8 +107,14 @@ impl ContentPainter<'_, '_> {
             if self.stops.contains(entity) {
                 continue;
             }
-            if let Ok(mut text) = self.colors.get_mut(entity) {
-                text.0 = ink.text;
+            match self.texts.get_mut(entity) {
+                Ok((_, Some(mut paint))) => paint.0.0 = ink.text,
+                Ok((text, None)) => {
+                    self.commands
+                        .entity(text)
+                        .try_insert(Paint(TextColor(ink.text)));
+                }
+                Err(_) => {}
             }
             if let Ok(mut icon) = self.icons.get_mut(entity) {
                 icon.tint(ink.text);
@@ -364,5 +375,142 @@ pub(crate) mod sealed {
         fn each(&mut self, paint: Option<&Self>, draw: impl FnMut(&mut Color, Option<Color>)) {
             each_stop(&mut self.0, paint.map(|p| &p.0[..]), draw);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        anim::{AfterFade, FadeOut},
+        schedule::UiPhase,
+        used::tests::Warnings,
+    };
+
+    /// The ink the widgets of [`look`] paint with.
+    #[derive(Resource)]
+    struct Look(Ink);
+
+    /// A kit's look, at its plainest: as the [`Look`] changes, each widget
+    /// takes it as its ink and paints its content with it.
+    fn look(
+        look: Res<Look>,
+        mut widgets: Query<(Entity, &mut ContentInk)>,
+        mut painter: ContentPainter,
+    ) {
+        if !look.is_changed() {
+            return;
+        }
+        for (widget, mut ink) in &mut widgets {
+            ink.0 = Some(look.0);
+            painter.paint(widget, look.0);
+        }
+    }
+
+    fn ink(text: Color) -> Ink {
+        Ink {
+            text,
+            mark: Color::BLACK,
+        }
+    }
+
+    const RED: Color = Color::srgba(0.9, 0.1, 0.2, 0.8);
+    const GREEN: Color = Color::srgba(0.1, 0.7, 0.3, 0.6);
+    const BLUE: Color = Color::srgba(0.2, 0.3, 0.9, 0.9);
+    const GOLD: Color = Color::srgba(0.9, 0.8, 0.1, 0.7);
+    const VIOLET: Color = Color::srgba(0.6, 0.2, 0.9, 0.5);
+
+    fn paint_of(app: &App, text: Entity) -> Option<Color> {
+        app.world().get::<Paint<TextColor>>(text).map(|p| p.0.0)
+    }
+
+    fn glyphs(app: &App, text: Entity) -> Color {
+        app.world().get::<TextColor>(text).unwrap().0
+    }
+
+    /// A widget's ink is the paint of the text under it, which the kit
+    /// draws: a raw text is given the paint, and a painted one has its
+    /// paint written over (a game's paint there is not its to write),
+    /// as the ink changes and under a fade, dimmed by it; text under
+    /// `OwnTextColor` keeps what it has, a paint of its own or a raw
+    /// colour, which is given no paint. The kit's writes warn of nothing.
+    ///
+    /// Wrong answers: the painter writing the used `TextColor`, which the
+    /// derivation undoes on a painted text and warns of (ruled out by the
+    /// paint drawn, and no warning); only texts that have a paint painted
+    /// (ruled out by the raw one given it); `OwnTextColor` stopping the
+    /// colour but not the paint (ruled out by the raw text under it with
+    /// none); and the fade dimming the ink twice (ruled out by the share
+    /// of the white widget's alpha, exactly).
+    #[test]
+    fn a_widgets_ink_paints_its_text_unless_it_keeps_its_own() {
+        let mut app = ui_testkit::layout_app(400, 800, crate::HeadlessUiPlugin);
+        app.add_systems(Update, look.in_set(UiPhase::Looks));
+        let warnings = Warnings::listen(&mut app);
+        let world = app.world_mut();
+        let widget = world
+            .spawn((
+                Node::default(),
+                BackgroundColor(Color::WHITE),
+                ContentInk::default(),
+            ))
+            .id();
+        let raw = world
+            .spawn((Text::new("raw"), TextColor(Color::WHITE), ChildOf(widget)))
+            .id();
+        let painted = world
+            .spawn((Text::new("painted"), Paint(TextColor(RED)), ChildOf(widget)))
+            .id();
+        let own = world
+            .spawn((Node::default(), OwnTextColor, ChildOf(widget)))
+            .id();
+        let own_painted = world
+            .spawn((Text::new("own"), Paint(TextColor(GREEN)), ChildOf(own)))
+            .id();
+        let own_raw = world
+            .spawn((Text::new("own raw"), TextColor(BLUE), ChildOf(own)))
+            .id();
+        app.insert_resource(Look(ink(GOLD)));
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        for text in [raw, painted] {
+            assert_eq!(paint_of(&app, text), Some(GOLD), "painted");
+            assert_eq!(glyphs(&app, text), GOLD, "drawn");
+        }
+        assert_eq!(paint_of(&app, own_painted), Some(GREEN), "its own");
+        assert_eq!(glyphs(&app, own_painted), GREEN);
+        assert_eq!(paint_of(&app, own_raw), None, "no paint");
+        assert_eq!(glyphs(&app, own_raw), BLUE);
+
+        app.insert_resource(Look(ink(VIOLET)));
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        for text in [raw, painted] {
+            assert_eq!(glyphs(&app, text), VIOLET, "the new ink");
+        }
+
+        app.world_mut()
+            .entity_mut(widget)
+            .insert(FadeOut::new(1.0, AfterFade::Stay));
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_millis(100),
+        ));
+        for _ in 0..3 {
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        }
+        app.insert_resource(Look(ink(RED)));
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        let left = app
+            .world()
+            .get::<BackgroundColor>(widget)
+            .unwrap()
+            .0
+            .alpha();
+        assert!(0.0 < left && left < 1.0, "fading: {left}");
+        let faded = |c: Color| c.with_alpha(c.alpha() * left);
+        for text in [raw, painted] {
+            assert_eq!(paint_of(&app, text), Some(RED));
+            assert_eq!(glyphs(&app, text), faded(RED), "dimmed once");
+        }
+        assert_eq!(glyphs(&app, own_painted), faded(GREEN), "its own, dimmed");
+        assert_eq!(glyphs(&app, own_raw), faded(BLUE), "raw, dimmed");
     }
 }
