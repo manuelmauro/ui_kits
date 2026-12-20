@@ -992,6 +992,24 @@ rounds. Where base and head both ran quiet they agreed
 684 µs), and `just bench-memory` was the same within 4 allocations and
 16 KiB. The numbers are left to the validator's run.
 
+**Slice 2's validation run**, base 3ba6b3e (`origin/main`) against the
+reviewed head (efeb690), four benchmarks the slice's paths touch, two
+alternating rounds from separate builds, binaries checked to differ
+(shasum `aff9a78` against `cfbdba4`), started with no `rustc` running
+(load falling from 24 to 7; Godot and a browser running). Criterion
+medians in µs, least of two; every pair of rounds agreed within 1.5%:
+
+| Bench | Base | Head | Change | Base rounds | Head rounds |
+|---|---|---|---|---|---|
+| `idle/neon/1000` | 566.5 | 555.3 | -2.0% | 569.6, 566.5 | 556.4, 555.3 |
+| `fading/neon/100` | 111.7 | 112.2 | +0.4% | 112.7, 111.7 | 112.2, 112.3 |
+| `screen_appears/neon` | 268.2 | 270.1 | +0.7% | 268.2, 271.1 | 270.1, 270.5 |
+| `palette_swaps/neon` | 25.2 | 25.7 | +2.0% | 25.5, 25.2 | 25.7, 25.8 |
+
+Nothing moved by more than 2%, so nothing was profiled. The fade,
+which now asks `used::Owner` for each node's background and outline
+in place of two `Has` checks, costs what it did.
+
 ## Consequences
 
 - **Copies, moves, despawns and filtered clones of coloured nodes
