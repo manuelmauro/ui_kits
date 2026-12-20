@@ -409,6 +409,37 @@ fn a_meter_fills_to_its_value_and_follows_it() {
     );
 }
 
+/// A meter's value changing while it shows one leaves its text's paint,
+/// whose colour doesn't change, unmarked: the kit writes only on a real
+/// change, so the paint is not drawn again.
+///
+/// Wrong answer: the paint assigned on every value change (ruled out by
+/// its change tick, the same after 0.4 becomes 0.5, beside the readout's
+/// text, which changes).
+#[test]
+fn a_meter_marks_its_texts_paint_only_as_its_colour_changes() {
+    let mut app = app();
+    app.world_mut().commands().spawn_scene(bsn! {
+        @NeonMeter { @label: "POSITION", value: { Some(0.4) } }
+    });
+    app.update();
+    let readout = find::<MeterReadout>(&mut app);
+    let meter = find::<NeonMeter>(&mut app);
+    let ticks = |app: &App| {
+        let readout = app.world().entity(readout);
+        let paint = readout.get_ref::<Paint<TextColor>>().unwrap();
+        let text = readout.get_ref::<Text>().unwrap();
+        (paint.last_changed(), text.last_changed())
+    };
+    let (paint, text) = ticks(&app);
+    app.world_mut().get_mut::<NeonMeter>(meter).unwrap().value = Some(0.5);
+    app.update();
+    assert_eq!(app.world().get::<Text>(readout).unwrap().0, "50%");
+    let (paint_after, text_after) = ticks(&app);
+    assert_ne!(text_after, text, "the readout written");
+    assert_eq!(paint_after, paint, "the paint left as it was");
+}
+
 /// The pages a pager turned to, in order.
 #[derive(Resource, Default)]
 struct Turned(Vec<usize>);

@@ -122,7 +122,7 @@ pub(super) fn update_meters(
                 bar.value = meter.shown().unwrap_or(0.0);
             }
             if let Ok((mut paint, text, is_readout)) = texts.get_mut(part) {
-                paint.0.0 = color;
+                paint.set_if_neq(Paint(TextColor(color)));
                 if is_readout && let Some(mut text) = text {
                     text.0 = meter.readout();
                 }
