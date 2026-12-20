@@ -243,7 +243,10 @@ in `Looks`, after every label `Behaviour` writes), `CarouselSystems` and
 `DropdownLabelling` (`Parts`). This replaces the sets that *Kits share a
 headless core* names for its look seam: the seam is now `VisualStates` and
 `Looks`. Startup systems that make assets (pastel's tiles and swashes) are
-not part of a frame and are in no phase.
+not part of a frame and are in no phase. Nor is `age_requests`, in `First`
+before Bevy's message update and ahead of every phase, which moves the
+frames' requests on as that update does (see *Animations ask for the
+frames they move in*).
 
 ## Consequences
 
