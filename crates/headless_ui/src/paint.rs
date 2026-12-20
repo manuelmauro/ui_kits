@@ -108,7 +108,9 @@ impl ContentPainter<'_, '_> {
                 continue;
             }
             match self.texts.get_mut(entity) {
-                Ok((_, Some(mut paint))) => paint.0.0 = ink.text,
+                Ok((_, Some(mut paint))) => {
+                    paint.set_if_neq(Paint(TextColor(ink.text)));
+                }
                 Ok((text, None)) => {
                     self.commands
                         .entity(text)

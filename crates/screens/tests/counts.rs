@@ -229,7 +229,6 @@ fn a_press_repaints_only_its_button_from_the_frame_it_lands() {
         ("BoxShadow", 1),
         ("ContentInk", 1),
         ("SkinState", 1),
-        ("TextColor", 1),
         ("UiTransform", 1),
     ]);
     let paper = counts(&[
@@ -252,8 +251,14 @@ fn a_press_repaints_only_its_button_from_the_frame_it_lands() {
     let lifting = counts(&[("PickingInteraction", 1), ("VisualState", 1)]);
 
     // neon's skin paints its fill, which the kit draws: pastel's still
-    // writes it.
-    let painted = counts(&[("Paint<BackgroundColor>", 1)]);
+    // writes it. neon's label takes another ink as the button is pressed,
+    // as its paint, which the kit draws; pastel's keeps its ink, and
+    // nothing of it is written.
+    let painted = counts(&[
+        ("Paint<BackgroundColor>", 1),
+        ("Paint<TextColor>", 1),
+        ("TextColor", 1),
+    ]);
     for (name, mut app) in tea_parties(1200) {
         let inside = match name {
             "pastel" => sum(repaint.clone(), &paper),
