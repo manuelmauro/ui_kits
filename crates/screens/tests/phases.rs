@@ -9,6 +9,11 @@ use headless_ui::schedule::UiPhase;
 /// The crates whose systems must each be in one phase.
 const KITS: [&str; 3] = ["headless_ui::", "neon_ui::", "pastel_ui::"];
 
+/// The one kit system that runs in `First`, before Bevy's message update
+/// and in no phase: it moves the frames' requests on as Bevy's update
+/// does.
+const BEFORE_THE_FRAME: &str = "headless_ui::schedule::age_requests";
+
 /// Each system of the crates `kits` in `app`'s schedules that isn't in
 /// exactly one phase, and that one of its own schedule, with the phases
 /// it is in. (Bevy itself refuses a system in two phases of one schedule,
@@ -16,7 +21,8 @@ const KITS: [&str; 3] = ["headless_ui::", "neon_ui::", "pastel_ui::"];
 /// crate's path anywhere in it: one defined in a plugin's `build` is
 /// named after the plugin's impl, and a piped one after both halves.
 /// Startup isn't a frame: a kit makes its assets there (pastel's tiles and
-/// swashes), in no phase. Also the names of the crates' systems it looked
+/// swashes), in no phase. Nor is [`BEFORE_THE_FRAME`], which keeps Bevy's
+/// messages before Bevy's own message update, ahead of every phase. Also the names of the crates' systems it looked
 /// at.
 fn misfiled(mut app: App, kits: &[&str]) -> (Vec<String>, Vec<String>) {
     app.update();
@@ -42,7 +48,9 @@ fn misfiled(mut app: App, kits: &[&str]) -> (Vec<String>, Vec<String>) {
         let systems = schedule.systems().expect("the schedule has run");
         for (key, system) in systems {
             let name = system.name().to_string();
-            if !kits.iter().any(|kit| name.contains(kit)) {
+            if !kits.iter().any(|kit| name.contains(kit))
+                || (name == BEFORE_THE_FRAME && schedule.label() == First.intern())
+            {
                 continue;
             }
             let phases: Vec<UiPhase> = UiPhase::ALL

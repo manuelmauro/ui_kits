@@ -330,7 +330,6 @@ fn adopt_orphaned_popup(
 /// frame it would have been drawn clear. Asks for the next frame while a
 /// fade that can end is not over.
 fn tick_fades(
-    time: Res<Time>,
     mut roots: Query<(Entity, &FadeOut, &mut Fading)>,
     mut next: NextFrame,
     mut commands: Commands,
@@ -340,7 +339,7 @@ fn tick_fades(
         // A fade that is over leaves its clock alone, and so does an
         // endless one, which never gets anywhere.
         if fade.progress(fading.elapsed) < 1.0 && fade.seconds.is_finite() {
-            fading.elapsed += time.delta_secs();
+            fading.elapsed += next.step();
         }
         let over = fade.progress(fading.elapsed) >= 1.0;
         // An endless fade never gets anywhere, so it is on no way.

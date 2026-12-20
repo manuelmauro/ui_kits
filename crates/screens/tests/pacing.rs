@@ -402,3 +402,102 @@ fn endless_easing_lets_an_idle_app_sleep() {
         assert_eq!(state, Some(VisualState::Pressed), "{name}: held");
     }
 }
+
+/// Pauses the game's clock, `Time<Virtual>`, as a pause menu does.
+fn pause_game_time(app: &mut App) {
+    app.world_mut().resource_mut::<Time<Virtual>>().pause();
+}
+
+/// Whether Bevy's runner would run another frame for the requests `app`
+/// still keeps: it reads every one kept, not only the last frame's.
+fn requests_kept(app: &App) -> usize {
+    app.world()
+        .resource::<Messages<bevy::window::RequestRedraw>>()
+        .len()
+}
+
+/// With the game's clock paused, as under a pause menu, the kit's UI
+/// still moves, and an idle app draws each motion to its end and then
+/// sleeps: a press eased back, a fade, a carousel's spring and a pulled
+/// glow let go of. Bevy keeps no request past the frame after the last.
+///
+/// Wrong answers: motion stepped by the game's clock, which stands still:
+/// nothing moves, and each motion asks for every frame for as long as the
+/// pause lasts. And requests left to Bevy's message update, which waits
+/// on a fixed step that a paused clock never takes: the last request is
+/// kept, and Bevy's runner, which reads every one kept, runs frame after
+/// frame.
+#[test]
+fn an_idle_app_with_game_time_paused_draws_the_ui_to_rest() {
+    for (name, mut app) in tea_parties(900) {
+        let button = all::<With<Button>>(&mut app)[0];
+        let at = rect(&app, button).center();
+        touch(&mut app, TouchPhase::Started, at);
+        frames(&mut app, 3);
+        pause_game_time(&mut app);
+        touch(&mut app, TouchPhase::Ended, at);
+        left_alone(&mut app, &at_rest());
+        let state = app.world().get::<VisualState>(button).copied();
+        assert_eq!(state, Some(VisualState::Idle), "{name}: eased back");
+        assert_eq!(requests_kept(&app), 0, "{name}: after the press");
+
+        let root = one::<SafeAreaRoot>(&mut app);
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(0.5, AfterFade::Stay));
+        left_alone(&mut app, &at_rest());
+        assert_eq!(requests_kept(&app), 0, "{name}: after the fade");
+    }
+    for (name, mut app) in tea_parties(600) {
+        pause_game_time(&mut app);
+        let scroll = one::<Scroll>(&mut app);
+        let scroll = rect(&app, scroll);
+        let mut finger = Vec2::new(scroll.center().x, scroll.min.y + 40.0);
+        touch(&mut app, TouchPhase::Started, finger);
+        app.update();
+        for _ in 0..4 {
+            finger.y += 30.0;
+            touch(&mut app, TouchPhase::Moved, finger);
+            app.update();
+        }
+        touch(&mut app, TouchPhase::Ended, finger);
+        left_alone(&mut app, &at_rest());
+        assert!(all::<With<EdgeGlow>>(&mut app).is_empty(), "{name}: out");
+    }
+    let mut app = gallery();
+    pause_game_time(&mut app);
+    let carousel = one::<Carousel>(&mut app);
+    app.world_mut().get_mut::<Pager>(carousel).unwrap().page = 1;
+    left_alone(&mut app, &at_rest());
+    assert_eq!(app.world().get::<Carousel>(carousel).unwrap().pan(), 1.0);
+}
+
+/// With the game's clock paused, a flick still turns a carousel's page:
+/// how fast a finger moves is measured by the clock that runs.
+///
+/// Wrong answer: a swipe's speed timed by the game's clock, under which
+/// every move takes no time: no speed is measured, and a short flick,
+/// which turns the page with the clock running, springs back.
+#[test]
+fn a_flick_turns_a_carousel_with_game_time_paused() {
+    let flicked = |paused: bool| {
+        let mut app = gallery();
+        if paused {
+            pause_game_time(&mut app);
+        }
+        let carousel = one::<Carousel>(&mut app);
+        let mut finger = rect(&app, carousel).center();
+        touch(&mut app, TouchPhase::Started, finger);
+        app.update();
+        for _ in 0..3 {
+            finger.x -= 12.0;
+            touch(&mut app, TouchPhase::Moved, finger);
+            app.update();
+        }
+        touch(&mut app, TouchPhase::Ended, finger);
+        left_alone(&mut app, &at_rest());
+        app.world().get::<Pager>(carousel).unwrap().page
+    };
+    assert_eq!(flicked(false), 1, "a flick");
+    assert_eq!(flicked(true), 1, "paused");
+}

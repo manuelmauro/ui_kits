@@ -154,15 +154,14 @@ type SkinQuery<'w> = (
 /// glow and gradient as Bevy's components. Asks for the next frame while a
 /// widget is still easing.
 pub(super) fn animate_skins(
-    time: Res<Time>,
     mut widgets: Query<SkinQuery>,
     mut painter: ContentPainter,
     (palette, easing): (Res<Palette>, Res<SkinEasing>),
     mut next: NextFrame,
     mut commands: Commands,
 ) {
-    let t = SkinEasing::step(easing.rate, time.delta_secs());
-    let glow_t = SkinEasing::step(easing.glow_rate, time.delta_secs());
+    let t = SkinEasing::step(easing.rate, next.step());
+    let glow_t = SkinEasing::step(easing.glow_rate, next.step());
     let ends = easing.ends();
     let mut moving = false;
     for item in &mut widgets {

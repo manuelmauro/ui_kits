@@ -210,15 +210,14 @@ type SkinQuery<'w> = (
 /// what is inside it to match. Asks for the next frame while a widget is
 /// still easing.
 pub(super) fn animate_skins(
-    time: Res<Time>,
     mut widgets: Query<SkinQuery>,
     // Disjoint from the icons the painter tints.
     mut layers: Layers,
     mut painter: ContentPainter,
     (palette, easing, mut next): (Res<Palette>, Res<SkinEasing>, NextFrame),
 ) {
-    let t = SkinEasing::step(easing.rate, time.delta_secs());
-    let motion_t = SkinEasing::step(easing.motion_rate, time.delta_secs());
+    let t = SkinEasing::step(easing.rate, next.step());
+    let motion_t = SkinEasing::step(easing.motion_rate, next.step());
     let ends = easing.ends();
     let mut moving = false;
     for item in &mut widgets {

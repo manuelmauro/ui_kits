@@ -36,6 +36,7 @@ use bevy::{
     a11y::AccessibilitySystems,
     camera::visibility::VisibilitySystems,
     ecs::{
+        message::{MessageRegistry, MessageUpdateSystems, ShouldUpdateMessages},
         schedule::{InternedScheduleLabel, ScheduleLabel},
         system::SystemParam,
     },
@@ -190,12 +191,24 @@ impl UiPhase {
 /// frame, in the phase it moves it in, and no later than
 /// [`UiPhase::FinalPaint`]: a request read after that (a game's pacing in
 /// `Last`) is there to read.
+///
+/// It is also the clock the animation moves by ([`NextFrame::step`]): the
+/// real one, `Time<Real>`. The kits' UI is not the game: it moves while a
+/// game pauses its own clock (`Time<Virtual>`) under a pause menu, or
+/// slows it.
 #[derive(SystemParam)]
 pub struct NextFrame<'w> {
+    time: Res<'w, Time<Real>>,
     redraw: MessageWriter<'w, RequestRedraw>,
 }
 
 impl NextFrame<'_> {
+    /// How long what the system moves moves on by in this frame, in
+    /// seconds: the time since the frame before, by the real clock.
+    pub fn step(&self) -> f32 {
+        self.time.delta_secs()
+    }
+
     /// Asks for the next frame if what the system moves is `moving`: still
     /// on its way after this frame. Ask once a frame, for all of it.
     pub fn ask_if(&mut self, moving: bool) {
@@ -216,6 +229,7 @@ impl Plugin for PhasesPlugin {
     fn build(&self, app: &mut App) {
         use UiPhase::*;
         app.add_message::<RequestRedraw>()
+            .add_systems(First, age_requests.before(MessageUpdateSystems))
             .configure_sets(
                 PreUpdate,
                 (
@@ -259,6 +273,23 @@ impl Plugin for PhasesPlugin {
                     .chain(),
             )
             .configure_sets(Last, FinalPaint);
+    }
+}
+
+/// Moves the [`RequestRedraw`]s on a frame in each frame Bevy doesn't, so
+/// a request is kept for the frame it is written in and the next, as Bevy
+/// keeps any message, and then dropped.
+///
+/// Bevy's runner (bevy_winit) reads, after each frame, every request still
+/// kept. Bevy moves messages on only in a frame after a fixed step
+/// (`TimePlugin` holds them until `FixedUpdate` has seen them), and a
+/// paused game clock (`Time<Virtual>`) takes no fixed step: the last
+/// request would be kept, and read again, for as long as the pause lasts,
+/// so the app would run frame after frame. This keeps it to one frame past
+/// the last request, whatever the game's clock does.
+fn age_requests(registry: Res<MessageRegistry>, mut requests: ResMut<Messages<RequestRedraw>>) {
+    if registry.should_update == ShouldUpdateMessages::Waiting {
+        requests.update();
     }
 }
 

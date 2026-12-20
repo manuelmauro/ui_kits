@@ -382,7 +382,6 @@ fn wheel_stops_fling(scroll: On<PointerScroll>, mut scrolls: Query<&mut ScrollDr
 /// there and lights that edge. Asks for the next frame while one is
 /// still flinging.
 fn fling(
-    time: Res<Time<Real>>,
     mut scrolls: Query<(
         &mut ScrollDrag,
         &mut ScrollPosition,
@@ -391,7 +390,7 @@ fn fling(
     )>,
     mut next: NextFrame,
 ) {
-    let seconds = time.delta_secs();
+    let seconds = next.step();
     let mut moving = false;
     for (mut state, mut position, mut overscroll, node) in &mut scrolls {
         if !state.flinging() {

@@ -240,7 +240,7 @@ impl EdgeGlow {
 /// area with nothing in it; and no glow out of an area. Asks for the next
 /// frame while a glow fades.
 fn glow_edges(
-    (time, mut next): (Res<Time>, NextFrame),
+    mut next: NextFrame,
     color: Res<OverscrollGlow>,
     mut areas: Query<(Entity, &mut Overscroll, Option<&Children>)>,
     mut glows: Query<(&EdgeGlow, &mut BackgroundGradient)>,
@@ -248,7 +248,7 @@ fn glow_edges(
     placed: Query<(Entity, Option<&ChildOf>), With<EdgeGlow>>,
     mut commands: Commands,
 ) {
-    let seconds = time.delta_secs();
+    let seconds = next.step();
     let mut moving = false;
     for (area, mut overscroll, children) in &mut areas {
         if overscroll.lighting() {

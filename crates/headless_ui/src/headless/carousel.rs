@@ -636,7 +636,7 @@ type Carousels<'w, 's> = Query<
 /// swipe drags sideways, springing to its page otherwise; and lights the
 /// edge a drag pulls it past. Asks for the next frame while a pan springs.
 fn move_carousels(
-    (time, reduced, mut next): (Res<Time>, Res<ReducedMotion>, NextFrame),
+    (reduced, mut next): (Res<ReducedMotion>, NextFrame),
     mut carousels: Carousels,
     mut areas: Query<(&PageSwipe, &mut Overscroll)>,
     (parents, children): (Query<&ChildOf>, Query<&Children>),
@@ -665,7 +665,7 @@ fn move_carousels(
             .and_then(|area| areas.get(area).ok())
             .and_then(|(swipe, _)| (swipe.sideways() == Some(true)).then(|| swipe.travelled().x));
         let mut moved = *carousel;
-        let past = moved.step(page as f32, dragged, width, time.delta_secs(), last as f32);
+        let past = moved.step(page as f32, dragged, width, next.step(), last as f32);
         // Under a finger it moves with the finger, which wakes the app.
         moving |= !moved.dragging() && !moved.settled();
         carousel.set_if_neq(moved);
