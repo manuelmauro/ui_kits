@@ -22,7 +22,8 @@
 //!   drag and wheel, flings, and lets controls in it activate on a tap.
 //! - [`overscroll`]: the edge glow of a scroll or swipe pulled past its end.
 //! - [`anim`]: [`FadeOut`](anim::FadeOut), which fades a node and all under
-//!   it, whatever its look.
+//!   it, whatever its look, and [`NextFrame`](anim::NextFrame), with which
+//!   every animation of the kits asks for the frames it moves in.
 //! - [`popup`]: [`PopupOf`](popup::PopupOf), a layer over the window that
 //!   is a UI root of its own and still lies under the node it is for.
 //! - [`focus`]: focus rings for keyboard navigation.

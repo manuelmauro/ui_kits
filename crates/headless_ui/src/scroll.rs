@@ -28,7 +28,7 @@
 //! off and doesn't activate; the first finger lifting, the second carries
 //! the drag on.
 
-use crate::schedule::UiPhase;
+use crate::{anim::NextFrame, schedule::UiPhase};
 use bevy::{
     picking::{
         PickingSystems,
@@ -379,7 +379,8 @@ fn wheel_stops_fling(scroll: On<PointerScroll>, mut scrolls: Query<&mut ScrollDr
 }
 
 /// Moves flinging scrolls on, slowing; one that runs into an end stops
-/// there and lights that edge.
+/// there and lights that edge. Asks for the next frame while one is
+/// still flinging.
 fn fling(
     time: Res<Time<Real>>,
     mut scrolls: Query<(
@@ -388,8 +389,10 @@ fn fling(
         &mut Overscroll,
         &ComputedNode,
     )>,
+    mut next: NextFrame,
 ) {
     let seconds = time.delta_secs();
+    let mut moving = false;
     for (mut state, mut position, mut overscroll, node) in &mut scrolls {
         if !state.flinging() {
             continue;
@@ -410,7 +413,9 @@ fn fling(
             }
             state.fling = 0.0;
         }
+        moving |= state.flinging();
     }
+    next.ask_if(moving);
 }
 
 /// How far a fling at `speed` dp a second goes in `seconds`, and its
@@ -442,6 +447,7 @@ impl Plugin for ScrollPlugin {
                     follow_fingers.in_set(Lifts::Scrolls).in_set(UiPhase::Input),
                 ),
             )
+            .add_message::<bevy::window::RequestRedraw>()
             .add_systems(Update, fling.in_set(UiPhase::Behaviour));
         add_grip(app);
     }

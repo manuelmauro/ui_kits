@@ -10,6 +10,7 @@ use bevy::{
 
 use super::pager::{FLICK_VELOCITY, PageSwipe, Pager, pager_of};
 use crate::a11y::HiddenFlag;
+use crate::anim::NextFrame;
 use crate::hold::{self, Keys};
 use crate::overscroll::{Edge, Overscroll};
 use crate::popup::{PopupOf, UiTree, below_in, up_in};
@@ -393,7 +394,8 @@ hold::holder!(OnParkedPage, (Keys, HiddenFlag), kit);
 
 pub(super) fn plugin(app: &mut App) {
     hold::watch::<OnParkedPage>(app);
-    app.register_type::<Carousel>()
+    app.add_message::<bevy::window::RequestRedraw>()
+        .register_type::<Carousel>()
         .register_type::<CarouselPage>()
         .register_type::<CarouselFocus>()
         .register_type::<CarouselShield>()
@@ -634,14 +636,15 @@ type Carousels<'w, 's> = Query<
 
 /// Moves each carousel's pan for this frame: under the finger while its
 /// swipe drags sideways, springing to its page otherwise; and lights the
-/// edge a drag pulls it past.
+/// edge a drag pulls it past. Asks for the next frame while a pan springs.
 fn move_carousels(
-    (time, reduced): (Res<Time>, Res<ReducedMotion>),
+    (time, reduced, mut next): (Res<Time>, Res<ReducedMotion>, NextFrame),
     mut carousels: Carousels,
     mut areas: Query<(&PageSwipe, &mut Overscroll)>,
     (parents, children): (Query<&ChildOf>, Query<&Children>),
     (pagers, only_carousels): (Query<&Pager>, Query<(), With<Carousel>>),
 ) {
+    let mut moving = false;
     for (entity, mut carousel, pager, node) in &mut carousels {
         let last = pager.pages.saturating_sub(1);
         let page = pager.page.min(last);
@@ -665,6 +668,8 @@ fn move_carousels(
             .and_then(|(swipe, _)| (swipe.sideways() == Some(true)).then(|| swipe.travelled().x));
         let mut moved = *carousel;
         let past = moved.step(page as f32, dragged, width, time.delta_secs(), last as f32);
+        // Under a finger it moves with the finger, which wakes the app.
+        moving |= !moved.dragging() && !moved.settled();
         carousel.set_if_neq(moved);
         if dragged.is_some()
             && let Some(Ok((_, mut overscroll))) = area.map(|area| areas.get_mut(area))
@@ -674,6 +679,7 @@ fn move_carousels(
             overscroll.set(Edge::Right, (past * width).max(0.0));
         }
     }
+    next.ask_if(moving);
 }
 
 /// Each page `entity` is on, nearest first, with its index and the

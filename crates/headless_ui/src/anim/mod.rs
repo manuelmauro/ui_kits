@@ -1,4 +1,6 @@
-//! Animations a widget plays once: a fade out.
+//! Animations: a fade out a widget plays once, and the rule every
+//! animation of the kits keeps, that it asks for the frames it moves in
+//! ([`NextFrame`]).
 
 mod colours;
 mod inert;
@@ -11,6 +13,7 @@ use bevy::{
     },
     picking::Pickable,
     prelude::*,
+    window::RequestRedraw,
 };
 
 use crate::a11y::HiddenFlag;
@@ -18,6 +21,38 @@ use crate::hold::{self, Held, HeldAs, Holdable, Keys, Record, hold_back};
 use crate::popup::{PopupOf, UiTree};
 use crate::schedule::UiPhase;
 use colours::{ColourTracks, Painted, PaintedItem};
+
+/// What an animation of the kits asks for the next frame with: Bevy's
+/// [`RequestRedraw`], for which a reactive app (`WinitSettings` in
+/// `UpdateMode::Reactive`, as an idle game paces itself) runs the next
+/// frame at once, without input and before its wait is over.
+///
+/// Whatever moves on its own, by the clock rather than by input (a fade,
+/// a fling, an edge's glow fading, a carousel's spring, a skin's ease),
+/// asks for the next frame in every frame after which it is still on its
+/// way, and in no other: not once it has drawn its end, nor while it waits
+/// on a finger, which wakes the app itself. So an app that only runs when
+/// asked draws every animation to its end, and a settled screen lets it
+/// sleep. A game's pacing that picks a frame rate goes by the same
+/// requests: while one comes each frame, something is moving.
+///
+/// The system that moves an animation asks, after moving it for the
+/// frame, in the phase it moves it in: a request read later in the frame
+/// (a game's pacing in `Last`) is there to read.
+#[derive(SystemParam)]
+pub struct NextFrame<'w> {
+    redraw: MessageWriter<'w, RequestRedraw>,
+}
+
+impl NextFrame<'_> {
+    /// Asks for the next frame if what the system moves is `moving`: still
+    /// on its way after this frame. Ask once a frame, for all of it.
+    pub fn ask_if(&mut self, moving: bool) {
+        if moving {
+            self.redraw.write(RequestRedraw);
+        }
+    }
+}
 
 /// What becomes of a node once it has faded out.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
@@ -209,6 +244,7 @@ impl Plugin for AnimPlugin {
         hold::watch::<Faded>(app);
         // The fade leaves painted colours to the derivation.
         app.add_plugins((crate::popup::PopupPlugin, crate::used::UsedPlugin))
+            .add_message::<RequestRedraw>()
             .register_type::<FadeOut>()
             .add_observer(start_fade)
             .add_observer(stop_fade)
@@ -325,21 +361,27 @@ fn adopt_orphaned_popup(
 /// Moves the fades' clocks on, and despawns the nodes whose fade is over
 /// and asked for it. In `Update`, before the UI is laid out, so what lies
 /// beside such a node closes up in the frame its fade ends, which is the
-/// frame it would have been drawn clear.
+/// frame it would have been drawn clear. Asks for the next frame while a
+/// fade is not over.
 fn tick_fades(
     time: Res<Time>,
     mut roots: Query<(Entity, &FadeOut, &mut Fading)>,
+    mut next: NextFrame,
     mut commands: Commands,
 ) {
+    let mut moving = false;
     for (root, fade, mut fading) in &mut roots {
         // A fade that is over leaves its clock alone.
         if fade.progress(fading.elapsed) < 1.0 {
             fading.elapsed += time.delta_secs();
         }
-        if fade.progress(fading.elapsed) >= 1.0 && fade.then == AfterFade::Despawn {
+        let over = fade.progress(fading.elapsed) >= 1.0;
+        moving |= !over;
+        if over && fade.then == AfterFade::Despawn {
             commands.entity(root).try_despawn();
         }
     }
+    next.ask_if(moving);
 }
 
 /// The fades around nodes, and how far each has gone.

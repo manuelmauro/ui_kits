@@ -15,6 +15,7 @@
 - [Controls and their parts]()
 - [Mobile-first dp layout]()
 - [The frame schedule](concepts/frame-schedule.md)
+- [Frame pacing](concepts/frame-pacing.md)
 - [Values the game writes](concepts/values-the-game-writes.md)
 - [Taps, drags and drag areas]()
 - [Popups]()

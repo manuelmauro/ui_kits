@@ -25,7 +25,9 @@ use bevy::{
     scene::ScenePlugin,
     time::TimeUpdateStrategy,
     ui::{UiPlugin, UiScale},
-    window::{ExitCondition, PrimaryWindow, WindowEvent, WindowPlugin, WindowResolution},
+    window::{
+        ExitCondition, PrimaryWindow, RequestRedraw, WindowEvent, WindowPlugin, WindowResolution,
+    },
 };
 
 /// One frame, in seconds. The apps' time steps by exactly this each update
@@ -341,6 +343,34 @@ pub fn changes_in_a_frame(app: &mut App) -> BTreeMap<String, usize> {
         .collect()
 }
 
+/// Runs `frame`, which runs a frame of `app`, and says beside what it
+/// returns whether that frame asked for the next: wrote Bevy's
+/// [`RequestRedraw`]. A reactive app (`WinitSettings` in
+/// `UpdateMode::Reactive`) runs the next frame at once for it, with no
+/// input and its wait not over.
+///
+/// # Panics
+///
+/// If nothing in `app` registered [`RequestRedraw`].
+pub fn asking<T>(app: &mut App, frame: impl FnOnce(&mut App) -> T) -> (T, bool) {
+    let requests = |app: &App| {
+        app.world()
+            .get_resource::<Messages<RequestRedraw>>()
+            .expect("nothing registered RequestRedraw")
+            .get_cursor_current()
+    };
+    let mut cursor = requests(app);
+    let ran = frame(app);
+    let messages = app.world().resource::<Messages<RequestRedraw>>();
+    let asked = cursor.read(messages).next().is_some();
+    (ran, asked)
+}
+
+/// Runs a frame, and says whether it asked for the next (see [`asking`]).
+pub fn asks_for_a_frame(app: &mut App) -> bool {
+    asking(app, App::update).1
+}
+
 /// A finger on the screen at `at`, in dp, landing, moving or lifting in
 /// the next frame. It is written as the window's own event, so picking
 /// finds what is under it, as on a phone.
@@ -413,6 +443,32 @@ mod tests {
         let expected = [("BackgroundColor", vec![queued]), ("ZIndex", vec![node])]
             .map(|(component, entities)| (component.to_owned(), entities));
         assert_eq!(written_in_a_frame(&mut app), BTreeMap::from(expected));
+    }
+
+    /// A frame asks for the next only by what it writes itself.
+    ///
+    /// Wrong answer: reading every request Bevy still keeps, which holds
+    /// the frame before's too, so the frame after a request seems to ask
+    /// for another. Ruled out by: the quiet frame after the one asking.
+    #[test]
+    fn a_frame_asks_for_the_next_by_what_it_writes() {
+        #[derive(Resource)]
+        struct Ask(bool);
+        let mut app = layout_app(400, 300, ());
+        app.insert_resource(Ask(false)).add_systems(
+            Update,
+            |ask: Res<Ask>, mut redraw: MessageWriter<RequestRedraw>| {
+                if ask.0 {
+                    redraw.write(RequestRedraw);
+                }
+            },
+        );
+        app.update();
+        assert!(!asks_for_a_frame(&mut app), "nothing asked");
+        app.insert_resource(Ask(true));
+        assert!(asks_for_a_frame(&mut app), "asked");
+        app.insert_resource(Ask(false));
+        assert!(!asks_for_a_frame(&mut app), "the request before");
     }
 
     /// The counts are how many entities are listed, not how many components.

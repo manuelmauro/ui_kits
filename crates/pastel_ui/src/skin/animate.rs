@@ -4,6 +4,7 @@
 
 use bevy::prelude::*;
 use headless_ui::{
+    anim::NextFrame,
     interaction::VisualState,
     paint::{ContentInk, ContentPainter, Ink},
     redraw::{ImageRedraw, ImageRedrawItem},
@@ -196,17 +197,19 @@ type SkinQuery<'w> = (
 );
 
 /// Eases every skinned widget towards the look of its state and colours
-/// what is inside it to match.
+/// what is inside it to match. Asks for the next frame while a widget is
+/// still easing.
 pub(super) fn animate_skins(
     time: Res<Time>,
     mut widgets: Query<SkinQuery>,
     // Disjoint from the icons the painter tints.
     mut layers: Layers,
     mut painter: ContentPainter,
-    (palette, easing): (Res<Palette>, Res<SkinEasing>),
+    (palette, easing, mut next): (Res<Palette>, Res<SkinEasing>, NextFrame),
 ) {
     let t = SkinEasing::step(easing.rate, time.delta_secs());
     let motion_t = SkinEasing::step(easing.motion_rate, time.delta_secs());
+    let mut moving = false;
     for item in &mut widgets {
         let (
             entity,
@@ -227,6 +230,7 @@ pub(super) fn animate_skins(
             Some(current) if current.distance(&target) > 0.002 => current.mix(&target, t, motion_t),
             _ => target,
         };
+        moving |= shade != target;
         shown.0 = Some(shade);
 
         bg.0 = shade.fill;
@@ -249,4 +253,5 @@ pub(super) fn animate_skins(
         ink.0 = Some(content);
         painter.paint(entity, content);
     }
+    next.ask_if(moving);
 }

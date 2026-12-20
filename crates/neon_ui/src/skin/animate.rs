@@ -4,6 +4,7 @@
 
 use bevy::prelude::*;
 use headless_ui::{
+    anim::NextFrame,
     interaction::VisualState,
     paint::{ContentInk, ContentPainter, Ink, Paint},
 };
@@ -141,16 +142,19 @@ type SkinQuery<'w> = (
 /// Eases every skinned widget towards the look of its interaction state and
 /// colours the text inside it to match. The fill is written as the
 /// widget's [`Paint`], which the kit draws, dimmed under a fade; the frame,
-/// glow and gradient as Bevy's components.
+/// glow and gradient as Bevy's components. Asks for the next frame while a
+/// widget is still easing.
 pub(super) fn animate_skins(
     time: Res<Time>,
     mut widgets: Query<SkinQuery>,
     mut painter: ContentPainter,
     (palette, easing): (Res<Palette>, Res<SkinEasing>),
+    mut next: NextFrame,
     mut commands: Commands,
 ) {
     let t = SkinEasing::step(easing.rate, time.delta_secs());
     let glow_t = SkinEasing::step(easing.glow_rate, time.delta_secs());
+    let mut moving = false;
     for item in &mut widgets {
         let (
             entity,
@@ -173,6 +177,7 @@ pub(super) fn animate_skins(
             Some(current) if current.distance(&target) > 0.002 => current.mix(&target, t, glow_t),
             _ => target,
         };
+        moving |= look != target;
         shown.0 = Some(look);
 
         match (gradient, skin.has_gradient()) {
@@ -209,6 +214,7 @@ pub(super) fn animate_skins(
         ink.0 = Some(content);
         painter.paint(entity, content);
     }
+    next.ask_if(moving);
 }
 
 /// Draws `look`'s fill as the widget's gradient.
