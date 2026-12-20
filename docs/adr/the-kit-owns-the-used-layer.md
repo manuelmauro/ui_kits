@@ -864,7 +864,7 @@ writes raw colours sees.
        (raw and painted text under a widget, and both under
        `OwnTextColor`, as the ink changes and under a fade, with no
        warning); in neon's `widgets.rs`,
-       `a_span_added_to_a_label_under_a_fade_fades_in_its_frame`,
+       `a_span_added_to_a_label_under_a_fade_is_painted_and_dimmed_once_in_its_frame`,
        `text_deep_in_a_button_follows_its_skin_unless_it_keeps_its_own`
        (ported to a paint of its own, with a raw text under
        `OwnTextColor` given none), `what_comes_into_a_settled_skin_is_painted`

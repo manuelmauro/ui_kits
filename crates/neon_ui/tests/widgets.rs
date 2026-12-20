@@ -893,15 +893,16 @@ fn what_comes_into_a_settled_skin_is_painted() {
 }
 
 /// A span added to a button's label under a fade takes the label's ink
-/// as its paint, and is dimmed by the fade in the frame it comes: drawn
-/// as the label is.
+/// as its paint, and is drawn in its first frame dimmed once, by the
+/// fade's share, as the label is.
 ///
 /// Wrong answers: the newcomer painted a frame late, or drawn from its
 /// paint a frame late, so shown white in its first frame (ruled out by
-/// its colour in that frame); and the fade dimming it from the ink the
-/// kit drew, so twice (ruled out by the label's colour exactly).
+/// its colour in that frame); and the fade dimming the ink the kit drew
+/// again, so twice, the label too (ruled out by the share of the ink's
+/// alpha the button's own painted fill is drawn with, exactly).
 #[test]
-fn a_span_added_to_a_label_under_a_fade_fades_in_its_frame() {
+fn a_span_added_to_a_label_under_a_fade_is_painted_and_dimmed_once_in_its_frame() {
     use neon_ui::anim::{AfterFade, FadeOut};
     let mut app = timed_app();
     app.world_mut().commands().spawn_scene(bsn! {
@@ -923,21 +924,20 @@ fn a_span_added_to_a_label_under_a_fade_fades_in_its_frame() {
         .id();
     app.update();
     let world = app.world();
+    let fill = world.get::<Paint<BackgroundColor>>(button).unwrap().0.0;
+    let left = world.get::<BackgroundColor>(button).unwrap().0.alpha() / fill.alpha();
+    assert!(0.0 < left && left < 1.0, "fading: {left}");
     let ink = skin::ROW.idle.text.resolve(&Palette::NEON);
-    let shown = world.get::<TextColor>(label).unwrap().0;
-    assert!(
-        0.0 < shown.alpha() && shown.alpha() < ink.alpha(),
-        "{shown:?}"
-    );
     assert_eq!(
         world.get::<Paint<TextColor>>(span),
         Some(&Paint(TextColor(ink)))
     );
-    assert_eq!(
-        world.get::<TextColor>(span).unwrap().0,
-        shown,
-        "as the label"
-    );
+    for (text, name) in [(label, "the label"), (span, "the span")] {
+        let shown = world.get::<TextColor>(text).unwrap().0;
+        assert_eq!(shown.with_alpha(1.0), ink.with_alpha(1.0), "{name}");
+        let share = shown.alpha() / ink.alpha();
+        assert!((share - left).abs() < 1e-4, "{name}: {share}, not {left}");
+    }
 }
 
 /// What is moved into a settled skinned widget is painted as the widget is
