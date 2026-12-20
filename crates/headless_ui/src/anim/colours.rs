@@ -570,9 +570,10 @@ impl PaintedItem<'_, '_> {
             // (`extract_uinode_changes` in bevy_ui_render): the mark makes
             // it draw the background as faded on a text whose glyphs
             // don't change, being clear, or drawn by the kit from a paint.
-            // Not the `TextColor`, which the kit may own: only the
-            // extraction reads the layout's change. Look at this again
-            // when Bevy is upgraded.
+            // Not the `TextColor`, which the kit may own: no UI system of
+            // Bevy 0.20 reads the layout's change but the extraction (a
+            // game's `Changed<TextLayoutInfo>` sees the mark). Look at
+            // this again when Bevy is upgraded.
             if let Some(layout) = &mut self.layout {
                 layout.set_changed();
             }

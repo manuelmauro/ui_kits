@@ -55,8 +55,8 @@ the things it holds that way are colours:
   `BorderColor`, `Outline`, `BackgroundGradient`, `BorderGradient`,
   `BoxShadow`, the `ImageNode` tint (through `ImageRedraw`), `TextColor`,
   `TextShadow`, `TextBackgroundColor`, `StrikethroughColor`,
-  `UnderlineColor`, `TextCursorStyle` and `InlineImage` (`Painted`,
-  `anim/colours.rs:527-546`). Three cases it can't tell apart are listed in
+  `UnderlineColor`, `TextCursorStyle` and `InlineImage` (the colour
+  components among the fields of `Painted`, in `anim/colours.rs`). Three cases it can't tell apart are listed in
   `FadeOut`'s doc (`anim/mod.rs:30-131`) and tracked in #44.
 - **The focus ring** holds a widget's `Outline` at `FocusRing` while it
   shows (`focus::Ringed`, `Holdable for Outline`, `hold_rings_back`,
@@ -226,8 +226,8 @@ There are three layers, named as in CSS:
 `Paint<C>` is one generic component in `headless_ui::paint`, the module
 that already holds `ContentInk`. It holds the value of the Bevy component
 `C` that a node is drawn in, before the fade and the ring. `C` is one of
-the 15 components the fade handles today, which are the components
-listed under `Painted` in `anim/colours.rs:527-546`.
+the 15 components the fade handles today, which are the colour
+components among the fields of `Painted`, in `anim/colours.rs`.
 
 - **`Paint<C>` brings `C`.** It requires `C` through its type parameter
   (`#[require(C)]`), which Bevy's derive can express (settled question
@@ -951,9 +951,10 @@ writes raw colours sees.
        marking the text's `TextColor`, which the kit owns once the text
        is painted, so the derivation took the mark for a game's write
        and warned of it. Bevy 0.20 also draws a text again for a change
-       to its `TextLayoutInfo` (`extract_uinode_changes`), which nothing
-       but the extraction reads, so the fade marks that instead, and no
-       write check needs to excuse it. neon's meter was listed with the
+       to its `TextLayoutInfo` (`extract_uinode_changes`), whose change
+       no UI system of Bevy 0.20 reads but the extraction (a game's
+       `Changed<TextLayoutInfo>` does see the fade's mark), so the fade
+       marks that instead, and no write check needs to excuse it. neon's meter was listed with the
        displays in slice 4, but its text comes from the text helpers, so
        once they paint, its raw write would be undone: it paints its
        text here, and its bar stays slice 4's. And a text the painter
