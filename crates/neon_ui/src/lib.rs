@@ -45,8 +45,8 @@ use bevy::{
     prelude::*,
 };
 pub use headless_ui::{
-    ResponsivePlugin, anim, export_android_safe_area, focus, grip, headless, layout, overscroll,
-    popup, safe_area,
+    ResponsivePlugin, a11y, anim, export_android_safe_area, focus, grip, headless, interaction,
+    layout, overscroll, paint, popup, redraw, safe_area, schedule,
 };
 
 pub mod chart;

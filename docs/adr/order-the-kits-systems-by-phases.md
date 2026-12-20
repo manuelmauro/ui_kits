@@ -119,7 +119,8 @@ The rules every phase keeps:
   is let go once none claims it, which no structure says, as a holder is
   counted per kind and `hold-back-what-others-write` rejects a
   relationship per hold.
-- The phases are public, so a game orders its own systems against them.
+- The phases are public, so a game orders its own systems against them,
+  importing `UiPhase` from its kit (`neon_ui::schedule::UiPhase`).
   A system that changes a kit's widget from code (a carousel's page, a
   dropdown's choice, options or open state, a control disabled) goes
   before `Parts`, where the kits' widgets and parts take it up. One that

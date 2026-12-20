@@ -69,6 +69,11 @@ three crates and a showcase:
   scene components over the headless parts. They re-export the shared
   modules under the same paths (`neon_ui::scroll`, `pastel_ui::headless`),
   and add `HeadlessUiPlugin`, which sets up once however many kits add it.
+- **A game names only its kit.** Each kit re-exports every shared module
+  a game uses (`schedule` and its `UiPhase` among them), so a game never
+  depends on headless_ui itself. A game that did would risk a second copy
+  at another revision, and its systems ordered against that copy's
+  `UiPhase` would compile and silently order against nothing.
 - Both kits keep the same role names (chrome, pointer, forward) and the
   same control conventions (state on the headless part, patched:
   `Choice { selected: 1 }`, `Pager { pages: 4 }`), so a game thinks of
@@ -79,8 +84,8 @@ three crates and a showcase:
 - The core stays in this repository, with both kits, while its interface
   still changes: one pull request changes the core and both kits, guarded
   by all of their tests. It moves to a repository of its own once that
-  interface settles, a third kit or a game uses it directly, or it is
-  published.
+  interface settles, a third kit outside this repository builds on it, or
+  it is published.
 
 ## Consequences
 

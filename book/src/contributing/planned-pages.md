@@ -9,8 +9,8 @@ When one is written, its plan moves out of here and into the page.
 ### Adding a kit to a game
 
 How a game depends on a kit before the crates are published: by git
-revision, with `neon_ui` or `pastel_ui` (and `headless_ui`, if it orders
-systems against the phases) pinned to one `rev`, and the Bevy features
+revision, with `neon_ui` or `pastel_ui` pinned to one `rev` (the kit
+re-exports everything a game needs from `headless_ui`), and the Bevy features
 the game must turn on itself, since the kits enable only what they use
 and leave rendering and a window backend to the game. It will cover the
 plugin groups (`NeonUiPlugins`, `PastelUiPlugins`), what they add that
@@ -231,7 +231,7 @@ own, such as `AnimPlugin` and `HeadlessPlugin`.
 
 ### UiPhase
 
-The twelve variants of `headless_ui::schedule::UiPhase` in the order
+The twelve variants of `UiPhase` (each kit's `schedule::UiPhase`) in the order
 they run, each with its schedule, what Bevy set it is ordered against,
 what the kits do in it, and what a game's system placed before or after
 it can rely on. A reference companion to [The frame

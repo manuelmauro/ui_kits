@@ -39,10 +39,10 @@ planned.
 
 ## Where your systems go
 
-`UiPhase` is in headless_ui's `schedule` module, which the kits don't
-re-export. To order against it, depend on `headless_ui` at the same
-revision as your kit. If the revisions differ, Cargo builds two
-`headless_ui`s, and `.before(UiPhase::Parts)` still compiles but orders
+Each kit re-exports `UiPhase` in its `schedule` module. Import it from
+your kit, not from `headless_ui`: a game that depends on `headless_ui`
+beside its kit risks a second copy at another revision, and
+`.before(UiPhase::Parts)` against that copy still compiles but orders
 against a set nothing configures, so it silently does nothing:
 
 ```rust,ignore

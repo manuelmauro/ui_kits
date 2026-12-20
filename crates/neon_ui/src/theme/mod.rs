@@ -26,7 +26,7 @@ pub use headless_ui::{
     color::{composite, contrast, rgb, rgba},
     tokens::{
         FONT_2XL, FONT_3XL, FONT_LG, FONT_MD, FONT_SM, FONT_XL, FONT_XS, REM, SP_LG, SP_MD, SP_SM,
-        SP_XL, SP_XS, TARGET_COMFORT, TARGET_GAP, TARGET_MIN, TextScale,
+        SP_XL, SP_XS, TARGET_COMFORT, TARGET_GAP, TARGET_MIN, TextScale, tracking,
     },
 };
 pub use palette::{Palette, Role, Tint, neon, themed, tinted};
