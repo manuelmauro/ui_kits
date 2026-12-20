@@ -24,7 +24,9 @@ pub struct Look {
     /// The thin ink frame.
     pub edge: Tint,
     /// Text anywhere inside the widget, except under
-    /// [`OwnTextColor`](super::OwnTextColor) or another skinned widget.
+    /// [`OwnTextColor`](super::OwnTextColor) or another skinned widget:
+    /// written as each text's
+    /// [`Paint<TextColor>`](headless_ui::paint::Paint), which the kit draws.
     pub text: Tint,
     /// Marks inside the widget ([`SkinMark`](super::SkinMark)): a check, a
     /// chevron.

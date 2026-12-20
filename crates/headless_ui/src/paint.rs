@@ -7,8 +7,15 @@
 //! Text spawned into a widget later is painted as the widget is now, in
 //! [`UiPhase::Looks`](crate::schedule::UiPhase::Looks).
 //!
+//! A text's colour is its [`Paint<TextColor>`](Paint), which the kit
+//! draws, dimmed under a fade: the painter writes the paint of each text
+//! and span under the widget, and gives one to a text that has none. A
+//! paint there is the widget's to write: a game gives text of its own
+//! inside a widget [`OwnTextColor`] and a paint of its own.
+//!
 //! An icon takes its colour through [`ImageRedraw`], which draws it again
-//! without laying the screen out.
+//! without laying the screen out, and a mark its `BorderColor`, both as
+//! Bevy's components.
 //!
 //! A node is given a colour the kit works out how to draw, dimmed under a
 //! fade, as a [`Paint`] of the colour component.
@@ -25,7 +32,7 @@ use crate::redraw::ImageRedraw;
 #[derive(Clone, Copy, Debug, PartialEq, Reflect)]
 #[reflect(Clone, PartialEq)]
 pub struct Ink {
-    /// Text and [`InkIcon`]s.
+    /// Text and [`InkIcon`]s: a text's [`Paint<TextColor>`](Paint).
     pub text: Color,
     /// [`InkMark`]s: marks made of edges, such as a chevron.
     pub mark: Color,
@@ -47,7 +54,9 @@ pub struct Ink {
 pub struct ContentInk(pub Option<Ink>);
 
 /// Keeps the text colour of this entity and everything under it, instead of
-/// taking the text colour of the widget around it.
+/// taking the text colour of the widget around it: their
+/// [`Paint<TextColor>`](Paint), which the kit draws, is the game's to
+/// write. A text there with no paint is given none.
 #[derive(Component, Clone, Copy, Default, Reflect)]
 #[reflect(Component, Clone, Default)]
 pub struct OwnTextColor;
@@ -66,11 +75,11 @@ pub struct InkMark;
 
 type PaintStop = Or<(With<ContentInk>, With<OwnTextColor>)>;
 
-/// Paints the content of widgets: a text's [`Paint<TextColor>`], which
-/// the kit draws, given to a text that has none (a command, so it lands
-/// in the frame's [`UiPhase::FinalPaint`](crate::schedule::UiPhase::FinalPaint),
-/// before the text is drawn); an icon's tint and a mark's border, as
-/// Bevy's components.
+/// Paints the content of widgets: each text's [`Paint<TextColor>`](Paint),
+/// which the kit draws, written only if it changes, and given to a text
+/// that has none by a command, which lands before the frame's
+/// [`UiPhase::FinalPaint`](crate::schedule::UiPhase::FinalPaint) draws it;
+/// an icon's tint and a mark's border, as Bevy's components.
 #[derive(SystemParam)]
 pub struct ContentPainter<'w, 's> {
     children: Query<'w, 's, &'static Children>,

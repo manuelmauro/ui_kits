@@ -174,8 +174,9 @@ choice's state is on the headless part they come with, which you patch:
 `@NeonStepper { @suffix: "-BACK" } Stepper { value: 3, min: 1, max: 9 }`,
 `@NeonPager Pager { pages: 4 }`,
 `@NeonChoice { @options: options } Choice { selected: 1 }`. Add `InteractionDisabled` to turn a
-control off. Text anywhere inside a button takes its skin's colour, except
-under `OwnTextColor`.
+control off. Text anywhere inside a button takes its skin's colour, as
+its `Paint<TextColor>`, except under `OwnTextColor`: give text of your own
+there `OwnTextColor` and a `Paint<TextColor>`.
 
 `NeonModal` is built on the headless `ModalDialog`: focus stays inside it,
 and Esc or a press on the backdrop triggers `RequestClose`, which you
