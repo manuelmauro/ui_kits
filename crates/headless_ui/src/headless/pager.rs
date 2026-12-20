@@ -653,7 +653,7 @@ mod tests {
 
     /// The frame `frame` at 60 frames a second.
     fn frame(frame: u32) -> Stamp {
-        Stamp::new(frame as f64 / 60.0, frame)
+        Stamp::new(frame as f64 / 60.0, (frame as f64 - 1.0) / 60.0)
     }
 
     /// A finger held still keeps its speed for 40 ms, then reads as still,
@@ -671,9 +671,13 @@ mod tests {
         }
         let moved = 4.0 / 60.0;
         assert!((swipe.velocity().x + 360.0).abs() < 1e-2);
-        swipe.track.hold_still(Stamp::new(moved + 0.035, 6));
+        swipe
+            .track
+            .hold_still(Stamp::new(moved + 0.035, 5.0 / 60.0));
         assert!(swipe.velocity().x < -359.0, "within 40 ms");
-        swipe.track.hold_still(Stamp::new(moved + 0.045, 7));
+        swipe
+            .track
+            .hold_still(Stamp::new(moved + 0.045, 6.0 / 60.0));
         assert_eq!(swipe.velocity(), Vec2::ZERO, "held still");
         swipe.track(FINGER, Vec2::new(-6.0, 0.0), frame(16));
         swipe.track(FINGER, Vec2::new(-6.0, 0.0), frame(17));

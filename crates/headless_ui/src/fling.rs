@@ -18,16 +18,17 @@
 //!   of the time since the lift, so it goes as far, along the same curve,
 //!   at any frame rate.
 //!
-//! Moves are stamped with the frame that reads them, its time and its
-//! number ([`Stamp`]): Bevy's input carries no event time. Android takes a
-//! finger that hasn't moved for 40 ms as stopped; here a finger has also
-//! to have been down through a whole frame that read no move of it, so
-//! that a frame of 40 ms or longer (25 frames a second or fewer, or a
-//! dropped vsync) doesn't read a finger moving each frame as stopped.
+//! Moves are stamped with the frame that reads them, its time and the
+//! time of the frame before ([`Stamp`]): Bevy's input carries no event
+//! time. Android takes a finger that hasn't moved for 40 ms as stopped;
+//! here a finger has also to have been down through a whole frame that
+//! read no move of it, so that a frame of 40 ms or longer (25 frames a
+//! second or fewer, or a dropped vsync) doesn't read a finger moving each
+//! frame as stopped.
 
 use std::collections::VecDeque;
 
-use bevy::{diagnostic::FrameCount, ecs::system::SystemParam, prelude::*};
+use bevy::{ecs::system::SystemParam, prelude::*};
 
 use crate::grip::Finger;
 
@@ -59,19 +60,19 @@ const MAX_FLING: f32 = 8000.0;
 /// only a release faster than this.
 const MIN_FLING: f32 = 50.0;
 
-/// When a frame read a move or a lift: the time, in seconds, and the
-/// frame's number (Bevy's [`FrameCount`]).
+/// When a frame read a move or a lift: its time, and the time of the
+/// frame before it, in seconds of the real clock.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Stamp {
     time: f64,
-    frame: u32,
+    previous: f64,
 }
 
 impl Stamp {
-    /// The frame numbered `frame`, at `time` seconds.
+    /// The frame at `time` seconds, whose frame before was at `previous`.
     #[cfg(test)]
-    pub fn new(time: f64, frame: u32) -> Stamp {
-        Stamp { time, frame }
+    pub fn new(time: f64, previous: f64) -> Stamp {
+        Stamp { time, previous }
     }
 
     /// Whether a finger last moved at `self` has stopped by `later`: it
@@ -83,8 +84,13 @@ impl Stamp {
     /// all at its own time: at 25 frames a second or fewer, or across a
     /// dropped vsync, a finger moving each frame would read as stopped
     /// by the time alone.
+    ///
+    /// A whole frame ran between if the frame before `later` came after
+    /// `self`: the times are the real clock's, which a frame advances by
+    /// its delta, so the frame right after `self` has `self`'s time as its
+    /// `previous`, exactly.
     fn stopped_by(self, later: Stamp) -> bool {
-        later.time - self.time > STOPPED && later.frame.wrapping_sub(self.frame) >= 2
+        later.time - self.time > STOPPED && later.previous > self.time
     }
 }
 
@@ -92,15 +98,15 @@ impl Stamp {
 #[derive(SystemParam)]
 pub(crate) struct Clock<'w> {
     time: Res<'w, Time<Real>>,
-    frame: Res<'w, FrameCount>,
 }
 
 impl Clock<'_> {
     /// When this frame is.
     pub fn now(&self) -> Stamp {
+        let elapsed = self.time.elapsed();
         Stamp {
-            time: self.time.elapsed_secs_f64(),
-            frame: self.frame.0,
+            time: elapsed.as_secs_f64(),
+            previous: elapsed.saturating_sub(self.time.delta()).as_secs_f64(),
         }
     }
 }
@@ -460,8 +466,9 @@ mod tests {
         fling(velocity).unwrap()
     }
 
-    fn at(time: f64, frame: u32) -> Stamp {
-        Stamp::new(time, frame)
+    /// The frame at `time`, whose frame before was at `previous`.
+    fn at(time: f64, previous: f64) -> Stamp {
+        Stamp::new(time, previous)
     }
 
     /// Android's fling distance and duration at 1000, 2000, 5000 and 8000
@@ -608,22 +615,22 @@ mod tests {
         assert!(fling(-75.0).is_some());
     }
 
-    /// A tracker fed `moves` (time in seconds, frame, position in dp along
-    /// y).
-    fn tracked(moves: &[(f64, u32, f32)]) -> VelocityTracker {
+    /// A tracker fed `moves` (the frame's time in seconds, the time of the
+    /// frame before it, position in dp along y).
+    fn tracked(moves: &[(f64, f64, f32)]) -> VelocityTracker {
         let mut track = VelocityTracker::default();
         let mut y = 0.0;
-        for &(time, frame, to) in moves {
-            track.moved(FINGER, at(time, frame), Vec2::new(0.0, to - y));
+        for &(time, previous, to) in moves {
+            track.moved(FINGER, at(time, previous), Vec2::new(0.0, to - y));
             y = to;
         }
         track
     }
 
-    /// Moves to `positions`, one a frame, `fps` frames a second, from frame 0.
-    fn paced(fps: f64, positions: &[f32]) -> Vec<(f64, u32, f32)> {
+    /// Moves to `positions`, one a frame, `fps` frames a second, from 0 s.
+    fn paced(fps: f64, positions: &[f32]) -> Vec<(f64, f64, f32)> {
         (0..positions.len())
-            .map(|i| (i as f64 / fps, i as u32, positions[i]))
+            .map(|i| (i as f64 / fps, (i as f64 - 1.0) / fps, positions[i]))
             .collect()
     }
 
@@ -638,14 +645,14 @@ mod tests {
     #[test]
     fn a_release_is_no_faster_than_the_fastest_fling() {
         let mut track = VelocityTracker::default();
-        track.moved(FINGER, at(0.0, 0), Vec2::ZERO);
-        track.moved(FINGER, at(0.01, 1), Vec2::new(200.0, 30.0));
-        let v = track.release(at(0.01, 1));
+        track.moved(FINGER, at(0.0, -0.01), Vec2::ZERO);
+        track.moved(FINGER, at(0.01, 0.0), Vec2::new(200.0, 30.0));
+        let v = track.release(at(0.01, 0.0));
         assert!(
             (v - Vec2::new(8000.0, 3000.0)).abs().max_element() < 1e-2,
             "{v}"
         );
-        track.moved(FINGER, at(0.02, 2), Vec2::new(-400.0, -60.0));
+        track.moved(FINGER, at(0.02, 0.01), Vec2::new(-400.0, -60.0));
         assert_eq!(track.velocity().x, -8000.0);
     }
 
@@ -661,7 +668,7 @@ mod tests {
     #[test]
     fn a_speeding_flick_is_read_by_its_parabola() {
         let track = tracked(&paced(60.0, &[0.0, 2.0, 6.0, 12.0, 20.0, 30.0]));
-        let v = track.release(at(5.0 / 60.0, 6));
+        let v = track.release(at(5.0 / 60.0, 4.0 / 60.0));
         assert!((v.y - 660.0).abs() < 1e-2, "{v}");
         assert_eq!(v.x, 0.0);
     }
@@ -679,31 +686,34 @@ mod tests {
     /// within 100 ms, 600 dp/s too.
     #[test]
     fn the_fit_keeps_to_its_horizon_and_forgets_a_stop() {
-        let flick = |start: f64, frame: u32, moves: usize| -> Vec<(f64, u32, f32)> {
+        let flick = |start: f64, moves: usize| -> Vec<(f64, f64, f32)> {
             (0..moves)
                 .map(|i| {
                     (
                         start + i as f64 / 60.0,
-                        frame + i as u32,
+                        start + (i as f64 - 1.0) / 60.0,
                         5.0 + 10.0 * i as f32,
                     )
                 })
                 .collect()
         };
-        let mut slow_start = vec![(0.0, 0, 0.0), (0.03, 2, 1.0), (0.06, 4, 2.0)];
-        slow_start.extend(flick(0.09, 6, 6));
+        // A move each 30 ms, a frame between each.
+        let mut slow_start = vec![(0.0, -0.015, 0.0), (0.03, 0.015, 1.0), (0.06, 0.045, 2.0)];
+        slow_start.extend(flick(0.09, 6));
         let track = tracked(&slow_start);
-        let v = track.release(at(0.09 + 5.0 / 60.0, 11)).y;
+        let last = 0.09 + 5.0 / 60.0;
+        let v = track.release(at(last, last - 1.0 / 60.0)).y;
         assert!((v - 600.0).abs() < 1e-2, "within the horizon: {v}");
-        let mut stopped = vec![(0.03, 0, 0.0), (0.035, 1, 3.0), (0.04, 2, 4.0)];
-        stopped.extend(flick(0.07, 4, 4).into_iter().skip(1));
+        let mut stopped = vec![(0.03, 0.025, 0.0), (0.035, 0.03, 3.0), (0.04, 0.035, 4.0)];
+        stopped.extend(flick(0.07, 4).into_iter().skip(1));
         let track = tracked(&stopped);
-        let v = track.release(at(0.07 + 3.0 / 60.0, 7)).y;
+        let last = 0.07 + 3.0 / 60.0;
+        let v = track.release(at(last, last - 1.0 / 60.0)).y;
         assert!((v - 600.0).abs() < 1e-2, "after the stop: {v}");
-        let two = tracked(&[(0.0, 0, 0.0), (0.02, 1, 5.0)]);
-        assert!((two.release(at(0.02, 1)).y - 250.0).abs() < 1e-3);
-        let one = tracked(&[(0.0, 0, 5.0)]);
-        assert_eq!(one.release(at(0.0, 0)), Vec2::ZERO);
+        let two = tracked(&[(0.0, -0.02, 0.0), (0.02, 0.0, 5.0)]);
+        assert!((two.release(at(0.02, 0.0)).y - 250.0).abs() < 1e-3);
+        let one = tracked(&[(0.0, -0.02, 5.0)]);
+        assert_eq!(one.release(at(0.0, -0.02)), Vec2::ZERO);
     }
 
     /// A drag at 20 frames a second, 10 dp a frame, reads as 200 dp/s, and
@@ -717,9 +727,9 @@ mod tests {
     #[test]
     fn a_steady_drag_at_20_frames_a_second_flings_at_its_speed() {
         let track = tracked(&paced(20.0, &[0.0, 10.0, 20.0, 30.0, 40.0]));
-        for (lift, frame) in [(0.25, 5), (0.25, 4)] {
-            let v = track.release(at(lift, frame)).y;
-            assert!((v - 200.0).abs() < 1e-2, "lifted in frame {frame}: {v}");
+        for (lift, previous) in [(0.25, 0.2), (0.2, 0.15)] {
+            let v = track.release(at(lift, previous)).y;
+            assert!((v - 200.0).abs() < 1e-2, "lifted at {lift}: {v}");
         }
     }
 
@@ -733,15 +743,15 @@ mod tests {
     #[test]
     fn a_dropped_frame_is_no_stop() {
         let mid = [
-            (0.0, 0, 0.0),
-            (1.0 / 30.0, 1, 10.0),
-            (3.0 / 30.0, 2, 30.0),
-            (4.0 / 30.0, 3, 40.0),
+            (0.0, -1.0 / 30.0, 0.0),
+            (1.0 / 30.0, 0.0, 10.0),
+            (3.0 / 30.0, 1.0 / 30.0, 30.0),
+            (4.0 / 30.0, 3.0 / 30.0, 40.0),
         ];
-        let v = tracked(&mid).release(at(5.0 / 30.0, 4)).y;
+        let v = tracked(&mid).release(at(5.0 / 30.0, 4.0 / 30.0)).y;
         assert!((v - 300.0).abs() < 1e-2, "mid-drag: {v}");
         let track = tracked(&paced(30.0, &[0.0, 10.0, 20.0, 30.0]));
-        let v = track.release(at(5.0 / 30.0, 4)).y;
+        let v = track.release(at(5.0 / 30.0, 3.0 / 30.0)).y;
         assert!((v - 300.0).abs() < 1e-2, "before the lift: {v}");
     }
 
@@ -758,15 +768,23 @@ mod tests {
     /// next frame, flinging.
     #[test]
     fn a_finger_still_for_40_ms_through_a_frame_has_stopped() {
-        let track = tracked(&[(-0.02, 0, 0.0), (-0.01, 1, 10.0), (0.0, 2, 20.0)]);
-        assert!(track.release(at(0.035, 4)).y > 0.0, "35 ms");
-        assert!(track.release(at(0.04, 4)).y > 0.0, "40 ms");
-        assert_eq!(track.release(at(0.045, 4)), Vec2::ZERO, "45 ms");
-        assert!(track.release(at(0.045, 3)).y > 0.0, "45 ms, the next frame");
+        let track = tracked(&[
+            (-0.02, -0.03, 0.0),
+            (-0.01, -0.02, 10.0),
+            (0.0, -0.01, 20.0),
+        ]);
+        // Two frames on: the frame before came after the last move.
+        assert!(track.release(at(0.035, 0.0175)).y > 0.0, "35 ms");
+        assert!(track.release(at(0.04, 0.02)).y > 0.0, "40 ms");
+        assert_eq!(track.release(at(0.045, 0.0225)), Vec2::ZERO, "45 ms");
+        assert!(
+            track.release(at(0.045, 0.0)).y > 0.0,
+            "45 ms, the next frame"
+        );
         let mut held = track.clone();
-        held.hold_still(at(0.04, 4));
+        held.hold_still(at(0.04, 0.02));
         assert!(held.velocity().y > 0.0, "held 40 ms");
-        held.hold_still(at(0.045, 4));
+        held.hold_still(at(0.045, 0.0225));
         assert_eq!(held.velocity(), Vec2::ZERO, "held 45 ms");
     }
 
@@ -782,17 +800,18 @@ mod tests {
     #[test]
     fn the_press_is_the_first_sample() {
         let mut track = VelocityTracker::default();
-        track.press(FINGER, at(0.0, 0), |_| true);
-        track.moved(FINGER, at(1.0 / 60.0, 1), Vec2::new(0.0, 4.0));
-        track.moved(FINGER, at(1.0 / 60.0, 1), Vec2::new(0.0, 6.0));
-        let v = track.release(at(1.0 / 60.0, 1));
+        let (pressed, next) = (at(0.0, -1.0 / 60.0), at(1.0 / 60.0, 0.0));
+        track.press(FINGER, pressed, |_| true);
+        track.moved(FINGER, next, Vec2::new(0.0, 4.0));
+        track.moved(FINGER, next, Vec2::new(0.0, 6.0));
+        let v = track.release(next);
         assert!((v.y - 600.0).abs() < 1e-2, "{v}");
         let other = Finger {
             pointer: PointerId::Touch(2),
         };
         let mut track = VelocityTracker::default();
-        track.press(FINGER, at(0.0, 0), |_| true);
-        track.moved(other, at(1.0 / 60.0, 1), Vec2::new(0.0, 10.0));
-        assert_eq!(track.release(at(1.0 / 60.0, 1)), Vec2::ZERO);
+        track.press(FINGER, pressed, |_| true);
+        track.moved(other, next, Vec2::new(0.0, 10.0));
+        assert_eq!(track.release(next), Vec2::ZERO);
     }
 }

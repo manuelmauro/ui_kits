@@ -43,7 +43,6 @@
 //! the headless parts' alike.
 
 use bevy::{
-    diagnostic::FrameCount,
     ecs::{
         component::Mutable,
         entity::{ComponentCloneCtx, SourceComponent},
@@ -943,9 +942,6 @@ impl Plugin for GripPlugin {
             // has no fingers down.
             .init_resource::<PointerState>()
             .init_resource::<LettingGo>()
-            // `FrameCountPlugin` counts it (in `MinimalPlugins` and
-            // `DefaultPlugins`); the fingers' moves are stamped with it.
-            .init_resource::<FrameCount>()
             .add_observer(note_hold_taken_off)
             .add_observer(tap_on_press_in_drag_area)
             .add_observer(tap_where_moved::<Insert<ChildOf>>)

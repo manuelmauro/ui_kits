@@ -2367,65 +2367,6 @@ mod tests {
         }
     }
 
-    /// A drag at 20 frames a second, 10 dp a frame, flings at its speed
-    /// as it lifts, 200 dp/s: each frame read a move, though 50 ms apart,
-    /// longer than Android's 40 ms. Flung a 60th of a second (the first
-    /// frame of a fling steps no more), it goes at 179.74 dp/s:
-    /// `SplineOverScroller.update` at 1/60 of its 169 ms.
-    ///
-    /// Wrong-answer: Android's stop by the time alone, which takes each
-    /// 50 ms frame for a stop. Ruled-out-by: a fling at all.
-    #[test]
-    fn a_drag_at_20_frames_a_second_flings() {
-        let mut app = app();
-        let (scroll, button) = scroll_of(&mut app, 1000.0);
-        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
-            std::time::Duration::from_secs_f64(1.0 / 20.0),
-        ));
-        app.update();
-        for _ in 0..5 {
-            drag(&mut app, button, -10.0);
-        }
-        end_drag_on(&mut app, button);
-        let speed = fling_speed(&app, scroll);
-        assert!((speed - 179.741).abs() < 1e-2, "{speed}");
-    }
-
-    /// A finger that drags a scroll and then rests on it has stopped once
-    /// it has been still for more than 40 ms through a whole frame, and
-    /// lifted, it doesn't fling. An idle app runs a frame only for input or
-    /// when one is asked for, so the scroll asks for the frames that tell,
-    /// up to the one that reads the stop. At 60 frames a second, the stop
-    /// is read 50 ms after the last move; the drags here are sent between
-    /// frames, so read with the frame before, and that is two frames on.
-    /// The lift, a second on, comes in the frame after those.
-    ///
-    /// Wrong-answer: no frame asked for once the finger rests: the lift
-    /// comes in the frame after the last move, no whole frame between, and
-    /// flings at the drag's 1200 dp/s.
-    /// Ruled-out-by: two frames asked for, then none, and no fling.
-    #[test]
-    fn a_scroll_asks_for_the_frames_that_tell_a_finger_stopped() {
-        let mut app = app();
-        let (scroll, _) = scroll_of(&mut app, 1000.0);
-        paced(&mut app);
-        let mut asked = false;
-        for _ in 0..5 {
-            asked = ui_testkit::asking(&mut app, |app| drag(app, scroll, -20.0)).1;
-        }
-        let mut idle = 0;
-        while asked {
-            idle += 1;
-            asked = ui_testkit::asking(&mut app, App::update).1;
-        }
-        assert_eq!(idle, 2, "the frames that tell");
-        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
-            std::time::Duration::from_secs(1),
-        ));
-        end_drag_on(&mut app, scroll);
-        assert_eq!(fling_speed(&app, scroll), 0.0, "stopped");
-    }
-
     /// Runs the app at 60 frames a second.
     fn paced(app: &mut App) {
         app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
@@ -3630,6 +3571,100 @@ mod tests {
                     }
                 }
             }
+        }
+
+        /// A drag at 20 frames a second, 10 dp a frame, flings at its
+        /// speed as it lifts, 200 dp/s: each frame read a move, though
+        /// 50 ms apart, longer than Android's 40 ms. Flung a 60th of a
+        /// second (the first frame of a fling steps no more), it goes at
+        /// 179.74 dp/s: `SplineOverScroller.update` at 1/60 of its 169 ms.
+        ///
+        /// Wrong-answer: Android's stop by the time alone, which takes
+        /// each 50 ms frame for a stop. Ruled-out-by: a fling at all.
+        #[test]
+        fn a_drag_at_20_frames_a_second_flings() {
+            let mut app = app();
+            let (scroll, button) = scroll_of(&mut app, 1000.0);
+            app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_secs_f64(1.0 / 20.0),
+            ));
+            app.update();
+            let f1 = finger(1);
+            let mut fingers = Fingers::new(&mut app, &[f1]);
+            fingers.frame(&mut app, &[(f1, Down(button))]);
+            for _ in 0..5 {
+                fingers.frame(&mut app, &[(f1, dy(-10.0))]);
+            }
+            fingers.frame(&mut app, &[(f1, Up)]);
+            let speed = fling_speed(&app, scroll);
+            assert!((speed - 179.741).abs() < 1e-2, "{speed}");
+        }
+
+        /// A finger that drags a scroll and then rests on it has stopped
+        /// once it has been still for more than 40 ms through a whole
+        /// frame, and lifted, it doesn't fling. An idle app runs a frame
+        /// only for input or when one is asked for, so the scroll asks
+        /// for the frames that tell: at 60 frames a second, those 17 and
+        /// 33 ms after the last move, and the one 50 ms after, which
+        /// reads the stop. The lift, a second on, comes in the frame
+        /// after those.
+        ///
+        /// Wrong-answer: no frame asked for once the finger rests: the
+        /// lift comes in the frame after the last move, no whole frame
+        /// between, and flings at the drag's 1200 dp/s.
+        /// Ruled-out-by: three frames asked for, then none, and no fling.
+        #[test]
+        fn a_scroll_asks_for_the_frames_that_tell_a_finger_stopped() {
+            let mut app = app();
+            let (scroll, button) = scroll_of(&mut app, 1000.0);
+            paced(&mut app);
+            let f1 = finger(1);
+            let mut fingers = Fingers::new(&mut app, &[f1]);
+            fingers.frame(&mut app, &[(f1, Down(button))]);
+            let mut asked = false;
+            for _ in 0..5 {
+                let frame = |app: &mut App| fingers.frame(app, &[(f1, dy(-20.0))]);
+                asked = ui_testkit::asking(&mut app, frame).1;
+            }
+            assert!(scrolled(&app, scroll) > 0.0, "dragged");
+            let mut idle = 0;
+            while asked {
+                idle += 1;
+                asked = ui_testkit::asking(&mut app, App::update).1;
+            }
+            assert_eq!(idle, 3, "the frames that tell");
+            app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_secs(1),
+            ));
+            fingers.frame(&mut app, &[(f1, Up)]);
+            assert_eq!(fling_speed(&app, scroll), 0.0, "stopped");
+        }
+
+        /// A finger held still before it lifts doesn't fling in an app
+        /// without Bevy's `FrameCountPlugin`, whose `FrameCount` stays 0:
+        /// a whole frame between is told by the frames' own times.
+        ///
+        /// Wrong-answer: the stop told by `FrameCount`'s numbers, which
+        /// never differ there, so no gap is a stop and the drag flings.
+        /// Ruled-out-by: no fling after 100 ms still.
+        #[test]
+        fn a_finger_held_still_stops_without_bevys_frame_count() {
+            let mut app = app();
+            let uncounted = |mut count: ResMut<bevy::diagnostic::FrameCount>| count.0 = 0;
+            app.add_systems(Last, uncounted.after(bevy::diagnostic::update_frame_count));
+            let (scroll, button) = scroll_of(&mut app, 1000.0);
+            paced(&mut app);
+            let f1 = finger(1);
+            let mut fingers = Fingers::new(&mut app, &[f1]);
+            fingers.frame(&mut app, &[(f1, Down(button))]);
+            for _ in 0..5 {
+                fingers.frame(&mut app, &[(f1, dy(-20.0))]);
+            }
+            for _ in 0..6 {
+                app.update();
+            }
+            fingers.frame(&mut app, &[(f1, Up)]);
+            assert_eq!(fling_speed(&app, scroll), 0.0);
         }
 
         /// The tests' app, with picking's pointer events.

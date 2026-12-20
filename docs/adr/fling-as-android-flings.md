@@ -110,8 +110,9 @@ would be lower, or none for a slow fling in a long frame.
 ### One release estimator
 
 `fling::VelocityTracker` keeps the followed finger's moves, at most 20,
-each stamped with the frame's time and number (Bevy's `FrameCount`;
-Bevy's input carries no event time), moves in one frame counting as one.
+each stamped with the frame's time and the time of the frame before it,
+by the real clock (Bevy's input carries no event time), moves in one
+frame counting as one.
 Each move refits LSQ2 over the moves of the last 100 ms, read at the
 latest, and clamps it to 8000 dp/s along each axis, as
 `computeCurrentVelocity` does. A press on an area no finger drags is
@@ -143,7 +144,10 @@ alone, and a steady drag would never fling.
 
 So a gap is a stop only if it is longer than 40 ms *and* at least one
 whole frame ran between, with the finger down, that read no move of it
-(the frame numbers differ by two or more). The same rule holds for the
+(the frame before the later one came after the earlier: `Time<Real>`
+advances by each frame's delta, so the frame right after a move has the
+move's time, exactly, as the time of the frame before it). The same
+rule holds for the
 lift. At exactly 40 ms the finger is still moving, as Android compares
 `>`.
 
@@ -155,9 +159,12 @@ read as stopped, the grip asks for the next frame
 after its last move, up to the one that reads the stop. They move
 nothing; they are what lets the lift, whenever it comes, find the
 finger stopped. A system of its own asks for them, so a fling's first
-step is still capped as the frame that sets it off. `FrameCountPlugin` (in `MinimalPlugins` and `DefaultPlugins`) counts
-the frames; the grip's plugin puts the resource in for an app without it,
-where no gap would read as a stop.
+step is still capped as the frame that sets it off.
+
+The times tell a whole frame between, not Bevy's `FrameCount`: it
+counts only in an app with `FrameCountPlugin`, and without it no gap
+would read as a stop, and a resting finger would ask for frames until it
+lifts.
 
 ### Considered and rejected: a fling per platform
 
