@@ -272,18 +272,23 @@ struct Nested;
 #[derive(Component, Clone, Default)]
 struct Kept;
 
+#[derive(Component, Clone, Default)]
+struct KeptRaw;
+
 /// Text deep in a button is painted in the skin's ink, which the kit
-/// draws; text under `OwnTextColor` keeps its own paint, and a raw text
-/// there is given none.
+/// draws, as the skin first paints it and again as its ink changes; text
+/// under `OwnTextColor` keeps its own paint, and a raw text there is given
+/// none, whether it was there as the skin first painted or came after.
 ///
-/// Wrong answers: `OwnTextColor` stopping the colour but not the paint,
-/// so the kept text painted over (ruled out by its red) or the raw one
-/// given a paint (ruled out by none on it); and the deep text left
+/// Wrong answers: the skin's walk not stopping at `OwnTextColor`, so the
+/// kept text painted over (ruled out by its red, once the ink changes) or
+/// the raw one given a paint (ruled out by none on it); newcomers under
+/// it painted (ruled out by the late pair alike); and the deep text left
 /// unpainted, drawn as spawned (ruled out by the white it came with,
-/// gone).
+/// gone, and by the new ink it takes).
 #[test]
 fn text_deep_in_a_button_follows_its_skin_unless_it_keeps_its_own() {
-    let mut app = app();
+    let mut app = timed_app();
     let kept = Color::srgb(1.0, 0.0, 0.0);
     let raw = Color::srgb(0.0, 0.0, 1.0);
     let caption = bsn_list! {
@@ -293,37 +298,60 @@ fn text_deep_in_a_button_follows_its_skin_unless_it_keeps_its_own() {
         Node
         OwnTextColor
         Kept
+        Children [
+            @theme::text("kept", theme::FONT_SM, Tint::color(kept)) Inside
+            --
+            Text("raw") TextColor({raw}) KeptRaw
+        ]
     };
     app.world_mut().commands().spawn_scene(bsn! {
         @NeonButton { @skin: skin::KEY, @caption: caption }
     });
     app.update();
     let kept_box = find::<Kept>(&mut app);
-    let own = app
+    let late = app
         .world_mut()
         .spawn((Text::new("kept"), Paint(TextColor(kept)), ChildOf(kept_box)))
         .id();
-    let own_raw = app
+    let late_raw = app
         .world_mut()
         .spawn((Text::new("raw"), TextColor(raw), ChildOf(kept_box)))
         .id();
     app.update();
-
+    let own = [find::<Inside>(&mut app), late];
+    let own_raw = [find::<KeptRaw>(&mut app), late_raw];
     let nested = find::<Nested>(&mut app);
-    let world = app.world();
-    let ink = skin::KEY.idle.text.resolve(&Palette::NEON);
-    assert_eq!(
-        world.get::<Paint<TextColor>>(nested),
-        Some(&Paint(TextColor(ink)))
-    );
-    assert_eq!(world.get::<TextColor>(nested).unwrap().0, ink);
-    assert_eq!(
-        world.get::<Paint<TextColor>>(own),
-        Some(&Paint(TextColor(kept)))
-    );
-    assert_eq!(world.get::<TextColor>(own).unwrap().0, kept);
-    assert_eq!(world.get::<Paint<TextColor>>(own_raw), None);
-    assert_eq!(world.get::<TextColor>(own_raw).unwrap().0, raw);
+    let button = find::<NeonButton>(&mut app);
+
+    let check = |app: &App, ink: Color| {
+        let world = app.world();
+        assert_eq!(
+            world.get::<Paint<TextColor>>(nested),
+            Some(&Paint(TextColor(ink)))
+        );
+        assert_eq!(world.get::<TextColor>(nested).unwrap().0, ink);
+        for own in own {
+            assert_eq!(
+                world.get::<Paint<TextColor>>(own),
+                Some(&Paint(TextColor(kept)))
+            );
+            assert_eq!(world.get::<TextColor>(own).unwrap().0, kept);
+        }
+        for own_raw in own_raw {
+            assert_eq!(world.get::<Paint<TextColor>>(own_raw), None);
+            assert_eq!(world.get::<TextColor>(own_raw).unwrap().0, raw);
+        }
+    };
+    check(&app, skin::KEY.idle.text.resolve(&Palette::NEON));
+
+    // Another ink: the skin walks the button again, past what it keeps.
+    app.world_mut().entity_mut(button).insert(skin::ROW_INERT);
+    for _ in 0..60 {
+        app.update();
+    }
+    let muted = skin::ROW_INERT.idle.text.resolve(&Palette::NEON);
+    assert_ne!(muted, skin::KEY.idle.text.resolve(&Palette::NEON));
+    check(&app, muted);
 }
 
 /// The kit's text helpers spawn text with its paint on, from the
