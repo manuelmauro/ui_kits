@@ -797,18 +797,37 @@ which is the new types and systems, not a component per node.
   not others, by executor order, which is the ambiguity this decision
   exists to remove. This is a judgment against the question's letter,
   recorded here for the deciders.
-- **The fade got dearer, in both kits.** `fading/*` is +4.2% and +2.5%
-  before #64, and +7.6% and +5.8% after it, steady across rounds.
-  pastel paints nothing, so the cost is the fade's own: its per-node
-  check of whether the kit draws the background, in a loop whose
-  inlining the fade's docs say is sensitive (`fading/*`). The review's
-  refactor moved it little: in one more session, the slice's first head
-  (b98d881's changes on 8bd7050) was +5.8% and +3.8%, and this head
-  +7.6% and +3.9% (least of three: 109.3 and 111.2 against 103.3 for
-  neon; 132.4 and 132.5 against 127.5 for pastel). Marking each colour
-  `#[inline(always)]` made it worse (+16%). Slice 4 deletes
-  `ColourTracks` and that check with it, and its run decides whether the
-  derivation under a fade costs what the fade did.
+- **The fade got dearer, in both kits, and most of that is back.**
+  `fading/*` was +4.2% and +2.5% before #64, and +7.6% and +5.8% after
+  it, steady across rounds. pastel paints nothing, yet it was not the
+  fade's per-node check of whether the kit draws the background: the
+  fade without that check was no faster. A profile put the time in the
+  fade's own loop. Its code showed Bevy's `AtomicTick::set`, the
+  summary-tick store in `Mut::set_changed`, called out of line in each
+  of the 14 components' paints, where on main it is inlined. Only
+  rustc's MIR inliner can inline it; to LLVM its definition is
+  unavailable. That inliner had stopped inlining `Brush::component`'s
+  `is_some_and` closure once the slice changed what a component's paint
+  inlines. Marking each colour `#[inline(always)]` made it worse
+  (+16%). A `match` in its place restores main's calls. In three more
+  alternating rounds, base 5ff8080 against the head before and after
+  it (least of three, µs):
+
+  | Bench | Base | Before | Change | After | Change |
+  |---|---|---|---|---|---|
+  | `fading/neon/100` | 104.5 | 112.4 | +7.5% | 107.5 | +2.8% |
+  | `fading/pastel/100` | 127.8 | 134.9 | +5.5% | 129.1 | +1.0% |
+  | `easing/neon/100` | 89.4 | 89.7 | +0.4% | 89.9 | +0.5% |
+  | `idle/neon/1000` | 519.3 | 527.6 | +1.6% | 527.7 | +1.6% |
+  | `idle/pastel/tea_party` | 30.7 | 31.0 | +1.0% | 30.8 | +0.3% |
+  | `screen_appears/neon` | 253.7 | 252.9 | -0.3% | 253.7 | 0.0% |
+  | `screen_appears/pastel` | 532.2 | 531.8 | -0.1% | 532.0 | 0.0% |
+
+  What is left in neon, where rows are painted, is the derivation's
+  work under a fade. Most of it is a second walk up the tree for the
+  fades' share (`Fades::left`), once in the derivation and once in the
+  fade. Slice 4, which takes the fade's colour work away, decides
+  whether the derivation under a fade costs what the fade did.
 - `easing/neon/100`, where each frame now writes the paint and the
   derived colour, is +2.1%. `screen_appears/*`, `palette_swaps/*` and
   `popup_spawns/neon` did not move.
