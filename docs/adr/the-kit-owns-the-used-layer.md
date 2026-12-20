@@ -31,6 +31,11 @@ plain marker; the outline is out of the hold model. What it found is
 written into the slice, into the write detection under "The token
 contract", into "Which phase works it out" and into the benchmarks.
 
+Slice 3 has landed: `Paint<TextColor>`, `ContentPainter` writing each
+text's paint, both kits' text helpers spawning painted text, and neon's
+meter painting its text. What it found is written into the slice and
+into what slice 4 is left.
+
 ## Context
 
 ### What the hold model costs
@@ -228,8 +233,9 @@ listed under `Painted` in `anim/colours.rs:527-546`.
   7).
 - **Only what is derived can be painted.** `C` is bound by a sealed
   trait, `paint::Paintable`, implemented for each component as its slice
-  derives it: after slice 1, `BackgroundColor` alone. A `Paint<TextColor>`
-  doesn't compile until slice 3, rather than being accepted and ignored.
+  derives it: after slice 3, `BackgroundColor`, `Outline` and
+  `TextColor`. A `Paint<BorderColor>` doesn't compile until slice 4,
+  rather than being accepted and ignored.
 - **The image tint.** For the `ImageNode` tint, the paint is the tint
   alone. A whole `ImageNode` would copy the handle, and a write to it makes
   Bevy measure the image again (#45 item 5). The type is decided in
@@ -827,11 +833,69 @@ writes raw colours sees.
        without `OwnTextColor` as the control.
    - What a game sees: text of its own inside a widget is given
      `OwnTextColor` and `Paint<TextColor>`.
+   - **What landed.**
+     - `TextColor` is paintable (`derived!(bare: BackgroundColor,
+       TextColor; covered: Outline)`): a text or a span with a
+       `Paint<TextColor>` is drawn by `derive_colours::<TextColor>`, and
+       the fade's `Painted` leaves its colour out (`Owner<TextColor>`).
+     - `ContentPainter` writes each text's `Paint<TextColor>`, only where
+       the ink changes it, and gives a paint, by command, to a text under
+       the widget that has none: a game's text spawned there raw, or one
+       moved in (`paint_newcomers`). The command lands before
+       `FinalPaint`, so the text is drawn from its paint in that frame.
+       Under `OwnTextColor` it writes nothing: a painted text keeps its
+       paint, and a raw one is given none, and fades as before until
+       slice 4. The painter still writes an `InkIcon`'s tint and an
+       `InkMark`'s `BorderColor` as Bevy's components: the tint and the
+       border are slice 4's.
+     - neon's and pastel's `styled_text` (behind `theme::text`,
+       `display`, `caption`, `hand`, `flourish`, `in_face`) spawn text
+       with `tinted(color, |c| Paint(TextColor(c)))`. neon's meter writes
+       its text's paint (`update_meters`).
+     - The red tests, in `headless_ui/src/used.rs` unless named:
+       `a_painted_text_and_span_are_drawn_from_their_paints_under_fades`
+       (a game's paint on a text and on a span, under two fades, beside
+       a raw span), `a_text_paint_taken_away_under_a_fade_fades_once_and_comes_back_in_full`,
+       `a_write_to_a_painted_text_colour_is_undone_and_warned_of`,
+       `the_fade_draws_a_painted_texts_background_again_without_a_warning`,
+       `a_clone_of_a_faded_text_copies_its_paint_or_its_colour_as_drawn`
+       and `a_keep_clone_onto_a_text_leaves_its_own_paint_and_draws_the_one_it_gives`;
+       in `paint.rs`, `a_widgets_ink_paints_its_text_unless_it_keeps_its_own`
+       (raw and painted text under a widget, and both under
+       `OwnTextColor`, as the ink changes and under a fade, with no
+       warning); in neon's `widgets.rs`,
+       `a_span_added_to_a_label_under_a_fade_fades_in_its_frame`,
+       `text_deep_in_a_button_follows_its_skin_unless_it_keeps_its_own`
+       (ported to a paint of its own, with a raw text under
+       `OwnTextColor` given none), `what_comes_into_a_settled_skin_is_painted`
+       (a raw and a painted newcomer), `the_text_helpers_spawn_text_painted`
+       (in pastel's too) and the meter's paint in
+       `a_meter_fills_to_its_value_and_follows_it`. In `anim/mod.rs`,
+       `a_clear_texts_background_fades_as_bevy_draws_it` now pins the
+       mark on the layout.
+     - Two counts changed: as a neon button eases, its label's
+       `Paint<TextColor>` is written as well as its `TextColor`; as a
+       pastel button is pressed, whose label keeps its ink, neither is
+       (`counts::a_press_repaints_only_its_button_from_the_frame_it_lands`).
+     - Three things the slice found that this ADR had wrong or left out.
+       The fade drew a text's faded `TextBackgroundColor` again by
+       marking the text's `TextColor`, which the kit owns once the text
+       is painted, so the derivation took the mark for a game's write
+       and warned of it. Bevy 0.20 also draws a text again for a change
+       to its `TextLayoutInfo` (`extract_uinode_changes`), which nothing
+       but the extraction reads, so the fade marks that instead, and no
+       write check needs to excuse it. neon's meter was listed with the
+       displays in slice 4, but its text comes from the text helpers, so
+       once they paint, its raw write would be undone: it paints its
+       text here, and its bar stays slice 4's. And a text the painter
+       reaches without a paint is given one by command, which moves its
+       archetype: only the text helpers' text comes painted.
 4. **Every other colour component, and every other kit writer.**
    - What it delivers: borders, gradients, shadows, the image tint (a
      tint-only paint, written through `ImageRedraw`), the text extras,
      `InlineImage`, and `TextCursorStyle`, plus pastel's skins and pattern
-     layers, the glow, neon's checkbox and displays, and `themed`/`tinted`
+     layers, the glow, neon's checkbox and displays (the meter's text is
+     slice 3's), `ContentPainter`'s icons and marks, and `themed`/`tinted`
      producing paints. It deletes `ColourTracks` and the rest of
      `anim/colours.rs` (above), and the 15 tests listed.
    - What a game sees: **this is the breaking slice.** A node under a
@@ -843,9 +907,11 @@ writes raw colours sees.
      - *How `C` is written and marked.* `derive_colours` takes `&mut C`,
        reads `Changed<C>` and marks `C`. The image tint writes through
        `ImageRedraw`, past `ImageNode`'s change detection, and marks
-       `ImageNodeSize`; a `TextBackgroundColor` needs its text's
-       `TextColor` marked for Bevy 0.20 to draw it again (as
-       `anim/colours.rs` does). The tint's paint type is not decided
+       `ImageNodeSize`; a `TextBackgroundColor` needs its text marked for
+       Bevy 0.20 to draw it again: since slice 3 the fade marks the
+       text's `TextLayoutInfo` for that, not its `TextColor`, which the
+       kit owns on a painted text, and the derivation can do the same,
+       which no write check judges. The tint's paint type is not decided
        yet (settled under "The rule"), and the shape of that hook (a
        `QueryData` for the used value, with its own write, mark and
        last-change tick) follows from it, so it is added with the tint,
