@@ -131,13 +131,11 @@ pub(crate) struct VelocityTracker {
 }
 
 impl VelocityTracker {
-    /// `finger` pressed at `now`, while the drag follows none: if the drag
-    /// goes on to follow it, its first sample is where it pressed, then.
-    /// Presses of fingers no longer `down` are forgotten.
+    /// `finger` pressed at `now`, while the drag follows none (so no move
+    /// is tracked: the drag's end forgets them): if the drag goes on to
+    /// follow it, its first sample is where it pressed, then. Presses of
+    /// fingers no longer `down` are forgotten.
     pub fn press(&mut self, finger: Finger, now: Stamp, down: impl Fn(Finger) -> bool) {
-        if !self.samples.is_empty() {
-            return;
-        }
         self.pressed.retain(|&(f, _)| f != finger && down(f));
         self.pressed.push((finger, now));
     }
@@ -813,5 +811,45 @@ mod tests {
         track.press(FINGER, pressed, |_| true);
         track.moved(other, next, Vec2::new(0.0, 10.0));
         assert_eq!(track.release(next), Vec2::ZERO);
+    }
+
+    /// A press is kept for each finger still down, the latest of each:
+    /// the drag may go on to follow any of them, from where it last
+    /// pressed. A finger that pressed, then another, then moved alone,
+    /// reads 600 dp/s from its own press; one that pressed, lifted and
+    /// pressed again a frame later reads 600 dp/s from its second press;
+    /// a press of a finger lifted since is forgotten.
+    ///
+    /// Wrong-answer: only the latest press kept, of any finger; or a
+    /// finger's first press kept over its next.
+    /// Ruled-out-by: 600 dp/s from the first of two fingers' presses (its
+    /// press forgotten, one move tells nothing); and 600 from a press
+    /// again (300 from the first, two frames before the move).
+    #[test]
+    fn each_finger_down_keeps_its_latest_press() {
+        let other = Finger {
+            pointer: PointerId::Touch(2),
+        };
+        let (first, second, moved) = (
+            at(0.0, -1.0 / 60.0),
+            at(1.0 / 60.0, 0.0),
+            at(2.0 / 60.0, 1.0 / 60.0),
+        );
+        let mut track = VelocityTracker::default();
+        track.press(FINGER, second, |_| true);
+        track.press(other, second, |_| true);
+        track.moved(FINGER, moved, Vec2::new(0.0, 10.0));
+        let v = track.release(moved).y;
+        assert!((v - 600.0).abs() < 1e-2, "beside another's press: {v}");
+        let mut track = VelocityTracker::default();
+        track.press(FINGER, first, |_| true);
+        track.press(FINGER, second, |_| true);
+        track.moved(FINGER, moved, Vec2::new(0.0, 10.0));
+        let v = track.release(moved).y;
+        assert!((v - 600.0).abs() < 1e-2, "pressed again: {v}");
+        let mut track = VelocityTracker::default();
+        track.press(other, first, |_| true);
+        track.press(FINGER, second, |finger| finger != other);
+        assert_eq!(track.pressed, [(FINGER, second)], "the lifted one's gone");
     }
 }
