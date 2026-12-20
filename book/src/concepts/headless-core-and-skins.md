@@ -104,7 +104,9 @@ as `skin::SkinIcon`, and `skin::SkinStripe` in neon or `skin::SkinMark`
 in pastel). The core's `ContentPainter`
 walks down from the widget and colours each one, stopping at nested
 widgets (they paint their own content) and at `OwnTextColor`, which
-keeps the colour of the node it is on and everything under it.
+keeps the colour of the node it is on and everything under it. A text's
+colour is written as its `Paint<TextColor>`, which the kit draws (see
+[Values the game writes](values-the-game-writes.md#in-slices-the-kit-owns-the-used-layer)).
 
 The whole contract between a look and the core has five steps. A kit
 adds `HeadlessUiPlugin` once (more than one kit may: it sets up once),
@@ -119,7 +121,7 @@ them. Then, in each frame, the kit:
    [used-layer slice 1](values-the-game-writes.md#in-slices-the-kit-owns-the-used-layer)
    on, neon gives its fill as a `Paint<BackgroundColor>`), and its
    `ContentInk`, and paints the content with that ink in the same
-   system.
+   system (from slice 3 on, the text's ink as its `Paint<TextColor>`).
 
 And it keeps `FocusRing` and `OverscrollGlow` in step with its palette,
 as above. A third kit would follow the same steps. headless_ui's README

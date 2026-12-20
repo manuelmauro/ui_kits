@@ -77,11 +77,12 @@ Colours work differently, in two ways.
 
 **On kit widgets, the look decides.** A skinned widget's fill, frame and
 glow come from its `Skin`. The text inside it comes from its
-`ContentInk`. If you write `BackgroundColor` on a skinned button, the
-skin's colour wins: restyle a kit widget by giving it a different
-`Skin`. To keep a different colour on text
-inside a widget, mark the text `OwnTextColor` and give it its own
-`TextColor`.
+`ContentInk`, which the kit writes as each text's `Paint<TextColor>`
+(from slice 3 on, below). If you write `BackgroundColor` on a skinned
+button, the skin's colour wins: restyle a kit widget by giving it a
+different `Skin`. To keep a different colour on text inside a widget,
+mark the text `OwnTextColor` and give it a `Paint<TextColor>` of its
+own.
 
 **Under a fade, everything dims.** `FadeOut` dims every colour that
 Bevy's UI draws, on the node and everything under it: backgrounds,
@@ -148,8 +149,17 @@ Slice by slice:
   neither paint nor ring), with a warning in a debug build; one written
   in `Last` after `FinalPaint` shows its colour for that frame, and is
   replaced in the next.
-- **From slice 3 on, text of your own inside a kit widget** gets
-  `OwnTextColor` and a `Paint<TextColor>`.
+- **From slice 3 on, text is painted.** The text and spans inside a
+  kit widget take the widget's ink as their `Paint<TextColor>`, which
+  the kit draws, dimmed under a fade; a text spawned there without one
+  is given one. The kits' text helpers (`theme::text` and the rest)
+  spawn text with its paint already on. Text of your own inside a kit
+  widget gets `OwnTextColor` and a `Paint<TextColor>`: under
+  `OwnTextColor` the kit leaves the paint to you, and gives a raw text
+  none. A raw `TextColor` written on a painted text is replaced, with a
+  warning in a debug build. A text with a raw `TextColor` and no paint,
+  outside a widget or under `OwnTextColor`, still fades as before until
+  slice 4.
 - **In slice 4, the breaking one,** you colour nodes a fade may reach
   through `Paint<C>`, such as `Paint<BackgroundColor>`, and not through
   Bevy's colour components. The kits' `themed` and `tinted` helpers
