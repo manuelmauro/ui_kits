@@ -1177,6 +1177,26 @@ Nothing moved by more than 2%, so nothing was profiled. The fade,
 which now asks `used::Owner` for each node's background and outline
 in place of two `Has` checks, costs what it did.
 
+**Slice 3's validation run**, base a6cc472 (`origin/main`) against the
+reviewed head, the same method: four benchmarks the slice's paths
+touch, two alternating rounds from separate builds, binaries checked to
+differ (shasum `cc1280c` against `db73b2c`), started with no `rustc`
+running (load falling from 13 to 3). Criterion medians in µs, least of
+two; every pair of rounds agreed within 1.1%:
+
+| Bench | Base | Head | Change | Base rounds | Head rounds |
+|---|---|---|---|---|---|
+| `easing/neon/100` | 92.64 | 94.53 | +2.0% | 92.70, 92.64 | 94.53, 94.63 |
+| `fading/neon/100` | 108.49 | 112.04 | +3.3% | 108.49, 109.66 | 112.04, 112.97 |
+| `fading/pastel/100` | 131.75 | 135.04 | +2.5% | 131.75, 132.35 | 135.86, 135.04 |
+| `screen_appears/neon` | 254.66 | 260.98 | +2.5% | 254.66, 255.52 | 263.82, 260.98 |
+
+Nothing moved by more than 5%, so nothing was profiled. The fade's
+loop asks one more `Owner` per node, and marks a text's layout in
+place of its colour; a neon label's ease writes its `Inked` as well as
+its `TextColor`; and each kit text in a widget moves archetype once as
+its `Inked` is inserted.
+
 ## Consequences
 
 - **Copies, moves, despawns and filtered clones of coloured nodes
