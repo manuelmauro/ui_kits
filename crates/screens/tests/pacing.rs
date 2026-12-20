@@ -531,3 +531,31 @@ fn a_motion_set_off_after_a_sleep_starts_from_a_frame_step() {
         assert_eq!(slept, at_once, "{name}");
     }
 }
+
+/// A screen faded from a game's system in `Last`, after the kit's fades
+/// ticked in that frame, still fades to the end in an idle app: a fade
+/// just put on asks for the frame that starts it.
+///
+/// Wrong answer: a fade that asks only once it has ticked: put on after
+/// the frame's tick, nothing asks for the next frame, and the screen stays
+/// unfaded until the next input.
+#[test]
+fn an_idle_app_fades_a_screen_faded_late_in_the_frame() {
+    #[derive(Resource)]
+    struct FadeNow(Entity);
+    for (_, mut app) in tea_parties(900) {
+        let root = one::<SafeAreaRoot>(&mut app);
+        app.insert_resource(FadeNow(root)).add_systems(
+            Last,
+            |now: Option<Res<FadeNow>>, mut commands: Commands| {
+                if let Some(now) = now {
+                    commands
+                        .entity(now.0)
+                        .insert(FadeOut::new(0.5, AfterFade::Stay));
+                    commands.remove_resource::<FadeNow>();
+                }
+            },
+        );
+        left_alone(&mut app, &at_rest());
+    }
+}

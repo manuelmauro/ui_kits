@@ -11,6 +11,7 @@ use bevy::{
     },
     picking::Pickable,
     prelude::*,
+    window::RequestRedraw,
 };
 
 use crate::a11y::HiddenFlag;
@@ -213,6 +214,7 @@ impl Plugin for AnimPlugin {
         app.add_plugins((crate::popup::PopupPlugin, crate::used::UsedPlugin))
             .register_type::<FadeOut>()
             .add_observer(start_fade)
+            .add_observer(ask_for_a_fade)
             .add_observer(stop_fade)
             .add_observer(adopt_newcomer::<ChildOf>)
             .add_observer(adopt_newcomer::<PopupOf>)
@@ -279,6 +281,24 @@ fn start_fade(
 ) {
     commands.entity(add.entity).try_insert(Fading::default());
     mark_faded(add.entity, &tree, &unfaded, &mut commands);
+}
+
+/// Asks for the next frame for a fade put on or changed that is on its
+/// way, as [`tick_fades`] does for one it moves: put on after the frame's
+/// tick (a game's system in `PostUpdate` or `Last`), the fade starts in
+/// the next frame, which nothing else would ask for.
+fn ask_for_a_fade(
+    insert: On<Insert<FadeOut>>,
+    fades: Query<(&FadeOut, Option<&Fading>)>,
+    mut redraw: MessageWriter<RequestRedraw>,
+) {
+    let Ok((fade, fading)) = fades.get(insert.entity) else {
+        return;
+    };
+    let elapsed = fading.map_or(0.0, |fading| fading.elapsed);
+    if fade.seconds.is_finite() && fade.progress(elapsed) < 1.0 {
+        redraw.write(RequestRedraw);
+    }
 }
 
 fn stop_fade(remove: On<Remove<FadeOut>>, mut commands: Commands) {
