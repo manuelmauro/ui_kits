@@ -189,6 +189,30 @@ growing, for code that hasn't been written yet.
 - **Not a gate.** Benchmarks are wall-clock and noisy; keep them out of the
   routine check, and repeat a noisy run rather than believe it.
 
+#### Keep benchmarking cheap
+
+Benchmarks are slow, and they need a quiet machine. Run without limits, they
+cost more time than the rest of a change. So:
+
+- **Only when the change needs it.** Benchmark a change that touches a hot
+  path or claims a speedup. Docs, tests, API reshuffles, re-exports and
+  dependency bumps get none.
+- **A handful, chosen for the path.** At most about four benchmarks, picked
+  for the code the change touches. Never the whole suite per change: run the
+  whole suite once per release.
+- **Once per change, by one agent.** Benchmark the final head against the
+  base once, at the end. When several agents work on one change
+  (implementer, reviewers, validator), only the one that verifies it
+  last benchmarks, never more than one of them.
+- **Two alternating rounds.** Base, head, base, head, each built in its own
+  directory, with the binaries checked to differ. Rerun only a benchmark
+  whose two rounds disagree by more than about 3%.
+- **Don't wait for perfect quiet.** Start when nothing is compiling, note the
+  load, and report the spread. A clean result is not worth waiting hours for.
+- **Profile only a real regression.** Above about 5%, find the cause with
+  the profiler and fix it. Below that, quote the number in the change's
+  description and move on.
+
 ## Build in vertical slices
 
 How work is ordered, within the three commitments above.
