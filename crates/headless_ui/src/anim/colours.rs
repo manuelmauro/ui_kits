@@ -13,13 +13,10 @@ use bevy::{
 };
 
 use crate::{
-    focus::Ringed,
     hold::{Gone, Kind, Record, Thing},
-    paint::{
-        Paint,
-        sealed::{Colours, dim},
-    },
+    paint::sealed::{Colours, dim},
     redraw::{ImageRedraw, ImageRedrawItem},
+    used::Owner,
 };
 
 /// Each colour a node under a fade draws, as it would be without the fade,
@@ -510,14 +507,13 @@ pub(crate) struct Painted {
     background: Option<&'static mut BackgroundColor>,
     /// Whether the kit draws the background, from its paint: the fade
     /// leaves it out (see [`crate::used`]).
-    kit_draws_background: Has<Paint<BackgroundColor>>,
+    background_owner: Owner<BackgroundColor>,
     outer: Option<&'static mut OuterColor>,
     border: Option<&'static mut BorderColor>,
     outline: Option<&'static mut Outline>,
-    /// Whether the kit draws the outline, from its paint or its ring: the
-    /// fade leaves it out too.
-    kit_paints_outline: Has<Paint<Outline>>,
-    kit_rings_outline: Has<Ringed>,
+    /// Whether the kit draws the outline, from its paint or the ring, or
+    /// on an indicator with neither: the fade leaves it out too.
+    outline_owner: Owner<Outline>,
     background_gradient: Option<&'static mut BackgroundGradient>,
     border_gradient: Option<&'static mut BorderGradient>,
     shadow: Option<&'static mut BoxShadow>,
@@ -545,13 +541,15 @@ impl PaintedItem<'_, '_> {
     /// Goes over each component, always in this order, which numbers them.
     #[inline(always)]
     fn paint(&mut self, brush: &mut Brush) {
-        brush.component(unpainted(&mut self.background, self.kit_draws_background));
+        brush.component(unpainted(
+            &mut self.background,
+            self.background_owner.owned(),
+        ));
         debug_assert_eq!(brush.component, BACKGROUND, "the background's number");
         brush.component(self.outer.as_mut());
         debug_assert_eq!(brush.component, OUTER, "the outer colour's number");
         brush.component(self.border.as_mut());
-        let kit_draws_outline = self.kit_paints_outline || self.kit_rings_outline;
-        brush.component(unpainted(&mut self.outline, kit_draws_outline));
+        brush.component(unpainted(&mut self.outline, self.outline_owner.owned()));
         brush.component(self.background_gradient.as_mut());
         brush.component(self.border_gradient.as_mut());
         brush.component(self.shadow.as_mut());

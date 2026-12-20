@@ -390,7 +390,6 @@ mod tests {
     #[test]
     fn a_ring_written_each_frame_before_layout_is_laid_out_as_the_ring() {
         let (mut app, w) = app();
-        single_threaded(&mut app);
         let ringed = w.ringed;
         app.add_systems(
             PostUpdate,
@@ -400,6 +399,7 @@ mod tests {
             .after(UiPhase::FocusRings)
             .before(bevy::ui::UiSystems::Layout),
         );
+        single_threaded(&mut app);
         let warnings = Warnings;
         app.world_mut()
             .resource_mut::<InputFocus>()
@@ -804,5 +804,184 @@ mod tests {
         frame(&mut app);
         frame(&mut app);
         assert_eq!(warned, Vec::<String>::new());
+    }
+
+    /// The colour a game writes, once, over a node's outline.
+    #[derive(Resource, Default)]
+    struct Recolour(Option<(Entity, Outline)>);
+
+    fn recolour_once(mut write: ResMut<Recolour>, mut outlines: Query<&mut Outline>) {
+        if let Some((entity, outline)) = write.0.take() {
+            match outlines.get_mut(entity) {
+                Ok(mut found) => *found = outline,
+                Err(_) => panic!("no outline to write"),
+            }
+        }
+    }
+
+    /// Where a game writes an indicator's outline raw, and what else
+    /// happens in that frame.
+    #[derive(Clone, Copy, Debug)]
+    enum Moment {
+        /// Its colour, in `Update`, as focus comes to it.
+        AsFocusComes,
+        /// Its colour, in `PostUpdate` before the rings, as focus comes.
+        BeforeTheRings,
+        /// Its colour, in `Update`, as the ring's colour alone changes.
+        AsTheRingIsRecoloured,
+        /// A whole outline of the ring's size, put on a bare indicator
+        /// just before the frame focus comes to it.
+        PutOnAsFocusComes,
+    }
+
+    /// A raw write to an indicator's outline is warned of once, naming the
+    /// node, in the frames a game is most likely to make one: as focus
+    /// comes, and as the ring is recoloured. The ring is drawn all the
+    /// same.
+    ///
+    /// Wrong answers: a write taken for one made before the kit drew the
+    /// node because the ring came after it, when the indicator was the
+    /// kit's already (ruled out as focus comes, from `Update` or just
+    /// before the rings, and on a bare indicator); and a write that
+    /// changes no width or offset taken for the kit's own, because the
+    /// kit marked the outline in that frame for its colour (ruled out as
+    /// the ring is recoloured, and by the bare indicator's outline of the
+    /// ring's size).
+    #[test]
+    fn a_raw_write_as_the_ring_comes_or_is_recoloured_is_warned_of() {
+        for moment in [
+            Moment::AsFocusComes,
+            Moment::BeforeTheRings,
+            Moment::AsTheRingIsRecoloured,
+            Moment::PutOnAsFocusComes,
+        ] {
+            let (mut app, w) = app();
+            single_threaded(&mut app);
+            let warnings = Warnings;
+            app.init_resource::<Recolour>();
+            match moment {
+                Moment::BeforeTheRings => {
+                    app.add_systems(PostUpdate, recolour_once.before(UiPhase::FocusRings))
+                }
+                _ => app.add_systems(Update, recolour_once),
+            };
+            let node = match moment {
+                Moment::PutOnAsFocusComes => w.bare,
+                _ => w.ringed,
+            };
+            if let Moment::AsTheRingIsRecoloured = moment {
+                focus(&mut app, Some(node));
+                app.world_mut().resource_mut::<FocusRing>().color = GREEN;
+            } else {
+                app.world_mut()
+                    .resource_mut::<InputFocus>()
+                    .set(node, FocusCause::Navigated);
+            }
+            // Of the size the node has, or will have: its colour alone.
+            let size = match moment {
+                Moment::AsTheRingIsRecoloured | Moment::PutOnAsFocusComes => ring(&app),
+                _ => own(),
+            };
+            let written = Outline {
+                color: BLUE,
+                ..size
+            };
+            if let Moment::PutOnAsFocusComes = moment {
+                app.world_mut().entity_mut(node).insert(written);
+            } else {
+                app.world_mut().resource_mut::<Recolour>().0 = Some((node, written));
+            }
+            let warned = warnings.in_a_frame(&mut app);
+            assert_eq!(outline(&app, node), Some(ring(&app)), "{moment:?}");
+            #[cfg(debug_assertions)]
+            {
+                assert_eq!(warned.len(), 1, "{moment:?}: {warned:?}");
+                assert!(warned[0].contains(&format!("{node}")), "{moment:?}");
+            }
+            #[cfg(not(debug_assertions))]
+            assert_eq!(warned, Vec::<String>::new(), "{moment:?}");
+        }
+    }
+
+    /// An indicator painted an outline of the ring's width and offset, in
+    /// another colour, is drawn in the ring's colour as focus comes, and
+    /// in its paint's as focus goes: what changes is its colour alone.
+    ///
+    /// Wrong answer: the colours drawn again only for a change to the
+    /// paint or to the width and offset, which leaves the paint's colour
+    /// under the ring, and the ring's after it (ruled out by both).
+    #[test]
+    fn a_ring_of_the_paints_size_changes_its_colour_as_it_comes_and_goes() {
+        let (mut app, w) = app();
+        let same_size = Outline {
+            color: BLUE,
+            ..ring(&app)
+        };
+        app.world_mut()
+            .entity_mut(w.ringed)
+            .insert(Paint(same_size));
+        app.update();
+        assert_eq!(outline(&app, w.ringed), Some(same_size), "its paint");
+        focus(&mut app, Some(w.ringed));
+        assert_eq!(outline(&app, w.ringed), Some(ring(&app)), "the ring");
+        focus(&mut app, None);
+        assert_eq!(outline(&app, w.ringed), Some(same_size), "its paint again");
+    }
+
+    /// A ring restyled after layout, in `Last` before the colours are
+    /// drawn, takes its new colour in that frame, and its new width from
+    /// the next, which is when layout first sees it.
+    ///
+    /// Wrong answer: the restyle seen only as the outlines are laid out,
+    /// so its colour lags a frame behind it (ruled out by the green in
+    /// the frame of the restyle).
+    #[test]
+    fn a_ring_restyled_after_layout_takes_its_colour_in_that_frame() {
+        let (mut app, w) = app();
+        focus(&mut app, Some(w.ringed));
+        let restyled = FocusRing {
+            width: px(6),
+            offset: px(1),
+            color: GREEN,
+        };
+        app.add_systems(
+            Last,
+            (move |mut ring: ResMut<FocusRing>| {
+                ring.set_if_neq(restyled);
+            })
+            .before(UiPhase::FinalPaint),
+        );
+        app.update();
+        let drawn = outline(&app, w.ringed).unwrap();
+        assert_eq!(drawn.color, GREEN, "its colour at once");
+        assert_eq!(laid_out(&app, w.ringed), (4.0, 6.0), "the old width still");
+        app.update();
+        assert_eq!(outline(&app, w.ringed), Some(restyled.outline()), "next");
+        assert_eq!(laid_out(&app, w.ringed), (12.0, 2.0), "laid out next");
+    }
+
+    /// A ring inserted again unchanged writes no outline: nothing is drawn
+    /// again for it.
+    ///
+    /// Wrong answer: every ringed outline marked as changed for any write
+    /// to the ring, so drawn again each frame a game sets it (ruled out by
+    /// the outline's change tick, as it was).
+    #[test]
+    fn a_ring_inserted_again_unchanged_writes_no_outline() {
+        let (mut app, w) = app();
+        focus(&mut app, Some(w.ringed));
+        app.update();
+        let tick = |app: &App| {
+            app.world()
+                .entity(w.ringed)
+                .get_ref::<Outline>()
+                .unwrap()
+                .last_changed()
+        };
+        let before = tick(&app);
+        let same = *app.world().resource::<FocusRing>();
+        app.insert_resource(same);
+        app.update();
+        assert_eq!(tick(&app), before);
     }
 }
