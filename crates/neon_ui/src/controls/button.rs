@@ -19,8 +19,9 @@ pub struct NeonButton;
 
 /// Props of a [`NeonButton`].
 pub struct NeonButtonProps {
-    /// What the button shows. Text anywhere in it takes the skin's text
-    /// colour, unless marked [`skin::OwnTextColor`].
+    /// What the button shows. Text anywhere in it is drawn in the skin's
+    /// text colour, unless marked [`skin::OwnTextColor`]: give text of
+    /// your own there that and a `Paint<TextColor>`.
     pub caption: Box<dyn SceneList>,
     pub skin: Skin,
 }

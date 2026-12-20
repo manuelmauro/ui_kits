@@ -22,7 +22,7 @@ use neon_ui::{
         StatValue, TableRow,
     },
     headless::{PageChanged, Pager, PagerStep, Stepper, StepperKey, stepper_self_update},
-    paint::Paint,
+    paint::{Inked, Paint},
     skin::{self, OwnTextColor},
     theme::{self, Palette, Tint, neon},
 };
@@ -275,14 +275,15 @@ struct Kept;
 #[derive(Component, Clone, Default)]
 struct KeptRaw;
 
-/// Text deep in a button is painted in the skin's ink, which the kit
+/// Text deep in a button is inked in the skin's ink, which the kit
 /// draws, as the skin first paints it and again as its ink changes; text
 /// under `OwnTextColor` keeps its own paint, and a raw text there is given
-/// none, whether it was there as the skin first painted or came after.
+/// no ink and no paint, whether it was there as the skin first painted or
+/// came after.
 ///
 /// Wrong answers: the skin's walk not stopping at `OwnTextColor`, so the
-/// kept text painted over (ruled out by its red, once the ink changes) or
-/// the raw one given a paint (ruled out by none on it); newcomers under
+/// kept text inked (ruled out by its red, and no ink on it) or the raw
+/// one given a paint or the ink (ruled out by none on it); newcomers under
 /// it painted (ruled out by the late pair alike); and the deep text left
 /// unpainted, drawn as spawned (ruled out by the white it came with,
 /// gone, and by the new ink it takes).
@@ -325,10 +326,7 @@ fn text_deep_in_a_button_follows_its_skin_unless_it_keeps_its_own() {
 
     let check = |app: &App, ink: Color| {
         let world = app.world();
-        assert_eq!(
-            world.get::<Paint<TextColor>>(nested),
-            Some(&Paint(TextColor(ink)))
-        );
+        assert_eq!(world.get::<Inked>(nested).map(Inked::colour), Some(ink));
         assert_eq!(world.get::<TextColor>(nested).unwrap().0, ink);
         for own in own {
             assert_eq!(
@@ -336,9 +334,11 @@ fn text_deep_in_a_button_follows_its_skin_unless_it_keeps_its_own() {
                 Some(&Paint(TextColor(kept)))
             );
             assert_eq!(world.get::<TextColor>(own).unwrap().0, kept);
+            assert!(world.get::<Inked>(own).is_none());
         }
         for own_raw in own_raw {
             assert_eq!(world.get::<Paint<TextColor>>(own_raw), None);
+            assert!(world.get::<Inked>(own_raw).is_none());
             assert_eq!(world.get::<TextColor>(own_raw).unwrap().0, raw);
         }
     };
@@ -899,7 +899,7 @@ fn what_comes_into_a_settled_skin_is_painted() {
     let text = world
         .spawn((Text::new("x"), TextColor(Color::WHITE), ChildOf(widget)))
         .id();
-    // A paint there is the skin's to write, and the skin writes over it.
+    // A paint there is covered by the skin's ink, and left as it is.
     let painted = world
         .spawn((
             Text::new("y"),
@@ -912,25 +912,29 @@ fn what_comes_into_a_settled_skin_is_painted() {
     assert_eq!(world.get::<ImageNode>(icon).unwrap().color, neon::VIOLET);
     assert_eq!(world.get::<BorderColor>(mark).unwrap().top, neon::VIOLET);
     for text in [text, painted] {
-        assert_eq!(
-            world.get::<Paint<TextColor>>(text),
-            Some(&Paint(TextColor(neon::VIOLET)))
-        );
+        let inked = world.get::<Inked>(text).map(Inked::colour);
+        assert_eq!(inked, Some(neon::VIOLET));
         assert_eq!(world.get::<TextColor>(text).unwrap().0, neon::VIOLET);
     }
+    assert_eq!(
+        world.get::<Paint<TextColor>>(painted),
+        Some(&Paint(TextColor(Color::WHITE))),
+        "its own paint, kept"
+    );
+    assert_eq!(world.get::<Paint<TextColor>>(text), None, "no paint");
 }
 
-/// A span added to a button's label under a fade takes the label's ink
-/// as its paint, and is drawn in its first frame dimmed once, by the
+/// A span added to a button's label under a fade is inked as the label
+/// is, and is drawn in its first frame dimmed once, by the
 /// fade's share, as the label is.
 ///
-/// Wrong answers: the newcomer painted a frame late, or drawn from its
-/// paint a frame late, so shown white in its first frame (ruled out by
+/// Wrong answers: the newcomer inked a frame late, or drawn from its
+/// ink a frame late, so shown white in its first frame (ruled out by
 /// its colour in that frame); and the fade dimming the ink the kit drew
 /// again, so twice, the label too (ruled out by the share of the ink's
 /// alpha the button's own painted fill is drawn with, exactly).
 #[test]
-fn a_span_added_to_a_label_under_a_fade_is_painted_and_dimmed_once_in_its_frame() {
+fn a_span_added_to_a_label_under_a_fade_is_inked_and_dimmed_once_in_its_frame() {
     use neon_ui::anim::{AfterFade, FadeOut};
     let mut app = timed_app();
     app.world_mut().commands().spawn_scene(bsn! {
@@ -956,10 +960,7 @@ fn a_span_added_to_a_label_under_a_fade_is_painted_and_dimmed_once_in_its_frame(
     let left = world.get::<BackgroundColor>(button).unwrap().0.alpha() / fill.alpha();
     assert!(0.0 < left && left < 1.0, "fading: {left}");
     let ink = skin::ROW.idle.text.resolve(&Palette::NEON);
-    assert_eq!(
-        world.get::<Paint<TextColor>>(span),
-        Some(&Paint(TextColor(ink)))
-    );
+    assert_eq!(world.get::<Inked>(span).map(Inked::colour), Some(ink));
     for (text, name) in [(label, "the label"), (span, "the span")] {
         let shown = world.get::<TextColor>(text).unwrap().0;
         assert_eq!(shown.with_alpha(1.0), ink.with_alpha(1.0), "{name}");

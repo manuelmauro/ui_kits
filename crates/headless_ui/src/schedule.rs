@@ -23,7 +23,10 @@
 //! the kits' widgets and their headless parts take it up, so it shows in
 //! that frame. One that reads what the kits did in the frame (a look, a
 //! label, a [`ContentInk`](crate::paint::ContentInk)) goes after
-//! [`UiPhase::Looks`]. One that spawns, despawns or moves a kit's widgets
+//! [`UiPhase::Looks`]. One that moves text into or out of a kit's widget,
+//! or gives or takes away [`OwnTextColor`](crate::paint::OwnTextColor),
+//! goes before [`UiPhase::Looks`], where the kit settles the text's ink, so
+//! it shows in that frame. One that spawns, despawns or moves a kit's widgets
 //! or their parts in `PostUpdate` (a carousel's pages, a skinned widget)
 //! goes before [`UiPhase::Structure`], where the kits take up the tree.
 //! One that writes what layout reads in `PostUpdate`, a node's

@@ -24,9 +24,10 @@
 //!   after everything that spawns, moves or colours nodes in `Update` and
 //!   `PostUpdate`, as the fade does, since Bevy reads colours only to
 //!   draw them. It goes over the nodes it draws that are under a fade,
-//!   every frame; those whose paint or `C` changed, or that came to be
-//!   covered; those no longer covered; and every covered node as what
-//!   covers them changes. A node no fade covers any more is still marked
+//!   every frame; those whose paint, `C` or cover changed or came (a
+//!   text's [`Inked`], the cover each text has of its own); those no
+//!   longer covered; and every covered node as what covers them all
+//!   changes (the focus ring). A node no fade covers any more is still marked
 //!   as faded as it goes, before the fade lets go of it, so it is drawn
 //!   undimmed in that frame. The colour systems write no component in
 //!   common, so they run side by side ([`Derive`]).
@@ -48,7 +49,7 @@ use bevy::{
 
 use crate::anim::{Faded, Fades};
 use crate::focus::{FocusIndicator, FocusRing, FocusWithinIndicator, Ringed};
-use crate::paint::{Paint, Paintable, sealed::dim};
+use crate::paint::{Inked, Paint, Paintable, sealed::dim};
 use crate::schedule::UiPhase;
 
 /// The components the kit derives, each paintable and drawn from its
@@ -66,6 +67,8 @@ macro_rules! derived {
                 type Cover = Bare;
                 type Marks = ();
                 type Marked = ();
+
+                const COVERED: Option<&'static str> = None;
 
                 fn cover(_: &Bare, covered: &Uncovered) -> Self {
                     match *covered {}
@@ -85,7 +88,7 @@ macro_rules! derived {
     };
 }
 
-derived!(bare: BackgroundColor, TextColor; covered: Outline);
+derived!(bare: BackgroundColor; covered: Outline, TextColor);
 
 /// How the kit draws a paintable component, and on which nodes: from the
 /// node's paint, unless something the kit shows covers it (the focus
@@ -102,6 +105,10 @@ pub(crate) trait Derived: Paintable {
     type Marks: Bundle;
     /// Those of [`Derived::Marks`] a node has, read for when each came.
     type Marked: ReadOnlyQueryData + 'static;
+
+    /// What a game writes instead of `Self` on a covered node, if not its
+    /// paint: what a debug build says of a write to it there.
+    const COVERED: Option<&'static str>;
 
     /// What covers the paint of a node, `covered`.
     fn cover(cover: &Self::Cover, covered: &Self::Covered) -> Self;
@@ -130,6 +137,9 @@ impl Derived for Outline {
         Option<Ref<'static, FocusWithinIndicator>>,
     );
 
+    // The paint shows again as the ring goes.
+    const COVERED: Option<&'static str> = None;
+
     fn cover(ring: &FocusRing, _: &Ringed) -> Self {
         ring.outline()
     }
@@ -138,6 +148,29 @@ impl Derived for Outline {
         let indicator = indicator.as_ref().map(|i| i.added());
         let within = within.as_ref().map(|w| w.added());
         [indicator, within].into_iter().flatten()
+    }
+}
+
+/// A text is the ink of the widget it is in while it has one
+/// ([`Inked`]), over its paint or none: the ink is the widget's for as long
+/// as the text is in it, so a paint the game writes there would not show.
+impl Derived for TextColor {
+    type Covered = Inked;
+    type Cover = Bare;
+    type Marks = ();
+    type Marked = ();
+
+    const COVERED: Option<&'static str> = Some(
+        "it takes the ink of the widget it is in: give it OwnTextColor, \
+         and a Paint<TextColor> of its own",
+    );
+
+    fn cover(_: &Bare, inked: &Inked) -> Self {
+        TextColor(inked.0)
+    }
+
+    fn marked(_: &QueryItem<'_, '_, ()>) -> impl Iterator<Item = Tick> {
+        std::iter::empty()
     }
 }
 
@@ -292,18 +325,23 @@ impl<C: Derived> Drawn<C> {
     }
 
     /// Warns of a write by someone else to `entity`'s `C`, which the kit
-    /// undoes, in a debug build: once, while the kit draws it.
-    fn warn(&mut self, entity: Entity) {
+    /// undoes, in a debug build: once, while the kit draws it. What to
+    /// write instead is its paint, unless `owner` says it is covered and
+    /// the cover says otherwise ([`Derived::COVERED`]).
+    fn warn(&mut self, entity: Entity, owner: &OwnerItem<C>) {
         #[cfg(debug_assertions)]
         if self.warned.insert(entity) {
-            warn!(
-                "{entity}: its {name} was written, but the kit draws it from \
-                 its Paint<{name}>: write that instead",
-                name = ShortName::of::<C>(),
-            );
+            let name = ShortName::of::<C>();
+            match C::COVERED.filter(|_| owner.covered.is_some()) {
+                Some(instead) => warn!("{entity}: its {name} was written, but {instead}"),
+                None => warn!(
+                    "{entity}: its {name} was written, but the kit draws it \
+                     from its Paint<{name}>: write that instead"
+                ),
+            }
         }
         #[cfg(not(debug_assertions))]
-        let _ = entity;
+        let _ = (entity, owner);
     }
 
     /// Forgets `entity`, which may be warned of again.
@@ -333,7 +371,7 @@ type Drawable<C> = Or<(With<Paint<C>>, With<<C as Derived>::Covered>)>;
 type Drawing<C> = (Entity, Owner<C>, &'static mut C, Has<Faded>);
 
 /// The nodes the colour derivation goes over in each frame, unasked:
-/// under a fade, with their paint or `C` changed, or newly covered. And
+/// under a fade, with their paint, `C` or cover changed or come. And
 /// every node it draws, to look up those whose cover went or changed.
 type Repainted<'w, 's, C> = ParamSet<
     'w,
@@ -349,7 +387,7 @@ type Repainted<'w, 's, C> = ParamSet<
                     With<Faded>,
                     Changed<Paint<C>>,
                     Changed<C>,
-                    Added<<C as Derived>::Covered>,
+                    Changed<<C as Derived>::Covered>,
                 )>,
             ),
         >,
@@ -424,7 +462,7 @@ fn derive_colours<C: Derived>(
         let left = left.unwrap_or(1.0);
         let mut used = source.clone();
         used.each(None, |colour, _| *colour = dim(*colour, left));
-        drawn.warn(entity);
+        drawn.warn(entity, &owner);
         commands.entity(entity).try_insert(used);
     }
     drawn.drew(Writer::Colours, now);
@@ -458,7 +496,7 @@ fn draw<C: Derived>(
     }
     #[cfg(debug_assertions)]
     if drawn.written(Writer::Colours, used.last_changed(), &owner, now) {
-        drawn.warn(entity);
+        drawn.warn(entity, &owner);
     }
     #[cfg(not(debug_assertions))]
     let _ = (now, drawn);
@@ -635,7 +673,7 @@ impl Lay<'_> {
                     return;
                 }
                 if written {
-                    drawn.warn(entity);
+                    drawn.warn(entity, &owner);
                 }
                 // Marked at the kit's stamp, which the colours take for
                 // the kit's: a write of someone else's it lays over was
@@ -646,13 +684,13 @@ impl Lay<'_> {
             }
             (Some((width, offset)), None) => {
                 // Taken away by someone else: a paint or a ring brings one.
-                drawn.warn(entity);
+                drawn.warn(entity, &owner);
                 let outline = Outline::new(width, offset, Color::NONE);
                 commands.entity(entity).try_insert(outline);
             }
             (None, Some(_)) => {
                 if written {
-                    drawn.warn(entity);
+                    drawn.warn(entity, &owner);
                 }
                 commands.entity(entity).try_remove::<Outline>();
             }

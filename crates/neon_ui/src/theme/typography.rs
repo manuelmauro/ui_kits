@@ -2,9 +2,10 @@
 //! nodes in those faces.
 //!
 //! Each text node is spawned with its colour as a
-//! [`Paint<TextColor>`](headless_ui::paint::Paint), which the kit draws
-//! (dimmed under a fade): write the paint, not the `TextColor`. Inside a
-//! skinned widget the skin paints it in its ink instead.
+//! [`Paint<TextColor>`](crate::paint::Paint), which the kit draws (dimmed
+//! under a fade): write the paint, not the `TextColor`. Inside a skinned
+//! widget it is drawn in the skin's ink instead, and in its paint again
+//! once out of it.
 
 use std::borrow::Cow;
 

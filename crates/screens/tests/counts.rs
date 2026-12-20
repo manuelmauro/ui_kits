@@ -252,11 +252,11 @@ fn a_press_repaints_only_its_button_from_the_frame_it_lands() {
 
     // neon's skin paints its fill, which the kit draws: pastel's still
     // writes it. neon's label takes another ink as the button is pressed,
-    // as its paint, which the kit draws; pastel's keeps its ink, and
+    // as its `Inked`, which the kit draws; pastel's keeps its ink, and
     // nothing of it is written.
     let painted = counts(&[
         ("Paint<BackgroundColor>", 1),
-        ("Paint<TextColor>", 1),
+        ("Inked", 1),
         ("TextColor", 1),
     ]);
     for (name, mut app) in tea_parties(1200) {

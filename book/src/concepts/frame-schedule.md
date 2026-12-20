@@ -94,7 +94,8 @@ changes what two phases do, slice by slice:
 
 - From slice 1 on, `FinalPaint` draws a node's `BackgroundColor` from
   its `Paint<BackgroundColor>`, before the fades dim it, and from slice
-  3 on a text's `TextColor` from its `Paint<TextColor>`. By slice 4 it
+  3 on a text's `TextColor` from its widget's ink (`Inked`) or its
+  `Paint<TextColor>`. By slice 4 it
   derives every colour from `Paint<C>` and the fade, instead of the fade
   dimming over the game's colours.
 - From slice 2 on, `BeforeLayout` *derives* a node's outline (its
