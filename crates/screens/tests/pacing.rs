@@ -17,8 +17,8 @@ use headless_ui::{
     scroll::Scroll,
 };
 use ui_testkit::{
-    all, changes_in_a_frame, frames, frames_stop, layout_app, left_alone, load_faces, one, rect,
-    showing, touch,
+    a_frame_after, all, changes_in_a_frame, frames, frames_stop, layout_app, left_alone,
+    load_faces, one, rect, showing, touch,
 };
 
 /// Frames for a screen to be in place: a chart draws its parts a frame after
@@ -500,4 +500,34 @@ fn a_flick_turns_a_carousel_with_game_time_paused() {
     };
     assert_eq!(flicked(false), 1, "a flick");
     assert_eq!(flicked(true), 1, "paused");
+}
+
+/// A button pressed, held still for `held` seconds, during which an idle
+/// app sleeps, and let go: its frame's colour in the frame of the lift.
+fn first_step_of_a_release(app: &mut App, held: f32) -> BorderColor {
+    let button = all::<With<Button>>(app)[0];
+    let at = rect(app, button).center();
+    touch(app, TouchPhase::Started, at);
+    frames_stop(app);
+    touch(app, TouchPhase::Ended, at);
+    a_frame_after(app, held);
+    *app.world().get::<BorderColor>(button).unwrap()
+}
+
+/// A press let go of after the app slept under the finger eases back from
+/// the same first step as one let go of at once: the lift starts the
+/// motion, and the time slept is not its own.
+///
+/// Wrong answer: an ease's first step the whole time since the frame
+/// before, which takes in the sleep: after a second's press (a quarter
+/// second, as Bevy caps the game's clock) the button snaps back in one
+/// frame instead of easing.
+#[test]
+fn a_motion_set_off_after_a_sleep_starts_from_a_frame_step() {
+    for ((name, mut at_once), (_, mut slept)) in tea_parties(900).into_iter().zip(tea_parties(900))
+    {
+        let at_once = first_step_of_a_release(&mut at_once, ui_testkit::DT);
+        let slept = first_step_of_a_release(&mut slept, 1.0);
+        assert_eq!(slept, at_once, "{name}");
+    }
 }

@@ -1128,7 +1128,7 @@ mod tests {
     /// that happen to come, which an idle app doesn't run: shortened, it
     /// would be further along the more frames came. Ruled out by: a fade
     /// made endless part way, shortened back after four frames, as far as
-    /// one never made endless.
+    /// one shortened back after one.
     #[test]
     fn a_fade_made_endless_keeps_no_time() {
         // Frames of 0.1 s, the fade a second long: `paused` frames made
@@ -1155,9 +1155,9 @@ mod tests {
             }
             alpha(&app, root)
         };
-        let straight = run(3, 0, 2);
-        assert!(straight > 0.0 && straight < 1.0, "part way: {straight}");
-        assert_eq!(run(3, 4, 2), straight);
+        let briefly = run(3, 1, 2);
+        assert!(briefly > 0.0 && briefly < 1.0, "part way: {briefly}");
+        assert_eq!(run(3, 4, 2), briefly);
     }
 
     /// Colours to fade, unalike in hue and alpha, so that a colour put
@@ -1364,8 +1364,10 @@ mod tests {
         app.world_mut()
             .entity_mut(root)
             .insert(FadeOut::new(0.2, AfterFade::Stay));
-        // 0.1 s, then 0.2 s in, where it is over.
-        for frame in 0..2 {
+        // A first step of a 60th of a second, as the frame that sets the
+        // fade off takes, then 0.1 s more, then past 0.2 s, where it is
+        // over.
+        for frame in 0..3 {
             assert!(marked(&mut app), "drawn again as it fades, frame {frame}");
         }
         for _ in 0..3 {

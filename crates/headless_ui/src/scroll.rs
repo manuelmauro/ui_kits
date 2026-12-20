@@ -2491,6 +2491,11 @@ mod tests {
                 std::time::Duration::from_secs_f64(1.0 / fps),
             ));
             app.update();
+            // Flinging, a frame, so the hit isn't the frame that sets it
+            // off, which steps no more than a 60th of a second.
+            app.world_mut().get_mut::<ScrollPosition>(scroll).unwrap().y = 100.0;
+            app.world_mut().get_mut::<ScrollDrag>(scroll).unwrap().fling = speed;
+            app.update();
             // At its end, flinging on toward it.
             app.world_mut().get_mut::<ScrollPosition>(scroll).unwrap().y = 200.0;
             app.world_mut().get_mut::<ScrollDrag>(scroll).unwrap().fling = speed;
