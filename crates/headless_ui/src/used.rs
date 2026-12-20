@@ -1985,7 +1985,10 @@ pub(crate) mod tests {
     /// Wrong answer: the fade marking the text's `TextColor`, which the
     /// kit draws from the paint, so that the derivation takes the mark for
     /// someone else's write as the dimmed colour changes in the next frame
-    /// (ruled out by no warning over the whole fade).
+    /// (ruled out by no warning over the whole fade); and the layout of
+    /// every faded text marked, background or not, so drawn again each
+    /// frame (ruled out by a painted sibling with no background left
+    /// unmarked, and the text left alone once the fade is gone).
     #[test]
     fn the_fade_draws_a_painted_texts_background_again_without_a_warning() {
         let mut app = app();
@@ -1998,17 +2001,20 @@ pub(crate) mod tests {
         app.world_mut()
             .entity_mut(text)
             .insert(TextBackgroundColor(RED));
+        let bare = painted_text(&mut app, BLUE, root);
         assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        let laid = |app: &App| {
+        let laid_out = |app: &App, entity: Entity| {
             app.world()
-                .entity(text)
+                .entity(entity)
                 .get_ref::<bevy::text::TextLayoutInfo>()
                 .unwrap()
                 .last_changed()
         };
+        let laid = |app: &App| laid_out(app, text);
         app.world_mut()
             .entity_mut(root)
             .insert(FadeOut::new(1.0, AfterFade::Stay));
+        let bare_laid = laid_out(&app, bare);
         for frame in 0..5 {
             let before = laid(&app);
             assert_eq!(
@@ -2018,6 +2024,7 @@ pub(crate) mod tests {
             );
             assert_ne!(laid(&app), before, "drawn again, frame {frame}");
         }
+        assert_eq!(laid_out(&app, bare), bare_laid, "no background, no mark");
         let left = drawn(&app, root).alpha();
         assert!(0.0 < left && left < 1.0, "fading: {left}");
         assert_eq!(glyphs(&app, text), faded(GREEN, left), "dimmed once");
@@ -2030,7 +2037,9 @@ pub(crate) mod tests {
         assert_eq!(glyphs(&app, text), GREEN);
         let background = app.world().get::<TextBackgroundColor>(text).unwrap().0;
         assert_eq!(background, RED);
+        let before = laid(&app);
         assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        assert_eq!(laid(&app), before, "left alone once the fade is gone");
     }
 
     /// A clone of a faded painted text away from the fade is drawn in full
