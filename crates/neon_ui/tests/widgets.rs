@@ -367,17 +367,20 @@ fn the_text_helpers_spawn_text_painted() {
         Node Children [
             @theme::text("body", theme::FONT_SM, Tint::CHROME) Inside
             --
-            @theme::caption("caption")
+            @theme::caption("caption") Nested
         ]
     });
     app.update();
     let body = find::<Inside>(&mut app);
+    let caption = find::<Nested>(&mut app);
     let world = app.world();
-    assert_eq!(
-        world.get::<Paint<TextColor>>(body),
-        Some(&Paint(TextColor(EMBER.chrome)))
-    );
-    assert_eq!(world.get::<TextColor>(body).unwrap().0, EMBER.chrome);
+    for (text, colour) in [(body, EMBER.chrome), (caption, EMBER.text_muted)] {
+        assert_eq!(
+            world.get::<Paint<TextColor>>(text),
+            Some(&Paint(TextColor(colour)))
+        );
+        assert_eq!(world.get::<TextColor>(text).unwrap().0, colour);
+    }
 }
 
 #[test]
