@@ -1,0 +1,357 @@
+//! Whole screens run as an idle app runs them: every kit animation asks
+//! for the frames it moves in, and for no other (see the ADR *Animations
+//! ask for the frames they move in*). An app here runs as the strictest
+//! reactive app with nothing else to wake it does: the frame of the last
+//! input, then each frame the one before asked for
+//! ([`ui_testkit::left_alone`]).
+
+use std::collections::BTreeMap;
+
+use bevy::{input::touch::TouchPhase, prelude::*, ui::InteractionDisabled, ui_widgets::Button};
+use headless_ui::{
+    anim::{AfterFade, FadeOut},
+    headless::{Carousel, Pager},
+    interaction::{Interactive, VisualState},
+    overscroll::EdgeGlow,
+    safe_area::SafeAreaRoot,
+    scroll::Scroll,
+};
+use ui_testkit::{
+    all, changes_in_a_frame, frames, frames_stop, layout_app, left_alone, load_faces, one, rect,
+    showing, touch,
+};
+
+/// Frames for a screen to be in place: a chart draws its parts a frame after
+/// it is laid out.
+const IN_PLACE: usize = 5;
+
+/// An app with neon_ui and its faces, in a phone's window `height` dp tall.
+fn neon(height: u32) -> App {
+    let mut app = layout_app(412, height, neon_ui::NeonUiPlugins);
+    load_faces(&mut app, neon_ui::theme::FACES);
+    app
+}
+
+/// An app with pastel_ui and its faces, in a phone's window `height` dp
+/// tall.
+fn pastel(height: u32) -> App {
+    let mut app = layout_app(412, height, pastel_ui::PastelUiPlugins);
+    load_faces(&mut app, pastel_ui::theme::FACES);
+    app
+}
+
+/// The tea party in each kit, in a window `height` dp tall.
+fn tea_parties(height: u32) -> [(&'static str, App); 2] {
+    [
+        (
+            "neon",
+            showing(neon(height), screens::neon::tea_party(), IN_PLACE),
+        ),
+        (
+            "pastel",
+            showing(pastel(height), screens::pastel::tea_party(), IN_PLACE),
+        ),
+    ]
+}
+
+/// The neon gallery, with its carousel.
+fn gallery() -> App {
+    showing(neon(900), screens::neon::gallery(), IN_PLACE)
+}
+
+/// A long list in each kit, in a window 600 dp tall.
+fn lists() -> [(&'static str, App); 2] {
+    [
+        (
+            "neon",
+            showing(neon(600), screens::neon::list(40), IN_PLACE),
+        ),
+        (
+            "pastel",
+            showing(pastel(600), screens::pastel::list(40), IN_PLACE),
+        ),
+    ]
+}
+
+/// What Bevy itself writes each frame for a UI root with nothing in it:
+/// what a settled screen of one root writes.
+fn at_rest() -> BTreeMap<String, usize> {
+    let mut app = layout_app(412, 900, ());
+    app.world_mut().spawn(Node::default());
+    frames(&mut app, IN_PLACE);
+    changes_in_a_frame(&mut app)
+}
+
+/// Flings `app`'s scroll from `from`, its finger moving `by` dp a frame
+/// for four frames once past the slop, and lifts it in the next frame. The
+/// lift is left to run.
+fn fling(app: &mut App, from: Vec2, by: f32) {
+    let mut finger = from;
+    touch(app, TouchPhase::Started, finger);
+    app.update();
+    finger.y += 20.0 * by.signum();
+    touch(app, TouchPhase::Moved, finger);
+    app.update();
+    for _ in 0..4 {
+        finger.y += by;
+        touch(app, TouchPhase::Moved, finger);
+        app.update();
+    }
+    touch(app, TouchPhase::Ended, finger);
+}
+
+/// Where the fling tests' finger lands: on the list, clear of the
+/// checkboxes' boxes.
+const FLING_FROM: Vec2 = Vec2::new(206.0, 300.0);
+
+/// A list flung and left alone runs its fling out: an idle app draws it
+/// until it stops, short of the end, and the last frame it runs moves it.
+///
+/// Wrong answers: a fling that asks for no frame, as a game's pacing must
+/// then guess it busy: the list stops where the lift left it, and moves
+/// on at the next input. And one that asks a frame too many, its last
+/// move drawn a frame before the last frame, which only another motion on
+/// the screen would hide: the last frame moves the list.
+#[test]
+fn an_idle_app_runs_a_fling_out() {
+    for (name, mut app) in lists() {
+        fling(&mut app, FLING_FROM, -10.0);
+        let (_, last) = frames_stop(&mut app);
+        assert!(last.contains_key("ScrollPosition"), "{name}: {last:?}");
+        assert_eq!(changes_in_a_frame(&mut app), at_rest(), "{name}");
+        let scroll = one::<Scroll>(&mut app);
+        let at = app.world().get::<ScrollPosition>(scroll).unwrap().y;
+        assert!(
+            at > 100.0 && at < 600.0,
+            "{name}: short of the end, at {at}"
+        );
+    }
+}
+
+/// The glows lit and put out in an app since it began counting them, and
+/// when the last went out, in seconds of its clock.
+#[derive(Resource, Default)]
+struct Glows {
+    lit: usize,
+    out: Option<f32>,
+}
+
+/// Counts the glows `app` lights and puts out from now on.
+fn count_glows(app: &mut App) {
+    app.init_resource::<Glows>()
+        .add_observer(|_: On<Add<EdgeGlow>>, mut glows: ResMut<Glows>| glows.lit += 1)
+        .add_observer(
+            |_: On<Remove<EdgeGlow>>, mut glows: ResMut<Glows>, time: Res<Time<Real>>| {
+                glows.out = Some(time.elapsed_secs());
+            },
+        );
+}
+
+/// Runs `app` on as [`left_alone`] does, and checks the glow went out in
+/// the last frame it ran: it asked for no frame past the one that put the
+/// glow out.
+fn glow_goes_out_last(app: &mut App, name: &str) {
+    let (_, _) = frames_stop(app);
+    let now = app.world().resource::<Time<Real>>().elapsed_secs();
+    assert_eq!(
+        app.world().resource::<Glows>().out,
+        Some(now),
+        "{name}: out in the last frame"
+    );
+    assert_eq!(changes_in_a_frame(app), at_rest(), "{name}: left part way");
+    assert!(all::<With<EdgeGlow>>(app).is_empty(), "{name}: out");
+}
+
+/// A fling that runs into an end of its list lights that edge, and an
+/// idle app draws the glow until it is out, whatever input came last, at
+/// the top and at the bottom.
+///
+/// Wrong answer: frames asked for only while the fling moves, the guess
+/// a game's pacing makes from `ScrollDrag::flinging`: the fling stops in
+/// the frame it lights the edge, and the glow stays lit, part way through
+/// its fade, until the next input. Ruled out by: the glow lit by the
+/// fling and not the drag (the finger never pulls past the end), then
+/// out in the last frame. A glow that asks only for its top edge is ruled
+/// out by the bottom.
+#[test]
+fn an_idle_app_fades_a_flings_glow_out() {
+    for (name, mut app) in lists() {
+        let scroll = one::<Scroll>(&mut app);
+        app.world_mut().get_mut::<ScrollPosition>(scroll).unwrap().y = 150.0;
+        frames(&mut app, 2);
+        fling(&mut app, FLING_FROM, 15.0);
+        count_glows(&mut app);
+        glow_goes_out_last(&mut app, name);
+        assert_eq!(
+            app.world().resource::<Glows>().lit,
+            1,
+            "{name}: by the fling"
+        );
+        let at = app.world().get::<ScrollPosition>(scroll).unwrap().y;
+        assert_eq!(at, 0.0, "{name}: at the top");
+    }
+    for (name, mut app) in lists() {
+        let scroll = one::<Scroll>(&mut app);
+        let end = {
+            let node = app.world().get::<ComputedNode>(scroll).unwrap();
+            (node.content_size().y - node.size().y) * node.inverse_scale_factor()
+        };
+        app.world_mut().get_mut::<ScrollPosition>(scroll).unwrap().y = end - 150.0;
+        frames(&mut app, 2);
+        fling(&mut app, FLING_FROM, -15.0);
+        count_glows(&mut app);
+        glow_goes_out_last(&mut app, name);
+        assert_eq!(
+            app.world().resource::<Glows>().lit,
+            1,
+            "{name}: by the fling"
+        );
+        let at = app.world().get::<ScrollPosition>(scroll).unwrap().y;
+        assert!(
+            (at - end).abs() < 0.5,
+            "{name}: at the bottom, {at} of {end}"
+        );
+    }
+}
+
+/// A finger that lands and rests on a list whose glow a fling lit, on
+/// rows that take no press, holds nothing: the glow fades out under it all the same, drawn to the end.
+///
+/// Wrong answer: frames left to the finger whenever one is down, as if
+/// it held the glow: the glow stays lit, part way, under a still finger.
+#[test]
+fn an_idle_app_fades_a_glow_under_a_resting_finger() {
+    for (name, mut app) in lists() {
+        // Rows that take no press, so the finger sets nothing off.
+        for control in all::<With<Interactive>>(&mut app) {
+            app.world_mut()
+                .entity_mut(control)
+                .insert(InteractionDisabled);
+        }
+        let scroll = one::<Scroll>(&mut app);
+        app.world_mut().get_mut::<ScrollPosition>(scroll).unwrap().y = 150.0;
+        frames_stop(&mut app);
+        fling(&mut app, FLING_FROM, 15.0);
+        count_glows(&mut app);
+        // The fling runs until it strikes the top.
+        while app.world().resource::<Glows>().lit == 0 {
+            app.update();
+        }
+        touch(&mut app, TouchPhase::Started, FLING_FROM);
+        glow_goes_out_last(&mut app, name);
+    }
+}
+
+/// A finger held still lets an idle app sleep, though what it holds is
+/// not at rest: a scroll pulled past its top, its edge lit, and a carousel
+/// dragged between pages. The finger moves them, and wakes the app for
+/// it.
+///
+/// Wrong answers: a held glow, or a carousel under the finger, taken for
+/// one that moves on its own and asking for every frame, which keeps a
+/// phone at its full frame rate for as long as a finger rests on it.
+#[test]
+fn an_idle_app_sleeps_under_a_still_finger() {
+    for (name, mut app) in tea_parties(600) {
+        let scroll = one::<Scroll>(&mut app);
+        let scroll = rect(&app, scroll);
+        let mut finger = Vec2::new(scroll.center().x, scroll.min.y + 40.0);
+        touch(&mut app, TouchPhase::Started, finger);
+        app.update();
+        for _ in 0..4 {
+            finger.y += 30.0;
+            touch(&mut app, TouchPhase::Moved, finger);
+            app.update();
+        }
+        frames_stop(&mut app);
+        assert_eq!(all::<With<EdgeGlow>>(&mut app).len(), 1, "{name}: lit");
+    }
+    let mut app = gallery();
+    let carousel = one::<Carousel>(&mut app);
+    drag_carousel(&mut app, carousel);
+    frames_stop(&mut app);
+    let pan = app.world().get::<Carousel>(carousel);
+    assert!(pan.unwrap().dragging(), "under the finger");
+}
+
+/// Drags `carousel` a third of the way to its next page, and leaves the
+/// finger down on it.
+fn drag_carousel(app: &mut App, carousel: Entity) -> Vec2 {
+    let mut finger = rect(app, carousel).center();
+    touch(app, TouchPhase::Started, finger);
+    app.update();
+    for _ in 0..3 {
+        finger.x -= 30.0;
+        touch(app, TouchPhase::Moved, finger);
+        app.update();
+    }
+    finger
+}
+
+/// A carousel dragged part way and let go of springs to its page,
+/// which an idle app draws to the end.
+///
+/// Wrong answer: a spring that asks for no frame after a lift: the pages
+/// stay where the finger left them.
+#[test]
+fn an_idle_app_springs_a_let_go_carousel_to_its_page() {
+    let mut app = gallery();
+    let carousel = one::<Carousel>(&mut app);
+    let finger = drag_carousel(&mut app, carousel);
+    touch(&mut app, TouchPhase::Ended, finger);
+    left_alone(&mut app, &at_rest());
+    let pan = *app.world().get::<Carousel>(carousel).unwrap();
+    let page = app.world().get::<Pager>(carousel).unwrap().page;
+    assert!(pan.settled(), "at rest");
+    assert_eq!(pan.pan(), page as f32, "on its page");
+}
+
+/// A button pressed and let go eases back to its look at rest, which an
+/// idle app draws to the end.
+///
+/// Wrong answer: a skin's ease that asks for no frame: the button stays
+/// part way back from its pressed look until the next input.
+#[test]
+fn an_idle_app_eases_a_let_go_press_to_rest() {
+    for (name, mut app) in tea_parties(900) {
+        let button = all::<With<Button>>(&mut app)[0];
+        let at = rect(&app, button).center();
+        touch(&mut app, TouchPhase::Started, at);
+        frames(&mut app, 3);
+        touch(&mut app, TouchPhase::Ended, at);
+        left_alone(&mut app, &at_rest());
+        let state = app.world().get::<VisualState>(button).copied();
+        assert_eq!(state, Some(VisualState::Idle), "{name}");
+    }
+}
+
+/// A screen faded out from code, and left alone, fades to the end.
+///
+/// Wrong answer: a fade that asks for no frame: the screen stays as
+/// faint as the frame that began it left it.
+#[test]
+fn an_idle_app_fades_a_screen_to_the_end() {
+    for (_, mut app) in tea_parties(900) {
+        let root = one::<SafeAreaRoot>(&mut app);
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(0.5, AfterFade::Stay));
+        left_alone(&mut app, &at_rest());
+    }
+}
+
+/// A carousel turned to another page from code, and left alone, springs
+/// all the way there.
+///
+/// Wrong answer: a carousel's spring that asks for no frame: the pages
+/// stay where the frame of the turn left them.
+#[test]
+fn an_idle_app_springs_a_carousel_to_its_page() {
+    let mut app = gallery();
+    let carousel = one::<Carousel>(&mut app);
+    app.world_mut().get_mut::<Pager>(carousel).unwrap().page = 1;
+    left_alone(&mut app, &at_rest());
+    let pan = *app.world().get::<Carousel>(carousel).unwrap();
+    assert!(pan.settled());
+    assert_eq!(pan.pan(), 1.0);
+}
