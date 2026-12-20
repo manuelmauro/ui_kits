@@ -981,7 +981,8 @@ writes raw colours sees.
        `a_text_leaving_its_widget_takes_the_ink_back_off`,
        `own_text_colour_given_or_taken_away_settles_the_text_under_it`,
        `a_write_to_an_inked_texts_colour_says_to_keep_its_own`,
-       `a_text_spawned_into_a_widget_as_it_moves_is_inked` and
+       `a_text_spawned_into_a_widget_as_it_moves_is_inked`,
+       `a_box_kept_as_it_moves_takes_the_ink_off_its_text` and
        `only_text_and_spans_take_the_ink`.
 4. **Every other colour component, and every other kit writer.**
    - What it delivers: borders, gradients, shadows, the image tint (a

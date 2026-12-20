@@ -242,10 +242,16 @@ pub(crate) fn paint_newcomers(
         painter.settle(entity, ink);
     };
     for entity in &newcomers {
-        // What came or moved with its parent is settled with it, but in
-        // a widget, which leaves its content to its own paint.
+        // What came or moved with its parent is settled with it, as the
+        // parent's walk reaches it: not in a widget, which leaves its
+        // content to its own paint, and not if it stops the walk.
         let parent = parents.get(entity).map(ChildOf::parent);
-        if parent.is_ok_and(|parent| newcomers.contains(parent) && !widgets.contains(parent)) {
+        let reached = |parent| {
+            newcomers.contains(parent)
+                && !widgets.contains(parent)
+                && !painter.stops.contains(entity)
+        };
+        if parent.is_ok_and(reached) {
             continue;
         }
         settle(entity, &mut painter);
@@ -820,5 +826,28 @@ mod tests {
         app.world_mut().get_mut::<TextColor>(plain).unwrap().0 = RED;
         assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
         assert_eq!(glyphs(&app, plain), RED, "the game's");
+    }
+
+    /// A box given `OwnTextColor` as it moves, with what it moved into,
+    /// takes the ink off the text under it in that frame.
+    ///
+    /// Wrong answer: what moved with a parent that moved too left to the
+    /// parent's settling, which stops at the box, so its text keeps the
+    /// ink (ruled out by the painted text in its own green, the raw one
+    /// with the ink as its own).
+    #[test]
+    fn a_box_kept_as_it_moves_takes_the_ink_off_its_text() {
+        let (mut app, warnings) = look_app();
+        let s = scene(&mut app);
+        app.insert_resource(Look(ink(GOLD)));
+        app.update();
+        let world = app.world_mut();
+        let wrapper = world.spawn((Node::default(), ChildOf(s.widget))).id();
+        world
+            .entity_mut(s.boxed)
+            .insert((ChildOf(wrapper), OwnTextColor));
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        assert!(app.world().get::<Inked>(s.boxed_raw).is_none(), "no ink");
+        assert_eq!(glyphs(&app, s.boxed_painted), GREEN, "its own paint");
     }
 }
