@@ -377,13 +377,24 @@ impl<'a> Brush<'a> {
     /// Paints the next component in [`Painted`], if the node has it, and
     /// says whether that changed it. A component the node lacks takes its
     /// number all the same, so that each keeps its own.
+    ///
+    /// A `match`, not `is_some_and`: its closure is a call rustc's MIR
+    /// inliner may choose not to inline into the fade's loop, and then
+    /// `set_changed`'s store to the archetype's change tick (Bevy's
+    /// `AtomicTick::set`, which only that inliner can inline) stays a call
+    /// in each component's paint. That costs a fading screen 6%
+    /// (`fading/*` in the benches), and any change to what a component's
+    /// paint inlines can tip the choice.
     #[inline(always)]
     fn component(&mut self, canvas: Option<&mut impl Canvas>) -> bool {
         self.component += 1;
         self.slot = 0;
         self.written = false;
         self.moves = false;
-        canvas.is_some_and(|canvas| canvas.paint(self))
+        match canvas {
+            Some(canvas) => canvas.paint(self),
+            None => false,
+        }
     }
 
     /// Fades `colour`, or puts it back, and says whether that changed it.
