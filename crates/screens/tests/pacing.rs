@@ -17,8 +17,8 @@ use headless_ui::{
     scroll::Scroll,
 };
 use ui_testkit::{
-    a_frame_after, all, asking, changes_in_a_frame, frames, frames_stop, layout_app, left_alone,
-    load_faces, one, rect, showing, touch,
+    REST_LIMIT, a_frame_after, all, asking, changes_in_a_frame, frames, frames_stop, layout_app,
+    left_alone, load_faces, one, rect, showing, touch,
 };
 
 /// Frames for a screen to be in place: a chart draws its parts a frame after
@@ -312,9 +312,13 @@ fn a_carousel_held_still_before_its_lift_springs_back() {
         touch(&mut app, TouchPhase::Moved, finger);
         asked = asking(&mut app, App::update).1;
     }
-    while asked {
+    for _ in 0..REST_LIMIT {
+        if !asked {
+            break;
+        }
         asked = asking(&mut app, App::update).1;
     }
+    assert!(!asked, "frames never stop coming under the resting finger");
     touch(&mut app, TouchPhase::Ended, finger);
     a_frame_after(&mut app, 1.0);
     frames_stop(&mut app);

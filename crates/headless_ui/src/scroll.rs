@@ -3628,7 +3628,7 @@ mod tests {
             }
             assert!(scrolled(&app, scroll) > 0.0, "dragged");
             let mut idle = 0;
-            while asked {
+            while asked && idle < ui_testkit::REST_LIMIT {
                 idle += 1;
                 asked = ui_testkit::asking(&mut app, App::update).1;
             }
