@@ -277,6 +277,10 @@ impl DragArea for PageSwipe {
         self.grip.followed().filter(|_| self.sideways == Some(true))
     }
 
+    fn tracker(&self) -> &VelocityTracker {
+        &self.track
+    }
+
     fn track_mut(&mut self) -> &mut VelocityTracker {
         &mut self.track
     }

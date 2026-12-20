@@ -64,11 +64,11 @@ use bevy::{
 };
 
 use crate::{
-    fling::{Stamp, VelocityTracker},
+    fling::{Clock, Stamp, VelocityTracker},
     headless::PageSwipe,
     hold::{self, HeldAs, Holdable},
     interaction::{self, TouchPress},
-    schedule::UiPhase,
+    schedule::{NextFrame, UiPhase},
     scroll::{Scroll, ScrollDrag, TapToActivate},
 };
 
@@ -455,7 +455,31 @@ pub(crate) trait DragArea {
     fn gesture(&self) -> Option<Finger>;
 
     /// The moves of the finger the area follows, to tell how fast it lifts.
+    fn tracker(&self) -> &VelocityTracker;
+
+    /// The same, to note a press in.
     fn track_mut(&mut self) -> &mut VelocityTracker;
+}
+
+/// Asks for the next frame while a finger an area follows may still be
+/// moving: at rest, it has stopped only once a frame more than 40 ms
+/// after its last move, with a whole frame between, has read no move of
+/// it (see [`Stamp`]). An idle app runs no frame for a finger at rest, so
+/// without these its lift, however long after, would come in the frame
+/// after its last move, and fling. They move nothing: at 60 frames a
+/// second, the three after the last move.
+fn ask_until_fingers_stop(
+    scrolls: Query<&ScrollDrag>,
+    swipes: Query<&PageSwipe>,
+    clock: Clock,
+    mut next: NextFrame,
+) {
+    let now = clock.now();
+    let moving = |track: &VelocityTracker| !track.stopped(now);
+    next.ask_if(
+        scrolls.iter().any(|area| moving(area.tracker()))
+            || swipes.iter().any(|area| moving(area.tracker())),
+    );
 }
 
 /// `finger` pressed on `area` at `now`: noted, unseen by change detection,
@@ -954,10 +978,13 @@ impl Plugin for GripPlugin {
                 Update,
                 // A tap picking missed is activated while its press still
                 // shows; the quick taps' presses are then let go.
-                (activate_missed_taps, interaction::release_touch_presses)
-                    .chain()
-                    .in_set(Taps)
-                    .in_set(UiPhase::VisualStates),
+                (
+                    (activate_missed_taps, interaction::release_touch_presses)
+                        .chain()
+                        .in_set(Taps)
+                        .in_set(UiPhase::VisualStates),
+                    ask_until_fingers_stop.in_set(UiPhase::Behaviour),
+                ),
             );
         hold::watch::<HeldByDragArea>(app);
         hold::watch::<UnderAnotherButton>(app);

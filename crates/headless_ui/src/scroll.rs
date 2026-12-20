@@ -127,6 +127,10 @@ impl DragArea for ScrollDrag {
         self.grip.followed().filter(|_| self.scrolling)
     }
 
+    fn tracker(&self) -> &VelocityTracker {
+        &self.track
+    }
+
     fn track_mut(&mut self) -> &mut VelocityTracker {
         &mut self.track
     }
@@ -2385,6 +2389,41 @@ mod tests {
         end_drag_on(&mut app, button);
         let speed = fling_speed(&app, scroll);
         assert!((speed - 179.741).abs() < 1e-2, "{speed}");
+    }
+
+    /// A finger that drags a scroll and then rests on it has stopped once
+    /// it has been still for more than 40 ms through a whole frame, and
+    /// lifted, it doesn't fling. An idle app runs a frame only for input or
+    /// when one is asked for, so the scroll asks for the frames that tell,
+    /// up to the one that reads the stop. At 60 frames a second, the stop
+    /// is read 50 ms after the last move; the drags here are sent between
+    /// frames, so read with the frame before, and that is two frames on.
+    /// The lift, a second on, comes in the frame after those.
+    ///
+    /// Wrong-answer: no frame asked for once the finger rests: the lift
+    /// comes in the frame after the last move, no whole frame between, and
+    /// flings at the drag's 1200 dp/s.
+    /// Ruled-out-by: two frames asked for, then none, and no fling.
+    #[test]
+    fn a_scroll_asks_for_the_frames_that_tell_a_finger_stopped() {
+        let mut app = app();
+        let (scroll, _) = scroll_of(&mut app, 1000.0);
+        paced(&mut app);
+        let mut asked = false;
+        for _ in 0..5 {
+            asked = ui_testkit::asking(&mut app, |app| drag(app, scroll, -20.0)).1;
+        }
+        let mut idle = 0;
+        while asked {
+            idle += 1;
+            asked = ui_testkit::asking(&mut app, App::update).1;
+        }
+        assert_eq!(idle, 2, "the frames that tell");
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_secs(1),
+        ));
+        end_drag_on(&mut app, scroll);
+        assert_eq!(fling_speed(&app, scroll), 0.0, "stopped");
     }
 
     /// Runs the app at 60 frames a second.

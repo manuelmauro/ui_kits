@@ -145,7 +145,17 @@ So a gap is a stop only if it is longer than 40 ms *and* at least one
 whole frame ran between, with the finger down, that read no move of it
 (the frame numbers differ by two or more). The same rule holds for the
 lift. At exactly 40 ms the finger is still moving, as Android compares
-`>`. `FrameCountPlugin` (in `MinimalPlugins` and `DefaultPlugins`) counts
+`>`.
+
+An idle app runs no frame for a finger at rest, so a lift a second
+after the last move would come in the very next frame, with no whole
+frame between, and fling. So while a finger an area follows hasn't yet
+read as stopped, the grip asks for the next frame
+(`grip::ask_until_fingers_stop`): at 60 frames a second, the three
+after its last move, up to the one that reads the stop. They move
+nothing; they are what lets the lift, whenever it comes, find the
+finger stopped. A system of its own asks for them, so a fling's first
+step is still capped as the frame that sets it off. `FrameCountPlugin` (in `MinimalPlugins` and `DefaultPlugins`) counts
 the frames; the grip's plugin puts the resource in for an app without it,
 where no gap would read as a stop.
 
@@ -188,7 +198,9 @@ the kits draw as their edge glow.
   would need the kits to take that decision again.
 - A finger still for more than 40 ms through a whole frame doesn't
   fling, where the kit waited 70 ms. A drag at 20 frames a second, or
-  across a dropped frame, still flings.
+  across a dropped frame, still flings. An idle app runs up to three
+  frames (at 60 Hz) after a finger's last move that draw nothing, to
+  tell that it stopped.
 - An edge struck by a fling glows by the speed it struck at, however
   long the frame.
 - `PageSwipe::velocity` is Android's estimate as of the frame, so it
