@@ -85,7 +85,7 @@ macro_rules! derived {
     };
 }
 
-derived!(bare: BackgroundColor; covered: Outline);
+derived!(bare: BackgroundColor, TextColor; covered: Outline);
 
 /// How the kit draws a paintable component, and on which nodes: from the
 /// node's paint, unless something the kit shows covers it (the focus
@@ -1779,5 +1779,303 @@ pub(crate) mod tests {
         assert_eq!(warned.len(), 2, "{warned:?}");
         #[cfg(not(debug_assertions))]
         assert_eq!(warned, Vec::<String>::new());
+    }
+
+    /// A text drawn in `colour`, as its paint, under `parent`.
+    fn painted_text(app: &mut App, colour: Color, parent: Entity) -> Entity {
+        app.world_mut()
+            .spawn((Text::new("x"), Paint(TextColor(colour)), ChildOf(parent)))
+            .id()
+    }
+
+    /// The colour `entity`'s glyphs are drawn in.
+    fn glyphs(app: &App, entity: Entity) -> Color {
+        app.world().get::<TextColor>(entity).unwrap().0
+    }
+
+    /// A game's `Paint<TextColor>` on a text and on one of its spans is
+    /// what each is drawn in, dimmed by the share of both fades around
+    /// it, then of the one left, then in full; a raw span beside them
+    /// fades as before.
+    ///
+    /// Wrong answers: the fade dimming a painted text's `TextColor` as
+    /// well, from the colour the derivation drew, so twice (ruled out by
+    /// each exactly the fades' share of its paint); a span drawn as its
+    /// text, as Bevy's own inheritance would (ruled out by the span's
+    /// blue under the text's green); and the nearest fade's share alone
+    /// (ruled out by two fades of unlike lengths, both under way).
+    #[test]
+    fn a_painted_text_and_span_are_drawn_from_their_paints_under_fades() {
+        let mut app = app();
+        let root = app
+            .world_mut()
+            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .id();
+        let mid = app
+            .world_mut()
+            .spawn((
+                Node::default(),
+                BackgroundColor(Color::WHITE),
+                ChildOf(root),
+            ))
+            .id();
+        let text = painted_text(&mut app, GREEN, mid);
+        let span = app
+            .world_mut()
+            .spawn((TextSpan::new("y"), Paint(TextColor(BLUE)), ChildOf(text)))
+            .id();
+        let raw = app
+            .world_mut()
+            .spawn((TextSpan::new("z"), TextColor(RED), ChildOf(text)))
+            .id();
+        app.update();
+        assert_eq!((glyphs(&app, text), glyphs(&app, span)), (GREEN, BLUE));
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(1.0, AfterFade::Stay));
+        app.world_mut()
+            .entity_mut(mid)
+            .insert(FadeOut::new(2.0, AfterFade::Stay));
+        ui_testkit::frames(&mut app, 4);
+        let (outer, both) = (drawn(&app, root).alpha(), drawn(&app, mid).alpha());
+        assert!(0.0 < both && both < outer && outer < 1.0, "{both} {outer}");
+        assert_eq!(glyphs(&app, text), faded(GREEN, both), "the text");
+        assert_eq!(glyphs(&app, span), faded(BLUE, both), "the span");
+        assert_eq!(glyphs(&app, raw), faded(RED, both), "the raw span");
+        app.world_mut().entity_mut(root).remove::<FadeOut>();
+        app.update();
+        let inner = drawn(&app, mid).alpha();
+        assert!(both < inner && inner < 1.0, "{inner}");
+        assert_eq!(glyphs(&app, text), faded(GREEN, inner), "the inner");
+        assert_eq!(glyphs(&app, span), faded(BLUE, inner), "the inner");
+        app.world_mut().entity_mut(mid).remove::<FadeOut>();
+        app.update();
+        assert_eq!(glyphs(&app, text), GREEN, "back");
+        assert_eq!(glyphs(&app, span), BLUE, "back");
+        assert_eq!(glyphs(&app, raw), RED, "the raw span, back");
+    }
+
+    /// Taking a text's paint away under a fade leaves it the paint as a
+    /// colour of its own, which the fade dims once from there and puts
+    /// back in full; a painted sibling is the control.
+    ///
+    /// Wrong answer: the text left its colour as last drawn, dimmed, which
+    /// the fade then takes for its own and puts back dimmed for good
+    /// (ruled out by the text exactly the root's share of the paint, and
+    /// the paint in full after).
+    #[test]
+    fn a_text_paint_taken_away_under_a_fade_fades_once_and_comes_back_in_full() {
+        let mut app = app();
+        let root = app
+            .world_mut()
+            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .id();
+        let text = painted_text(&mut app, RED, root);
+        let kept = painted_text(&mut app, GREEN, root);
+        app.update();
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(1.0, AfterFade::Stay));
+        ui_testkit::frames(&mut app, 3);
+        app.world_mut()
+            .entity_mut(text)
+            .remove::<Paint<TextColor>>();
+        app.update();
+        let left = drawn(&app, root).alpha();
+        assert!(0.0 < left && left < 1.0, "fading: {left}");
+        assert_eq!(glyphs(&app, text), faded(RED, left), "dimmed once");
+        assert_eq!(glyphs(&app, kept), faded(GREEN, left), "the control");
+        app.world_mut().entity_mut(root).remove::<FadeOut>();
+        app.update();
+        assert_eq!(glyphs(&app, text), RED, "back in full");
+        assert_eq!(glyphs(&app, kept), GREEN, "the control, back");
+    }
+
+    fn write_glyphs(over: Res<Overwrite>, mut texts: Query<&mut TextColor>) {
+        if let Some(colour) = over.update {
+            for mut text in &mut texts {
+                text.0 = colour;
+            }
+        }
+    }
+
+    /// A game's write to a painted text's `TextColor` is undone in its
+    /// frame, and a debug build warns of the first, naming the paint to
+    /// write instead; a raw text keeps the write.
+    ///
+    /// Wrong answers: text left out of what the kit derives, so the write
+    /// stands (ruled out by the paint in that frame); every text taken
+    /// over (ruled out by the raw one keeping the write).
+    #[test]
+    fn a_write_to_a_painted_text_colour_is_undone_and_warned_of() {
+        let mut app = app();
+        app.init_resource::<Overwrite>()
+            .add_systems(Update, write_glyphs);
+        let warnings = Warnings::listen(&mut app);
+        let root = app.world_mut().spawn(Node::default()).id();
+        let painted = painted_text(&mut app, RED, root);
+        let raw = app
+            .world_mut()
+            .spawn((Text::new("y"), TextColor(BLUE), ChildOf(root)))
+            .id();
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        app.insert_resource(Overwrite {
+            update: Some(GREEN),
+            last: None,
+        });
+        let first = warnings.in_a_frame(&mut app);
+        assert_eq!(glyphs(&app, painted), RED, "undone");
+        assert_eq!(glyphs(&app, raw), GREEN, "kept");
+        #[cfg(debug_assertions)]
+        {
+            assert_eq!(first.len(), 1, "{first:?}");
+            assert!(first[0].contains(&format!("{painted}")), "{first:?}");
+            assert!(first[0].contains("Paint<TextColor>"), "{first:?}");
+        }
+        #[cfg(not(debug_assertions))]
+        assert_eq!(first, Vec::<String>::new());
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new(), "once");
+    }
+
+    /// The fade draws a painted text's raw background again, each frame it
+    /// dims it and as it puts it back, by marking the text's
+    /// `TextLayoutInfo` (Bevy 0.20 draws a text again for a change to
+    /// that, or to its `TextColor`, but not to its background); it warns
+    /// of nothing, as the kit wrote nothing over the paint. The glyphs are
+    /// dimmed once.
+    ///
+    /// Wrong answer: the fade marking the text's `TextColor`, which the
+    /// kit draws from the paint, so that the derivation takes the mark for
+    /// someone else's write as the dimmed colour changes in the next frame
+    /// (ruled out by no warning over the whole fade).
+    #[test]
+    fn the_fade_draws_a_painted_texts_background_again_without_a_warning() {
+        let mut app = app();
+        let warnings = Warnings::listen(&mut app);
+        let root = app
+            .world_mut()
+            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .id();
+        let text = painted_text(&mut app, GREEN, root);
+        app.world_mut()
+            .entity_mut(text)
+            .insert(TextBackgroundColor(RED));
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        let laid = |app: &App| {
+            app.world()
+                .entity(text)
+                .get_ref::<bevy::text::TextLayoutInfo>()
+                .unwrap()
+                .last_changed()
+        };
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(1.0, AfterFade::Stay));
+        for frame in 0..5 {
+            let before = laid(&app);
+            assert_eq!(
+                warnings.in_a_frame(&mut app),
+                Vec::<String>::new(),
+                "{frame}"
+            );
+            assert_ne!(laid(&app), before, "drawn again, frame {frame}");
+        }
+        let left = drawn(&app, root).alpha();
+        assert!(0.0 < left && left < 1.0, "fading: {left}");
+        assert_eq!(glyphs(&app, text), faded(GREEN, left), "dimmed once");
+        let background = app.world().get::<TextBackgroundColor>(text).unwrap().0;
+        assert_eq!(background, faded(RED, left));
+        app.world_mut().entity_mut(root).remove::<FadeOut>();
+        let before = laid(&app);
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        assert_ne!(laid(&app), before, "drawn again as it is put back");
+        assert_eq!(glyphs(&app, text), GREEN);
+        let background = app.world().get::<TextBackgroundColor>(text).unwrap().0;
+        assert_eq!(background, RED);
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+    }
+
+    /// A clone of a faded painted text away from the fade is drawn in full
+    /// from the paint it copies; one that denies the paint copies the
+    /// colour as drawn, dimmed, as a raw colour of its own, which no fade
+    /// then puts back (settled question 6); one that denies `TextColor`
+    /// denies the paint, which requires it, and the `Text`, which does too.
+    ///
+    /// Wrong answers: the copy drawn in the dimmed colour it was copied
+    /// with (ruled out by the full green of the copy with its paint); the
+    /// copy that left the paint out drawn from a paint all the same, or
+    /// put back by the fade's record (ruled out by the dimmed colour
+    /// kept); and a paint that brings its colour by a hook (ruled out by
+    /// no paint on the copy that denied the colour).
+    #[test]
+    fn a_clone_of_a_faded_text_copies_its_paint_or_its_colour_as_drawn() {
+        use crate::hold::How;
+        let mut app = app();
+        let root = app
+            .world_mut()
+            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .id();
+        let text = painted_text(&mut app, GREEN, root);
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(1.0, AfterFade::Stay));
+        ui_testkit::frames(&mut app, 4);
+        // Each copy is spawned away from the fade, its parent denied.
+        let copy = |app: &mut App, clone: fn(&mut World, Entity, Entity)| {
+            let target = app.world_mut().spawn_empty().id();
+            clone(app.world_mut(), text, target);
+            app.update();
+            target
+        };
+        let whole = copy(&mut app, |world, node, target| {
+            How::Deny.clone::<ChildOf>(world, node, target);
+        });
+        assert_eq!(app.world().get(whole), Some(&Paint(TextColor(GREEN))));
+        assert_eq!(glyphs(&app, whole), GREEN, "drawn in full");
+        let left = drawn(&app, root).alpha();
+        assert!(0.0 < left && left < 1.0, "fading: {left}");
+        assert_eq!(glyphs(&app, text), faded(GREEN, left), "the text");
+        let unpainted = copy(&mut app, |world, node, target| {
+            How::Deny.clone::<(Paint<TextColor>, ChildOf)>(world, node, target);
+        });
+        assert!(!app.world().entity(unpainted).contains::<Paint<TextColor>>());
+        assert_eq!(glyphs(&app, unpainted), faded(GREEN, left), "as drawn");
+        ui_testkit::frames(&mut app, 2);
+        assert_eq!(glyphs(&app, unpainted), faded(GREEN, left), "kept");
+        let bare = copy(&mut app, |world, node, target| {
+            How::Deny.clone::<(TextColor, ChildOf)>(world, node, target);
+        });
+        let bare = app.world().entity(bare);
+        assert!(!bare.contains::<Paint<TextColor>>(), "no paint");
+        assert!(!bare.contains::<TextColor>(), "no colour");
+        assert!(!bare.contains::<Text>(), "no text, which requires it");
+    }
+
+    /// A clone onto a text under `InsertMode::Keep` leaves it what it has:
+    /// one with a paint of its own is drawn from it; a raw one is given
+    /// the paint, and drawn from it, without a warning.
+    ///
+    /// Wrong answers: the copied paint drawn over the text's own (ruled
+    /// out by the blue drawn); the raw colour kept over the paint given,
+    /// or taken for a write over it (ruled out by the green, and no
+    /// warning).
+    #[test]
+    fn a_keep_clone_onto_a_text_leaves_its_own_paint_and_draws_the_one_it_gives() {
+        let mut app = app();
+        let warnings = Warnings::listen(&mut app);
+        let root = app.world_mut().spawn(Node::default()).id();
+        let text = painted_text(&mut app, GREEN, root);
+        let painted = painted_text(&mut app, BLUE, root);
+        let raw = app
+            .world_mut()
+            .spawn((Text::new("y"), TextColor(RED), ChildOf(root)))
+            .id();
+        app.update();
+        for target in [painted, raw] {
+            crate::hold::How::Keep.clone::<()>(app.world_mut(), text, target);
+        }
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        assert_eq!(glyphs(&app, painted), BLUE, "its own paint");
+        assert_eq!(glyphs(&app, raw), GREEN, "the paint given");
     }
 }

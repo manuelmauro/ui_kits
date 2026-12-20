@@ -449,7 +449,7 @@ mod tests {
     use crate::redraw::ImageRedraw;
     use bevy::{
         ecs::component::Mutable,
-        text::{StrikethroughColor, TextCursorStyle, UnderlineColor},
+        text::{StrikethroughColor, TextCursorStyle, TextLayoutInfo, UnderlineColor},
         time::TimeUpdateStrategy,
         ui::widget::ImageNodeSize,
     };
@@ -1318,13 +1318,17 @@ mod tests {
     /// A text whose glyphs are clear, on a background of its own, is
     /// marked to be drawn again each frame the fade dims the background,
     /// and when it is put back; once the fade is over, it is left alone.
+    /// The mark is on its laid-out glyphs, not its colour.
     ///
-    /// Wrong answer: the background dimmed alone. Bevy 0.20 draws a text
-    /// again for a change to its `TextColor`, but for a change to its
-    /// `TextBackgroundColor` only on a span (`extract_uinode_changes` in
-    /// bevy_ui_render), and a clear `TextColor` the fade leaves as it is.
-    /// Ruled out by: the text's `TextColor` checked marked in each such
-    /// frame, and unmarked once the fade is over.
+    /// Wrong answers: the background dimmed alone. Bevy 0.20 draws a text
+    /// again for a change to its `TextColor` or `TextLayoutInfo`, but for
+    /// a change to its `TextBackgroundColor` only on a span
+    /// (`extract_uinode_changes` in bevy_ui_render), and a clear
+    /// `TextColor` the fade leaves as it is. And the mark made on the
+    /// `TextColor`, which the kit owns on a painted text, so that its
+    /// derivation takes it for a game's write. Ruled out by: the text's
+    /// `TextLayoutInfo` checked marked in each such frame, and unmarked
+    /// once the fade is over, and its `TextColor` never marked.
     #[test]
     fn a_clear_texts_background_fades_as_bevy_draws_it() {
         let mut app = app();
@@ -1337,17 +1341,29 @@ mod tests {
             ))
             .id();
         app.update();
+        let coloured = app
+            .world()
+            .entity(root)
+            .get_ref::<TextColor>()
+            .unwrap()
+            .last_changed();
         let marked = |app: &mut App| {
             let changed = app
                 .world()
                 .entity(root)
-                .get_ref::<TextColor>()
+                .get_ref::<TextLayoutInfo>()
                 .unwrap()
                 .last_changed();
             let tick = app.world_mut().change_tick();
             app.update();
-            let now = app.world().entity(root).get_ref::<TextColor>().unwrap();
-            assert_eq!(now.0, GOLD.with_alpha(0.0), "the glyphs as they were");
+            let colour = app.world().entity(root).get_ref::<TextColor>().unwrap();
+            assert_eq!(colour.0, GOLD.with_alpha(0.0), "the glyphs as they were");
+            assert_eq!(colour.last_changed(), coloured, "the colour unmarked");
+            let now = app
+                .world()
+                .entity(root)
+                .get_ref::<TextLayoutInfo>()
+                .unwrap();
             now.last_changed() != changed
                 && now
                     .last_changed()
