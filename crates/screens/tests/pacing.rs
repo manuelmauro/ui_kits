@@ -14,7 +14,7 @@ use headless_ui::{
     interaction::{Interactive, VisualState},
     overscroll::EdgeGlow,
     safe_area::SafeAreaRoot,
-    scroll::Scroll,
+    scroll::{Scroll, ScrollFeel},
 };
 use ui_testkit::{
     a_frame_after, all, changes_in_a_frame, frames, frames_stop, layout_app, left_alone,
@@ -73,6 +73,18 @@ fn lists() -> [(&'static str, App); 2] {
     ]
 }
 
+/// [`lists`], flinging as each platform does.
+fn lists_of_each_feel() -> impl Iterator<Item = (String, App)> {
+    [ScrollFeel::Android, ScrollFeel::Apple]
+        .into_iter()
+        .flat_map(|feel| {
+            lists().map(move |(name, mut app)| {
+                app.insert_resource(feel);
+                (format!("{name}, {feel:?}"), app)
+            })
+        })
+}
+
 /// What Bevy itself writes each frame for a UI root with nothing in it:
 /// what a settled screen of one root writes.
 fn at_rest() -> BTreeMap<String, usize> {
@@ -104,8 +116,9 @@ fn fling(app: &mut App, from: Vec2, by: f32) {
 /// checkboxes' boxes.
 const FLING_FROM: Vec2 = Vec2::new(206.0, 300.0);
 
-/// A list flung and left alone runs its fling out: an idle app draws it
-/// until it stops, short of the end, and the last frame it runs moves it.
+/// A list flung and left alone runs its fling out, on Android's curve and
+/// on Apple's: an idle app draws it until it stops, short of the end, and
+/// the last frame it runs moves it.
 ///
 /// Wrong answers: a fling that asks for no frame, as a game's pacing must
 /// then guess it busy: the list stops where the lift left it, and moves
@@ -114,7 +127,7 @@ const FLING_FROM: Vec2 = Vec2::new(206.0, 300.0);
 /// the screen would hide: the last frame moves the list.
 #[test]
 fn an_idle_app_runs_a_fling_out() {
-    for (name, mut app) in lists() {
+    for (name, mut app) in lists_of_each_feel() {
         fling(&mut app, FLING_FROM, -10.0);
         let (_, last) = frames_stop(&mut app);
         assert!(last.contains_key("ScrollPosition"), "{name}: {last:?}");
@@ -164,7 +177,7 @@ fn glow_goes_out_last(app: &mut App, name: &str) {
 
 /// A fling that runs into an end of its list lights that edge, and an
 /// idle app draws the glow until it is out, whatever input came last, at
-/// the top and at the bottom.
+/// the top and at the bottom, on either platform's curve.
 ///
 /// Wrong answer: frames asked for only while the fling moves, the guess
 /// a game's pacing makes from `ScrollDrag::flinging`: the fling stops in
@@ -175,13 +188,13 @@ fn glow_goes_out_last(app: &mut App, name: &str) {
 /// out by the bottom.
 #[test]
 fn an_idle_app_fades_a_flings_glow_out() {
-    for (name, mut app) in lists() {
+    for (name, mut app) in lists_of_each_feel() {
         let scroll = one::<Scroll>(&mut app);
         app.world_mut().get_mut::<ScrollPosition>(scroll).unwrap().y = 150.0;
         frames(&mut app, 2);
         fling(&mut app, FLING_FROM, 15.0);
         count_glows(&mut app);
-        glow_goes_out_last(&mut app, name);
+        glow_goes_out_last(&mut app, &name);
         assert_eq!(
             app.world().resource::<Glows>().lit,
             1,
@@ -190,7 +203,7 @@ fn an_idle_app_fades_a_flings_glow_out() {
         let at = app.world().get::<ScrollPosition>(scroll).unwrap().y;
         assert_eq!(at, 0.0, "{name}: at the top");
     }
-    for (name, mut app) in lists() {
+    for (name, mut app) in lists_of_each_feel() {
         let scroll = one::<Scroll>(&mut app);
         let end = {
             let node = app.world().get::<ComputedNode>(scroll).unwrap();
@@ -200,7 +213,7 @@ fn an_idle_app_fades_a_flings_glow_out() {
         frames(&mut app, 2);
         fling(&mut app, FLING_FROM, -15.0);
         count_glows(&mut app);
-        glow_goes_out_last(&mut app, name);
+        glow_goes_out_last(&mut app, &name);
         assert_eq!(
             app.world().resource::<Glows>().lit,
             1,

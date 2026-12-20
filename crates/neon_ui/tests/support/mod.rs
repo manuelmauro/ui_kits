@@ -59,7 +59,9 @@ pub fn kit_app() -> App {
         neon_ui::NeonUiPlugin,
     ))
     .init_asset::<Font>()
-    .add_message::<bevy::input::touch::TouchInput>();
+    .add_message::<bevy::input::touch::TouchInput>()
+    // The same flings on every host.
+    .insert_resource(neon_ui::scroll::ScrollFeel::Android);
     app
 }
 

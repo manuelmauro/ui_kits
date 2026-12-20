@@ -23,9 +23,6 @@ use crate::popup::{PopupOf, UiTree, below_in, up_in};
 /// short flick), never passing the page.
 pub const PAN_RATE: f32 = 11.0;
 
-/// How much of each frame's speed the pan's velocity takes while dragged.
-const VELOCITY_SMOOTHING: f32 = 0.5;
-
 /// The most a drag pulls the pan past the first or last page, in pages:
 /// however far the finger goes, the page gives no more than this.
 pub const EDGE_GIVE: f32 = 0.2;
@@ -126,7 +123,8 @@ const STILL_PAGES: f32 = 5e-2;
 pub struct Carousel {
     /// Where along the row the carousel is, in pages.
     pan: f32,
-    /// In pages a second.
+    /// In pages a second: none while the finger holds it; let go, the
+    /// finger's speed as the swipe measured it.
     velocity: f32,
     /// Where the pan was when the finger took it, plus the drag that took
     /// it there: the pan is this, less the drag (before the edges resist).
@@ -184,10 +182,7 @@ impl Carousel {
         // Taken where it is, wherever that is: still, or springing.
         let from = *self.grabbed.get_or_insert(self.pan + dx / width.max(1.0));
         let (raw, at) = self.dragged_to(from, dx, width, last);
-        if dt > 0.0 {
-            let speed = (at - self.pan) / dt;
-            self.velocity += (speed - self.velocity) * VELOCITY_SMOOTHING;
-        }
+        self.velocity = 0.0;
         self.pan = at;
         raw - raw.clamp(0.0, last.max(0.0))
     }
@@ -222,16 +217,19 @@ impl Carousel {
     }
 
     /// Lets go of the pan where a drag of `dx` dp took it, across pages
-    /// `width` dp wide with `last` the last page, to spring on from there.
-    /// Returns where that is.
-    pub(super) fn let_go(&mut self, dx: f32, width: f32, last: f32) -> f32 {
+    /// `width` dp wide with `last` the last page, to spring on from there
+    /// at the finger's speed, `vx` dp a second as the swipe measured it
+    /// (the pan goes with the finger, one to one). Returns where that is.
+    pub(super) fn let_go(&mut self, dx: f32, width: f32, last: f32, vx: f32) -> f32 {
         if let Some(from) = self.grabbed.take() {
             self.pan = self.dragged_to(from, dx, width, last).1;
         }
-        if self.pan < 0.0 || self.pan > last.max(0.0) {
+        self.velocity = if self.pan < 0.0 || self.pan > last.max(0.0) {
             // Pulled past an end, it springs straight back.
-            self.velocity = 0.0;
-        }
+            0.0
+        } else {
+            -vx / width.max(1.0)
+        };
         self.pan
     }
 
@@ -1085,7 +1083,7 @@ mod tests {
         assert!((pan.pan() - 0.25).abs() < 1e-6);
         pan.step(0.0, Some(-310.0), WIDTH, DT, 1.0);
         assert!((pan.pan() - 0.75).abs() < 1e-6);
-        assert!(pan.velocity > 0.0);
+        assert_eq!(pan.velocity, 0.0, "held: the swipe measures the finger");
         pan.step(0.0, Some(-50.0), WIDTH, DT, 1.0);
         assert!((pan.pan() - 0.1).abs() < 1e-6, "back");
         assert!(!pan.settled());
@@ -1138,11 +1136,10 @@ mod tests {
         let mut flicked = Carousel::resting(0);
         flicked.step(0.0, Some(-10.0), WIDTH, DT, 1.0);
         flicked.step(0.0, Some(-40.0), WIDTH, DT, 1.0);
-        let mut still = Carousel {
-            velocity: 0.0,
-            ..flicked
-        };
-        still.grabbed = None;
+        let mut still = flicked;
+        flicked.let_go(-40.0, WIDTH, 1.0, -1800.0);
+        still.let_go(-40.0, WIDTH, 1.0, 0.0);
+        assert_eq!(flicked.velocity, 1800.0 / WIDTH, "the finger's speed");
         flicked.step(1.0, None, WIDTH, DT, 1.0);
         still.step(1.0, None, WIDTH, DT, 1.0);
         assert!(flicked.pan() > still.pan());
@@ -1157,7 +1154,7 @@ mod tests {
         back.step(0.0, Some(10.0), WIDTH, DT, 1.0);
         back.step(0.0, Some(400.0), WIDTH, DT, 1.0);
         let pulled = back.pan();
-        back.let_go(400.0, WIDTH, 1.0);
+        back.let_go(400.0, WIDTH, 1.0, 1800.0);
         back.step(0.0, None, WIDTH, DT, 1.0);
         assert!(back.pan() <= 0.0 && back.pan() > pulled, "from past an end");
     }
