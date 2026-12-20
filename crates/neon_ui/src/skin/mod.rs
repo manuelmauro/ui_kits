@@ -95,8 +95,7 @@ pub(crate) struct SkinPlugin;
 
 impl Plugin for SkinPlugin {
     fn build(&self, app: &mut App) {
-        app.add_message::<bevy::window::RequestRedraw>()
-            .init_resource::<SkinEasing>()
+        app.init_resource::<SkinEasing>()
             .register_type::<SkinEasing>()
             .register_type::<Skin>()
             .register_type::<SkinState>()

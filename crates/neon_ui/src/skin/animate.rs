@@ -4,9 +4,9 @@
 
 use bevy::prelude::*;
 use headless_ui::{
-    anim::NextFrame,
     interaction::VisualState,
     paint::{ContentInk, ContentPainter, Ink, Paint},
+    schedule::NextFrame,
 };
 
 use super::{STRIPE_BORDER, Shade, Skin};

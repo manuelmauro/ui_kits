@@ -1,7 +1,7 @@
 ---
 type: Architecture Decision Record
 title: Animations ask for the frames they move in
-description: Every kit animation that moves on its own, by the clock rather than by input, writes Bevy's RequestRedraw (through headless_ui's NextFrame) in each frame after which it is still on its way, and in no other; a game's pacing needs no guess at what the kit is doing, and a settled screen asks for nothing.
+description: Every kit animation that moves on its own, by the clock rather than by input, writes Bevy's RequestRedraw (through headless_ui's schedule::NextFrame) in each frame after which it is still on its way, and in no other; a game's pacing needs no guess at what the kit is doing, and a settled screen asks for nothing.
 tags: [architecture, performance, animation, pacing]
 generated:
   by: arkouda/0.8.0
@@ -58,7 +58,7 @@ any system can read it.
 ## Decision
 
 Every kit system that moves something on its own asks for the next
-frame, through `headless_ui::anim::NextFrame`, which writes Bevy's
+frame, through `headless_ui::schedule::NextFrame`, which writes Bevy's
 `RequestRedraw`. It asks in each frame after which what it moves is still
 on its way, and in no other:
 
@@ -77,8 +77,9 @@ The system that moves an animation asks after moving it for the frame,
 once per frame for all it moves, in the phase it moves it in (see
 *Order the kits' systems by phases*). A request is therefore there for
 anything that reads it later in the frame, such as a game's pacing in
-`Last`. Each plugin that adds such a system registers `RequestRedraw`, so
-the kits need no `WindowPlugin` to run.
+`Last`. The phases' plugin, which every public plugin of headless_ui
+adds, registers `RequestRedraw` once, so the kits need no `WindowPlugin`
+to run and no animating plugin can forget it.
 
 What a game gets from this:
 

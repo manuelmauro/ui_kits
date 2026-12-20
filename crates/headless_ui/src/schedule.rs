@@ -1,4 +1,6 @@
-//! When the kits' systems run: the [`UiPhase`]s of a frame.
+//! When the kits' systems run: the [`UiPhase`]s of a frame, and the
+//! frames themselves, which every animation of the kits asks for while it
+//! moves ([`NextFrame`]).
 //!
 //! Every system of every kit is, in each schedule it runs in, in exactly
 //! one phase, one of that schedule's (the release of focus under a fade
@@ -33,13 +35,17 @@
 use bevy::{
     a11y::AccessibilitySystems,
     camera::visibility::VisibilitySystems,
-    ecs::schedule::{InternedScheduleLabel, ScheduleLabel},
+    ecs::{
+        schedule::{InternedScheduleLabel, ScheduleLabel},
+        system::SystemParam,
+    },
     input::InputSystems,
     input_focus::InputFocusSystems,
     picking::PickingSystems,
     prelude::*,
     ui::UiSystems,
     ui_widgets::MenuFocusSystem,
+    window::RequestRedraw,
 };
 
 /// The phases of a frame the kits' systems run in, in the order they run.
@@ -166,57 +172,93 @@ impl UiPhase {
     }
 }
 
-/// Configures the phases. Every public plugin of headless_ui adds it, so
-/// any of them alone has its systems' phases ordered; added more than
-/// once, it configures once.
+/// What an animation of the kits asks for the next frame with: Bevy's
+/// [`RequestRedraw`], for which a reactive app (`WinitSettings` in
+/// `UpdateMode::Reactive`, as an idle game paces itself) runs the next
+/// frame at once, without input and before its wait is over.
+///
+/// Whatever moves on its own, by the clock rather than by input (a fade,
+/// a fling, an edge's glow fading, a carousel's spring, a skin's ease),
+/// asks for the next frame in every frame after which it is still on its
+/// way, and in no other: not once it has drawn its end, nor while it waits
+/// on a finger, which wakes the app itself. So an app that only runs when
+/// asked draws every animation to its end, and a settled screen lets it
+/// sleep. A game's pacing that picks a frame rate goes by the same
+/// requests: while one comes each frame, something is moving.
+///
+/// The system that moves an animation asks, after moving it for the
+/// frame, in the phase it moves it in, and no later than
+/// [`UiPhase::FinalPaint`]: a request read after that (a game's pacing in
+/// `Last`) is there to read.
+#[derive(SystemParam)]
+pub struct NextFrame<'w> {
+    redraw: MessageWriter<'w, RequestRedraw>,
+}
+
+impl NextFrame<'_> {
+    /// Asks for the next frame if what the system moves is `moving`: still
+    /// on its way after this frame. Ask once a frame, for all of it.
+    pub fn ask_if(&mut self, moving: bool) {
+        if moving {
+            self.redraw.write(RequestRedraw);
+        }
+    }
+}
+
+/// Configures the phases, and registers the [`RequestRedraw`] a
+/// [`NextFrame`] writes, so the kits need no `WindowPlugin` to run. Every
+/// public plugin of headless_ui adds it, so any of them alone has its
+/// systems' phases ordered and its animations' requests registered; added
+/// more than once, it configures once.
 pub(crate) struct PhasesPlugin;
 
 impl Plugin for PhasesPlugin {
     fn build(&self, app: &mut App) {
         use UiPhase::*;
-        app.configure_sets(
-            PreUpdate,
-            (
-                Ready
-                    .after(InputSystems)
-                    .before(PickingSystems::Hover)
-                    .before(PickingSystems::Last)
-                    .before(InputFocusSystems::Dispatch),
-                Hovered
-                    .after(bevy::picking::hover::generate_hovermap)
-                    .before(bevy::picking::events::pointer_events),
-                Input
-                    .after(PickingSystems::Last)
-                    .after(InputFocusSystems::Dispatch),
+        app.add_message::<RequestRedraw>()
+            .configure_sets(
+                PreUpdate,
+                (
+                    Ready
+                        .after(InputSystems)
+                        .before(PickingSystems::Hover)
+                        .before(PickingSystems::Last)
+                        .before(InputFocusSystems::Dispatch),
+                    Hovered
+                        .after(bevy::picking::hover::generate_hovermap)
+                        .before(bevy::picking::events::pointer_events),
+                    Input
+                        .after(PickingSystems::Last)
+                        .after(InputFocusSystems::Dispatch),
+                )
+                    .chain(),
             )
-                .chain(),
-        )
-        .configure_sets(Update, (Parts, VisualStates, Behaviour, Looks).chain())
-        .configure_sets(
-            PostUpdate,
-            (
-                // Bevy orders its UI stack, which picking and drawing go
-                // by, against none of its other sets: before it, a node
-                // spawned here is picked and drawn in this frame.
-                Structure
-                    .before(UiSystems::Prepare)
-                    .before(UiSystems::Stack)
-                    .before(VisibilitySystems::VisibilityPropagate),
-                FocusRings
-                    .after(MenuFocusSystem)
-                    .before(InputFocusSystems::FocusChangeEvents)
-                    .before(UiSystems::Layout),
-                BeforeLayout
-                    .in_set(UiSystems::Layout)
-                    .before(bevy::ui::ui_layout_system),
-                AfterLayout
-                    .after(UiSystems::Layout)
-                    .after(UiSystems::PostLayout)
-                    .before(AccessibilitySystems::Update),
+            .configure_sets(Update, (Parts, VisualStates, Behaviour, Looks).chain())
+            .configure_sets(
+                PostUpdate,
+                (
+                    // Bevy orders its UI stack, which picking and drawing go
+                    // by, against none of its other sets: before it, a node
+                    // spawned here is picked and drawn in this frame.
+                    Structure
+                        .before(UiSystems::Prepare)
+                        .before(UiSystems::Stack)
+                        .before(VisibilitySystems::VisibilityPropagate),
+                    FocusRings
+                        .after(MenuFocusSystem)
+                        .before(InputFocusSystems::FocusChangeEvents)
+                        .before(UiSystems::Layout),
+                    BeforeLayout
+                        .in_set(UiSystems::Layout)
+                        .before(bevy::ui::ui_layout_system),
+                    AfterLayout
+                        .after(UiSystems::Layout)
+                        .after(UiSystems::PostLayout)
+                        .before(AccessibilitySystems::Update),
+                )
+                    .chain(),
             )
-                .chain(),
-        )
-        .configure_sets(Last, FinalPaint);
+            .configure_sets(Last, FinalPaint);
     }
 }
 

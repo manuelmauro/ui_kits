@@ -1,6 +1,6 @@
 //! [`Carousel`]: pages side by side in a row, panned by the finger.
 
-use crate::schedule::UiPhase;
+use crate::schedule::{NextFrame, UiPhase};
 use bevy::{
     ecs::{relationship::Relationship, system::SystemParam},
     input_focus::{FocusCause, InputFocus},
@@ -10,7 +10,6 @@ use bevy::{
 
 use super::pager::{FLICK_VELOCITY, PageSwipe, Pager, pager_of};
 use crate::a11y::HiddenFlag;
-use crate::anim::NextFrame;
 use crate::hold::{self, Keys};
 use crate::overscroll::{Edge, Overscroll};
 use crate::popup::{PopupOf, UiTree, below_in, up_in};
@@ -394,8 +393,7 @@ hold::holder!(OnParkedPage, (Keys, HiddenFlag), kit);
 
 pub(super) fn plugin(app: &mut App) {
     hold::watch::<OnParkedPage>(app);
-    app.add_message::<bevy::window::RequestRedraw>()
-        .register_type::<Carousel>()
+    app.register_type::<Carousel>()
         .register_type::<CarouselPage>()
         .register_type::<CarouselFocus>()
         .register_type::<CarouselShield>()

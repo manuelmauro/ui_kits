@@ -4,10 +4,10 @@
 
 use bevy::prelude::*;
 use headless_ui::{
-    anim::NextFrame,
     interaction::VisualState,
     paint::{ContentInk, ContentPainter, Ink},
     redraw::{ImageRedraw, ImageRedrawItem},
+    schedule::NextFrame,
 };
 
 use super::{EDGE_WIDTH, Look, Shade, Skin, SkinIcon};

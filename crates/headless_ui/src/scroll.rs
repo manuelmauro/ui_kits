@@ -28,7 +28,7 @@
 //! off and doesn't activate; the first finger lifting, the second carries
 //! the drag on.
 
-use crate::{anim::NextFrame, schedule::UiPhase};
+use crate::schedule::{NextFrame, UiPhase};
 use bevy::{
     picking::{
         PickingSystems,
@@ -447,7 +447,6 @@ impl Plugin for ScrollPlugin {
                     follow_fingers.in_set(Lifts::Scrolls).in_set(UiPhase::Input),
                 ),
             )
-            .add_message::<bevy::window::RequestRedraw>()
             .add_systems(Update, fling.in_set(UiPhase::Behaviour));
         add_grip(app);
     }

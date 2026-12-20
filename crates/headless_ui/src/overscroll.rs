@@ -22,7 +22,7 @@
 //! size away. The kit's areas are not lit that way: a scroll moves what
 //! is in it, and a page swipe turns the pager in it.
 
-use crate::{anim::NextFrame, schedule::UiPhase};
+use crate::schedule::{NextFrame, UiPhase};
 use bevy::{
     ecs::entity::{ComponentCloneCtx, SourceComponent},
     picking::Pickable,
@@ -209,7 +209,6 @@ impl Plugin for OverscrollPlugin {
             // pulls an edge, so a glow shows in the frame its edge lights;
             // before layout, which lays it out in that frame; and before
             // the fades dim it with its area in `FinalPaint`.
-            .add_message::<bevy::window::RequestRedraw>()
             .add_systems(PostUpdate, glow_edges.in_set(UiPhase::Structure));
     }
 }
