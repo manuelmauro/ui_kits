@@ -195,7 +195,7 @@ fn unpaint<C: Paintable>(remove: On<Remove<Paint<C>>>, mut nodes: Query<(&Paint<
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex};
+    use std::cell::RefCell;
 
     use bevy::{
         ecs::schedule::{ScheduleLabel, SingleThreadedExecutor},
@@ -376,11 +376,22 @@ mod tests {
         }
     }
 
-    /// The messages logged at the warning level, of a layer of its own.
-    #[derive(Clone, Default)]
-    struct Warnings(Arc<Mutex<Vec<String>>>);
+    /// The messages logged at the warning level on this thread, while it
+    /// listens.
+    #[derive(Clone, Copy, Default)]
+    pub(crate) struct Warnings;
 
-    impl<S: Subscriber> Layer<S> for Warnings {
+    std::thread_local! {
+        static HEARD: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
+    }
+
+    /// Hears every thread's warnings, for the one that logs each to keep
+    /// if it listens: one subscriber for the whole run, so that what a
+    /// callsite is listened for, which tracing keeps for every thread, is
+    /// never worked out without it.
+    struct Listener;
+
+    impl<S: Subscriber> Layer<S> for Listener {
         fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
             struct Message<'a>(&'a mut String);
             impl Visit for Message<'_> {
@@ -389,20 +400,29 @@ mod tests {
                 }
             }
             if *event.metadata().level() == tracing::Level::WARN {
-                let mut message = String::new();
-                event.record(&mut Message(&mut message));
-                self.0.lock().unwrap().push(message);
+                HEARD.with_borrow_mut(|heard| {
+                    if let Some(heard) = heard {
+                        let mut message = String::new();
+                        event.record(&mut Message(&mut message));
+                        heard.push(message);
+                    }
+                });
             }
         }
     }
 
     impl Warnings {
-        /// Runs a frame, and gives what it warned of.
-        fn in_a_frame(&self, app: &mut App) -> Vec<String> {
-            self.0.lock().unwrap().clear();
-            let subscriber = Registry::default().with(self.clone());
-            tracing::subscriber::with_default(subscriber, || app.update());
-            std::mem::take(&mut *self.0.lock().unwrap())
+        /// Runs a frame, and gives what it warned of on this thread.
+        pub(crate) fn in_a_frame(&self, app: &mut App) -> Vec<String> {
+            static LISTENING: std::sync::Once = std::sync::Once::new();
+            LISTENING.call_once(|| {
+                let subscriber = Registry::default().with(Listener);
+                tracing::subscriber::set_global_default(subscriber)
+                    .expect("no other subscriber in the tests");
+            });
+            HEARD.set(Some(Vec::new()));
+            app.update();
+            HEARD.take().unwrap_or_default()
         }
     }
 
@@ -426,7 +446,7 @@ mod tests {
         app.init_resource::<Overwrite>()
             .add_systems(Update, overwrite::<false>)
             .add_systems(Last, overwrite::<true>.before(UiPhase::FinalPaint));
-        let warnings = Warnings::default();
+        let warnings = Warnings;
         let painted = app.world_mut().spawn((Node::default(), paint(RED))).id();
         let raw = app
             .world_mut()
@@ -610,7 +630,7 @@ mod tests {
     fn a_paint_put_on_a_colour_the_fade_wrote_is_drawn_without_a_warning() {
         let mut app = app();
         single_threaded(&mut app);
-        let warnings = Warnings::default();
+        let warnings = Warnings;
         let (root, _) = painted_under_a_root(&mut app, GREEN);
         let under = app
             .world_mut()
@@ -651,7 +671,7 @@ mod tests {
         single_threaded(&mut app);
         app.init_resource::<Overwrite>()
             .add_systems(Update, overwrite::<false>);
-        let warnings = Warnings::default();
+        let warnings = Warnings;
         let node = app
             .world_mut()
             .spawn((Node::default(), BackgroundColor(BLUE)))
@@ -681,7 +701,7 @@ mod tests {
         single_threaded(&mut app);
         app.init_resource::<Overwrite>()
             .add_systems(Last, overwrite::<true>.after(UiPhase::FinalPaint));
-        let warnings = Warnings::default();
+        let warnings = Warnings;
         let node = app.world_mut().spawn((Node::default(), paint(RED))).id();
         app.update();
         app.insert_resource(Overwrite {
@@ -762,7 +782,7 @@ mod tests {
         single_threaded(&mut app);
         app.init_resource::<Overwrite>()
             .add_systems(Update, overwrite::<false>);
-        let warnings = Warnings::default();
+        let warnings = Warnings;
         let node = app.world_mut().spawn((Node::default(), paint(RED))).id();
         app.update();
         let write = Overwrite {
