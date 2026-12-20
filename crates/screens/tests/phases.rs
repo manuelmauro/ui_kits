@@ -86,6 +86,7 @@ fn every_kit_system_is_in_one_phase() {
         for system in [
             "headless_ui::scroll::forget_lost_drags",
             "headless_ui::anim::fade",
+            "headless_ui::used::derive_outlines",
             own,
         ] {
             assert!(seen.iter().any(|name| name == system), "{kit}: {system}");
