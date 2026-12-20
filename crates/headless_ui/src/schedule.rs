@@ -119,7 +119,7 @@ pub enum UiPhase {
     /// showed is hidden again.
     AfterLayout,
     /// In `Last`: painted nodes drawn in their
-    /// [`Paint`](crate::paint::Paint), and focus rings in theirs, dimmed
+    /// [`Paint`](crate::paint::Paint), and focus rings in the ring's, dimmed
     /// under a fade, over anyone else's write to what the kit draws; and
     /// the fades, which hold back a node's `Pickable`, dim its other
     /// colours and put back what no fade covers any more, after everything

@@ -276,25 +276,38 @@ debug build says so.
   run). It works out the used value again from the inputs. If the value
   found differs, it writes the derived one over it. So a write made
   before `FinalPaint` never reaches extraction. A write to an outline's
-  width or offset made before layout is undone in `BeforeLayout`.
+  width or offset made before layout is undone in `BeforeLayout`. Taking
+  `C` away is a write too: the derivation gives it back, drawn, through
+  its commands, which land before extraction; `derive_outlines` gives an
+  outline back before layout.
 - **After `FinalPaint`.** A write in `Last` after `FinalPaint` is drawn
   for one frame, then overwritten.
 - **In a debug build,** the first such write on each entity and component
   logs a warning. It names the entity, the component and the `Paint<C>`
   to write instead. Release builds overwrite silently. What counts as
-  another's write is a fact, not a guess: every kit system that writes
-  a node's `C` where the kit owns it stamps the tick it drew at
-  (`used::Drawn<C>`): `derive_colours::<C>`, in `used::Derive`, and, for
-  the outline, `derive_outlines` in `BeforeLayout`, which keeps a stamp
-  of its own beside it. A `C` changed after the last such tick, not at
-  the other writer's stamp, and after whatever made the kit draw it came
-  (its paint, the ring or the indicator marker), was written by someone
-  else. So `derive_outlines`' writes in `BeforeLayout` are the kit's to
-  `derive_colours`, its writes in `FinalPaint` are the kit's to
-  `derive_outlines`, and a raw colour the fade dimmed before a paint was
-  put on is the paint's to draw over. A node warned of is not warned of
-  again until it loses its paint or stops being an indicator: both
-  systems share one list of the nodes warned of.
+  another's write is a fact, not a guess. Which nodes the kit draws `C`
+  on is said once, `used::Owner<C>`: the paint, what covers it (the
+  ring) and the component's marks (an outline's indicator markers), and
+  the derivation, the outline's layout, the fade and the paint's removal
+  observer all ask it. Every kit system that writes a node's `C` where
+  the kit owns it stamps the tick it drew at (`used::Drawn<C>`, one stamp
+  per writer): `derive_colours::<C>`, in `used::Derive`, and, for the
+  outline, `derive_outlines` in `BeforeLayout`. One check,
+  `Drawn::written`, serves both. A `C` was written by someone else if it
+  changed after the writer's own stamp, and after the kit came to draw
+  the node, which it has since the *first* of what makes it so came; not
+  at another writer's stamp; and not as the paint or the cover brought it
+  (their requirement, or a spawn with them). So `derive_outlines`'
+  writes in `BeforeLayout` are the kit's to `derive_colours`, and its
+  writes in `FinalPaint` are the kit's to `derive_outlines`. A raw
+  colour the fade dimmed before a paint was put on is the paint's to
+  draw over. A write made just before the ring came, to an indicator the
+  kit already drew, is still a write. `derive_outlines` marks an outline
+  only as it lays it out anew, and leaves one someone else wrote since
+  the colours last drew at that writer's tick, so the colours judge it.
+  A node warned of is not warned of again until it loses its paint or
+  stops being an indicator: both systems share one list of the nodes
+  warned of.
 - **A write to a skin's `Paint<C>`** (the third case above) is not
   detected. The skin writes over it the next time the look eases. This
   is documented on `Skin`.
@@ -379,6 +392,15 @@ has two systems, one owner per field:
 | `derive_outlines` | `UiPhase::BeforeLayout` | An `Outline`'s presence, `width` and `offset`, on indicators and on nodes with `Paint<Outline>`. A new `Outline` is inserted with `Color::NONE` | Layout reads the outline's width and offset (`ui_layout_system`). `BeforeLayout` runs after every system ordered before layout (`order-the-kits-systems-by-phases`, the `BeforeLayout` bullet), so a `Paint<Outline>` written before layout is laid out in that frame |
 | `derive_colours::<C>`, one system per paintable `C`, in `used::Derive` | `UiPhase::FinalPaint` | Every colour field of the 15 components, including `Outline::color`. Each writes only `C`'s colours, in place, so the systems share no component and run side by side | Bevy reads colours only to draw them. `FinalPaint` comes after everything that spawns, moves or colours nodes in `Update` and `PostUpdate`, as the fade does today (`crates/headless_ui/src/schedule.rs:121-133`) |
 
+Two Bevy facts the split rests on, in 0.20.1. Layout reads an
+outline's width and offset every frame (`ui_layout_system`,
+`bevy_ui-0.20.1/src/layout/mod.rs`), into the `ComputedNode`. The UI
+extraction draws a node again only for a change, among them
+`Changed<Outline>` and `Changed<ComputedNode>`
+(`extract_uinode_changes`, `bevy_ui_render-0.20.1/src/lib.rs:439-475`),
+so a derived colour is marked as changed when it changes, and only then.
+Look at both again when Bevy is upgraded.
+
 **What each system goes over in a frame:**
 
 - every node under a fade (as the fade does today, `anim/mod.rs:379-420`);
@@ -389,15 +411,18 @@ has two systems, one owner per field:
 As slice 2 built it, `derive_outlines` goes over the nodes whose paint
 or `Outline` changed or that just became painted, ringed or an
 indicator; those that lost a paint, the ring, the indicator marker or
-their `Outline`; and every ringed node when `FocusRing` changed. A ring
-that comes, goes or is restyled changes no paint and maybe no width, so
-`derive_outlines` marks those nodes' `Outline` changed, and
-`derive_colours::<Outline>` draws their colour in that frame's
-`FinalPaint`. A component's `used::Derived` says what covers its paint
-(the ring, read from `FocusRing`, on a `Ringed` node), so one generic
-`derive_colours` draws both components. `FocusRing` restyled after
-layout shows from the next frame on, width and colour alike, since its
-change is seen in `BeforeLayout`.
+their `Outline`; and every ringed node when `FocusRing` changed. It
+marks an `Outline` changed only as it lays it out anew. A component's
+`used::Derived` says what covers its paint (a resource, `FocusRing` for
+the outline, read for each covered node) and what marks make the kit
+draw it, so one generic `derive_colours` draws both components. It
+follows the cover itself: it goes over the nodes covered or uncovered
+since it last ran, and every covered node when the cover changed. So a
+ring that comes, goes or is restyled is drawn in that frame's
+`FinalPaint`, whether or not its width changed, and a `FocusRing`
+restyled after layout shows its colour in that frame on every ring, and
+its width and offset from the next, when layout first sees them. A
+`FocusRing` written with the value it had marks no outline.
 
 `derive_colours` runs before the fade's own system in `FinalPaint`
 (`anim::fade`). A node no fade covers any more is still marked `Faded`
@@ -772,6 +797,24 @@ writes raw colours sees.
        tracing's callsite interest is one cache for every thread, so a
        subscriber of the test's thread alone could be left out of it.
        The tests now listen through one subscriber for the whole run.
+     - From the review (#71): who owns a node's `C` is said once,
+       `used::Owner<C>`, which the fade asks too (it had left out the
+       outline of a bare indicator); the write check is one,
+       `Drawn::written` (it had excused a colour written as the ring was
+       restyled, or as the ring came, and anything written just before
+       focus came); `derive_colours` follows the cover itself, so
+       `derive_outlines` marks an outline only as it lays it out anew; a
+       paint taken off with the indicator marker in one removal leaves a
+       plain node the paint (`unpaint` reads the archetype the node ends
+       up in); and a colour component taken off a painted node is given
+       back in its frame. Pinned by
+       `a_raw_write_as_the_ring_comes_or_is_recoloured_is_warned_of`,
+       `a_ring_of_the_paints_size_changes_its_colour_as_it_comes_and_goes`,
+       `a_ring_restyled_after_layout_takes_its_colour_in_that_frame`,
+       `a_ring_inserted_again_unchanged_writes_no_outline` (in
+       `focus.rs`), `a_paint_taken_away_with_its_indicator_leaves_the_node_its_paint`,
+       `the_fade_leaves_a_bare_indicators_outline_to_the_kit` and
+       `a_colour_taken_off_a_painted_node_is_given_back_in_its_frame`.
 3. **Text.**
    - What it delivers: `ContentPainter` writes `Paint<TextColor>` on each
      text and span under a widget, including newcomers (`paint_newcomers`).
@@ -793,6 +836,28 @@ writes raw colours sees.
    - What a game sees: **this is the breaking slice.** A node under a
      fade that is coloured only with raw components is no longer faded.
      A debug build warns once per node.
+   - **What `used::Derived` leaves to this slice, and why.** Slice 2's
+     review asked whether `Derived` carries these components as it
+     stands. Three things it doesn't, each left here on purpose:
+     - *How `C` is written and marked.* `derive_colours` takes `&mut C`,
+       reads `Changed<C>` and marks `C`. The image tint writes through
+       `ImageRedraw`, past `ImageNode`'s change detection, and marks
+       `ImageNodeSize`; a `TextBackgroundColor` needs its text's
+       `TextColor` marked for Bevy 0.20 to draw it again (as
+       `anim/colours.rs` does). The tint's paint type is not decided
+       yet (settled under "The rule"), and the shape of that hook (a
+       `QueryData` for the used value, with its own write, mark and
+       last-change tick) follows from it, so it is added with the tint,
+       not guessed now. It is local to `derive_colours` and the removal
+       observer: no other code changes with it. The write check,
+       `Drawn::written`, already takes the tick and not the component,
+       so an `ImageRedraw` writer passes it `ImageNode`'s tick, which
+       its own writes never move.
+     - *A cover per node.* `Derived::cover` is given the node's covered
+       marker, so a cover that varies by node (a selection's or an
+       error's outline) can read it there. No slice needs one.
+     - *Bare components.* `derived!` writes a bare component's
+       `Derived`, so each of the 12 is one name in its list.
 5. **The records.**
    - What it delivers: `hold-back-what-others-write` is marked
      superseded in its colour and outline parts, and the phases ADR's

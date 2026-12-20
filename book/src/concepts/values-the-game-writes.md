@@ -88,8 +88,10 @@ Bevy's UI draws, on the node and everything under it: backgrounds,
 borders, outlines, gradients, shadows, image tints, text and its
 decorations. It keeps each colour as it would be without the fade, so a
 colour you write during the fade is faded too, and comes back undimmed
-when the fade is removed. It is also what makes the subtree inert from
-its first frame:
+when the fade is removed. A colour the kit draws from a paint (below) is
+not yours to write: the kit dims the paint instead, and replaces your
+write. The fade is also what makes the subtree inert from its first
+frame:
 
 ```rust,ignore
 {{#include ../../../crates/showcase/examples/book_values.rs:fade}}
@@ -142,7 +144,10 @@ Slice by slice:
   or not it is painted: the ring covers the paint while it shows, and the
   paint is the outline again once the ring goes. An indicator with
   neither has no outline. A raw `Outline` on a painted node or an
-  indicator is replaced in its frame, with a warning in a debug build.
+  indicator is replaced before it is drawn (removed, on an indicator with
+  neither paint nor ring), with a warning in a debug build; one written
+  in `Last` after `FinalPaint` shows its colour for that frame, and is
+  replaced in the next.
 - **From slice 3 on, text of your own inside a kit widget** gets
   `OwnTextColor` and a `Paint<TextColor>`.
 - **In slice 4, the breaking one,** you colour nodes a fade may reach

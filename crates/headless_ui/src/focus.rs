@@ -26,9 +26,12 @@ use crate::schedule::UiPhase;
 /// [`Paint<Outline>`](crate::paint::Paint), or no outline at all. Give
 /// the entity an outline of its own as that paint, which the ring covers
 /// while it shows and leaves as it was. A raw `Outline` written here is
-/// undone (its width and offset before layout, its colour before
-/// [`UiPhase::FinalPaint`]), and a debug build warns of it. Taking the
-/// marker off while the ring shows takes the ring off.
+/// undone, and a debug build warns of it: taken off, while the entity has
+/// neither paint nor ring; else its width and offset as the kit next lays
+/// the outline out, before layout, and its colour as the kit next draws
+/// it, in [`UiPhase::FinalPaint`]. So one written in `Last` after
+/// `FinalPaint` shows its colour for that frame. Taking the marker off
+/// while the ring shows takes the ring off.
 #[derive(Component, Clone, Copy, Default, Reflect)]
 #[reflect(Component, Clone, Default)]
 pub struct FocusIndicator;
@@ -43,8 +46,10 @@ pub struct FocusIndicator;
 pub struct FocusWithinIndicator;
 
 /// How focus rings look. A kit keeps it in step with its palette; insert
-/// your own to change it. A ring that shows takes a change at once (made
-/// before layout; one made after shows from the next frame). The rings
+/// your own to change it. A ring that shows takes a change in its frame,
+/// made before [`UiPhase::FinalPaint`], except a new width or offset made
+/// after layout, which is laid out from the next frame. A change that
+/// changes nothing draws nothing again. The rings
 /// need it: taken away, the next frame panics. To show none, leave
 /// widgets unmarked, or give it no width.
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Reflect)]

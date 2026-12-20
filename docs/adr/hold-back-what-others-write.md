@@ -28,9 +28,9 @@ and `derive_colours::<Outline>`), `Ringed` is a plain marker, the fade
 leaves out an outline the kit draws, and `Holdable for Outline`,
 `Own<Outline>`, `Held::hold_at` and `Held::write_over` are gone. With the
 ring gone from it, a value held is a constant again (`HeldAs::at(T)`).
-What this ADR said of the outline is taken out below, and its limits with
-the outline are closed: a write to an outline the kit draws is undone in
-its frame, not held, and nothing is kept to copy or put back.
+What this ADR said of the outline is taken out below. A write to an
+outline the kit draws is undone by the kit's next derivation, not held,
+and nothing is kept to copy or put back; one limit is left (below).
 
 Until slice 4 lands, the fade's colours hold as below. They have no
 stand-ins, and their limits with filtered clones are accepted until then
@@ -481,8 +481,9 @@ and by its value elsewhere. So a copy, a move, a despawn and a let go
 go through the record as for every other kind: a copy's colours, which
 the clone wrote as the fade left the node's, are the fade's own from the
 tick they landed at, and are put back as the copy is let go of. An
-outline the kit draws, from its paint or the ring, is left out: the kit
-derives it (`the-kit-owns-the-used-layer`).
+outline the kit draws (on a node with its paint, and on every focus
+indicator) is left out: the kit derives it
+(`the-kit-owns-the-used-layer`, `used::Owner`).
 
 ## Alternatives considered
 
@@ -675,6 +676,10 @@ The limits of what a write can be seen as:
   and `Add` observers.
 - A game's cursor written in `PreUpdate` after the kit holds it back
   shows for that frame.
+- An outline the kit draws, written in `Last` after `UiPhase::FinalPaint`,
+  is drawn in the written colour for that frame, at the width and offset
+  the kit laid out, and undone in the next (`the-kit-owns-the-used-layer`,
+  "What happens if it does").
 
 What it costs:
 
