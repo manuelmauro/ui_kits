@@ -559,3 +559,94 @@ fn an_idle_app_fades_a_screen_faded_late_in_the_frame() {
         left_alone(&mut app, &at_rest());
     }
 }
+
+/// The kit systems that read a clock only to time input (when a finger
+/// moved or lifted), and so move nothing by it.
+const TIMING_INPUT: [&str; 4] = [
+    "headless_ui::scroll::follow_fingers",
+    "headless_ui::scroll::forget_lost_drags",
+    "headless_ui::headless::pager::end_swipes",
+    "headless_ui::headless::pager::hold_swipes_still",
+];
+
+/// Each system of the kits in `app`'s schedules that reads a clock but
+/// writes no request for a frame, and isn't one that only times input.
+fn on_a_clock_asking_for_nothing(mut app: App) -> Vec<String> {
+    use bevy::window::RequestRedraw;
+    app.update();
+    let world = app.world();
+    let clocks = [
+        world.component_id::<Time>(),
+        world.component_id::<Time<Real>>(),
+        world.component_id::<Time<Virtual>>(),
+        world.component_id::<Time<Fixed>>(),
+    ]
+    .map(|id| id.expect("the clocks are in"));
+    let requests = world
+        .component_id::<Messages<RequestRedraw>>()
+        .expect("requests are registered");
+    let mut found = Vec::new();
+    for (_, schedule) in world.resource::<Schedules>().iter() {
+        let Ok(systems) = schedule.systems_with_access() else {
+            continue;
+        };
+        for (_, system) in systems {
+            let name = system.system().name().to_string();
+            let kit = ["headless_ui::", "neon_ui::", "pastel_ui::"]
+                .iter()
+                .any(|kit| name.contains(kit));
+            if !kit || TIMING_INPUT.contains(&name.as_str()) {
+                continue;
+            }
+            let access = system.access().to_filtered_access_set();
+            let access = access.combined_access();
+            let on_a_clock = clocks.iter().any(|&clock| access.has_read(clock));
+            if on_a_clock && !access.has_write(requests) {
+                found.push(name);
+            }
+        }
+    }
+    found
+}
+
+/// Every system of the kits that reads a clock asks for frames, through
+/// `NextFrame`, unless it only times input: a motion a kit adds can't
+/// move by the clock and leave an idle app to stall it part way, with no
+/// test of its own to show it.
+///
+/// Wrong answer: a system that moves something by `Res<Time>` and writes
+/// no request, as each animation did before it asked. Ruled out by: the
+/// check finding exactly such a system in a probe app, and none in the
+/// kits.
+#[test]
+fn every_kit_system_on_a_clock_asks_for_frames() {
+    assert_eq!(
+        on_a_clock_asking_for_nothing(neon(600)),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        on_a_clock_asking_for_nothing(pastel(600)),
+        Vec::<String>::new()
+    );
+    // The check sees a kit system that moves by the clock and asks for
+    // nothing: one of headless_ui's, by its name, in a probe.
+    let mut app = neon(600);
+    app.add_systems(Update, probe::headless_ui::eases_silently);
+    assert_eq!(
+        on_a_clock_asking_for_nothing(app),
+        ["pacing::probe::headless_ui::eases_silently"]
+    );
+}
+
+/// A system named as headless_ui's would be.
+mod probe {
+    pub(super) mod headless_ui {
+        use bevy::prelude::*;
+
+        pub(in super::super) fn eases_silently(time: Res<Time>, mut nodes: Query<&mut Node>) {
+            for mut node in &mut nodes {
+                node.left = px(time.elapsed_secs());
+            }
+        }
+    }
+}
