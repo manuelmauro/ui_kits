@@ -549,7 +549,8 @@ type Gone<'w, 's> = (
 /// colour. Goes over the nodes whose outline, paint, ring or indicator
 /// came, changed or went, and every ring as [`FocusRing`] changes. Marks
 /// an outline changed only as it lays it out anew: the colours follow
-/// the ring's coming, going and restyle themselves.
+/// the ring's coming, going and restyle themselves, and judge a write
+/// that changed no width or offset.
 ///
 /// A write by someone else to an outline the kit draws is undone, and a
 /// debug build warns of the first on each node, as [`derive_colours`]
@@ -624,8 +625,9 @@ impl Lay<'_> {
         let geometry = owner
             .source(self.ring, &mut covering)
             .map(|source| (source.width, source.offset));
-        let at = outline.as_ref().map(|o| o.last_changed());
-        let written = at.is_some_and(|at| drawn.written(Writer::Layout, at, &owner, self.now));
+        let written = outline
+            .as_ref()
+            .is_some_and(|o| drawn.written(Writer::Layout, o.last_changed(), &owner, self.now));
         match (geometry, outline) {
             (Some((width, offset)), Some(mut outline)) => {
                 if (outline.width, outline.offset) == (width, offset) {
@@ -635,17 +637,12 @@ impl Lay<'_> {
                 if written {
                     drawn.warn(entity);
                 }
-                let laid = outline.bypass_change_detection();
+                // Marked at the kit's stamp, which the colours take for
+                // the kit's: a write of someone else's it lays over was
+                // warned of here.
+                let laid = &mut *outline;
                 laid.width = width;
                 laid.offset = offset;
-                // A write of someone else's since the colours last drew is
-                // left marked at its own tick, for them to see as theirs.
-                let colours = drawn.stamp(Writer::Colours);
-                let theirs = written
-                    && at.is_some_and(|at| colours.is_none_or(|c| at.is_newer_than(c, self.now)));
-                if !theirs {
-                    outline.set_changed();
-                }
             }
             (Some((width, offset)), None) => {
                 // Taken away by someone else: a paint or a ring brings one.

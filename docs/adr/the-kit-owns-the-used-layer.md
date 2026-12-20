@@ -303,8 +303,9 @@ debug build says so.
   colour the fade dimmed before a paint was put on is the paint's to
   draw over. A write made just before the ring came, to an indicator the
   kit already drew, is still a write. `derive_outlines` marks an outline
-  only as it lays it out anew, and leaves one someone else wrote since
-  the colours last drew at that writer's tick, so the colours judge it.
+  only as it lays it out anew, warning then of a write it lays over; a
+  write that changed no width or offset keeps its own tick, so the
+  colours judge it.
   A node warned of is not warned of again until it loses its paint or
   stops being an indicator: both systems share one list of the nodes
   warned of.
