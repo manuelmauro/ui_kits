@@ -1594,39 +1594,85 @@ pub(crate) mod tests {
         );
     }
 
-    /// Taking a paint away marks the colour as written only if handing
-    /// the paint's colours back changes it: off a fade it is the paint
-    /// already, and under one it was dimmed.
+    /// When `entity`'s `C` was last marked as changed.
+    fn marked_at<C: Fixture>(app: &App, entity: Entity) -> Tick {
+        app.world()
+            .entity(entity)
+            .get_ref::<C>()
+            .unwrap()
+            .last_changed()
+    }
+
+    /// A painted node under a fade that has settled is gone over in every
+    /// frame, and its `C` is not marked as changed again, as nothing of it
+    /// changes: Bevy draws a component again for each change to it, so a
+    /// still screen is drawn once. One under no fade is the control.
     ///
-    /// Wrong answers: the colour marked as written whatever it was (ruled
-    /// out by the node off the fade), and never (by the one under it).
+    /// Wrong answers: the whole component drawn and marked in every frame
+    /// it is gone over (ruled out by the faded node unmarked over three
+    /// frames); and its shape compared while its colours are dimmed and
+    /// the paint's are not, so always unlike (the same, as the fade leaves
+    /// none of their alpha).
+    #[test]
+    fn a_paint_under_a_settled_fade_is_not_marked_again() {
+        each_fixture!(settled);
+    }
+
+    fn settled<C: Fixture>() {
+        let name = ShortName::of::<C>();
+        let mut app = app();
+        let root = root(&mut app);
+        let under = painted::<C>(&mut app, RED, Some(root));
+        let off = painted::<C>(&mut app, GREEN, None);
+        app.update();
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(0.2, AfterFade::Stay));
+        ui_testkit::frames(&mut app, 6);
+        assert_eq!(
+            shown::<C>(&app, under),
+            C::of(RED, 0.0),
+            "{name}: faded out"
+        );
+        let (at, control) = (marked_at::<C>(&app, under), marked_at::<C>(&app, off));
+        ui_testkit::frames(&mut app, 3);
+        assert_eq!(marked_at::<C>(&app, under), at, "{name}: under the fade");
+        assert_eq!(marked_at::<C>(&app, off), control, "{name}: the control");
+        assert_eq!(shown::<C>(&app, under), C::of(RED, 0.0), "{name}: still");
+    }
+
+    /// Taking a paint away marks `C` as changed only if handing the paint
+    /// back changes it: off a fade it is the paint already, and under one
+    /// it was dimmed.
+    ///
+    /// Wrong answers: `C` marked whatever it was, as a shaped component
+    /// drawn whole always would be (ruled out by the node off the fade),
+    /// and never (by the one under it, undimmed).
     #[test]
     fn a_paint_taken_away_marks_its_colour_only_if_it_changes() {
+        each_fixture!(unpaint_marks);
+    }
+
+    fn unpaint_marks<C: Fixture>() {
+        let name = ShortName::of::<C>();
         let mut app = app();
-        let (root, under) = painted_under_a_root(&mut app, RED);
-        let off = app.world_mut().spawn((Node::default(), paint(GREEN))).id();
+        let root = root(&mut app);
+        let under = painted::<C>(&mut app, RED, Some(root));
+        let off = painted::<C>(&mut app, GREEN, None);
+        app.update();
         app.world_mut()
             .entity_mut(root)
             .insert(FadeOut::new(1.0, AfterFade::Stay));
-        for _ in 0..3 {
-            app.update();
-        }
+        ui_testkit::frames(&mut app, 3);
         let written = |app: &mut App, node: Entity| {
             let before = app.world_mut().increment_change_tick();
-            app.world_mut()
-                .entity_mut(node)
-                .remove::<Paint<BackgroundColor>>();
+            app.world_mut().entity_mut(node).remove::<Paint<C>>();
             let now = app.world().read_change_tick();
-            let colour = app
-                .world()
-                .entity(node)
-                .get_ref::<BackgroundColor>()
-                .unwrap();
-            colour.last_changed().is_newer_than(before, now)
+            marked_at::<C>(app, node).is_newer_than(before, now)
         };
-        assert!(!written(&mut app, off), "off the fade: no change");
-        assert!(written(&mut app, under), "under the fade: undimmed");
-        assert_eq!(drawn(&app, under), RED);
+        assert!(!written(&mut app, off), "{name}: off the fade, no change");
+        assert!(written(&mut app, under), "{name}: under the fade, undimmed");
+        assert_eq!(shown::<C>(&app, under), C::of(RED, 1.0), "{name}");
     }
 
     /// A paint put on a node whose own colour the kit wrote just before,
