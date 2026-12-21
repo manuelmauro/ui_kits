@@ -172,6 +172,16 @@ Slice by slice:
     its frame, with a warning in a debug build. On an inked text the
     warning says to give it `OwnTextColor` and a paint, as a paint alone
     would not show.
+- **From slice 4a on, the other bare colour components are painted
+  too:** `Paint<OuterColor>`, `Paint<BorderColor>`,
+  `Paint<BackgroundGradient>`, `Paint<BorderGradient>`,
+  `Paint<BoxShadow>`, `Paint<TextShadow>`, `Paint<StrikethroughColor>`
+  and `Paint<UnderlineColor>`. A paint is drawn whole: its colours,
+  dimmed under a fade, and the rest as the paint has it, such as a
+  shadow's offset or a stop's place; a write to any of it is replaced.
+  The image tint, `TextBackgroundColor`, `TextCursorStyle` and
+  `InlineImage` come later in slice 4, and the kits' own writers move to
+  paints after that.
 - **In slice 4, the breaking one,** you colour nodes a fade may reach
   through `Paint<C>`, such as `Paint<BackgroundColor>`, and not through
   Bevy's colour components. The kits' `themed` and `tinted` helpers

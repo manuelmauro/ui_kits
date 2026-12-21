@@ -285,10 +285,19 @@ pub(crate) fn uninked(
 /// the paint and the fades around the node in
 /// [`UiPhase::FinalPaint`](crate::schedule::UiPhase::FinalPaint): each
 /// colour of the paint, with the share of its alpha the fades leave it
-/// (all of it with no fade). Only the colours are written, and `C` is
-/// marked as changed only if one of them changes. Nothing is kept of what
-/// the node had, so a copy, a move or a despawn leaves the kit nothing to
-/// put back.
+/// (all of it with no fade), and everything else of it as the paint has
+/// it: a shadow's offset and blur, a gradient's angle and its stops'
+/// places, how many shadows or stops there are. `C` is marked as changed
+/// only if any of that changes. An outline's width and offset are the
+/// exception: they are laid out before layout (below). Nothing is kept of
+/// what the node had, so a copy, a move or a despawn leaves the kit
+/// nothing to put back.
+///
+/// Paintable: `BackgroundColor`, `OuterColor`, `BorderColor`, `Outline`,
+/// `BackgroundGradient`, `BorderGradient`, `BoxShadow`, `TextColor`,
+/// `TextShadow`, `StrikethroughColor` and `UnderlineColor`. The image
+/// tint, `TextBackgroundColor`, `TextCursorStyle` and `InlineImage` are
+/// not yet: the fade dims them as it finds them.
 ///
 /// It requires `C`, so a node given a paint has its colour component, and
 /// a clone that denies `C` denies the paint too, as Bevy's `deny` by
@@ -297,7 +306,8 @@ pub(crate) fn uninked(
 /// copy). A clone that denies the paint but copies `C` copies the colour
 /// as it was drawn, dimmed or not, as a colour of the copy's own.
 ///
-/// - **Write the paint, not `C`.** A write to `C` on a painted node is
+/// - **Write the paint, not `C`.** A write to `C` on a painted node, to
+///   a colour of it or to anything else of it the paint draws, is
 ///   undone: one made in the same frame before `FinalPaint` (by a system
 ///   ordered before it, in `Last`) is never drawn; one made after it is
 ///   drawn for that frame and undone in the next. So is taking `C` away:
@@ -305,9 +315,9 @@ pub(crate) fn uninked(
 ///   on each node while it has its paint. A `C` the node had before its
 ///   paint came, or given along with it, is the paint's to draw over, and
 ///   nothing is said of it.
-/// - **Taking the paint away** leaves the node its paint's colours,
-///   undimmed, as colours of its own from then on: under a fade, the fade
-///   dims them from there, and puts them back in full.
+/// - **Taking the paint away** leaves the node its paint, undimmed, as a
+///   `C` of its own from then on: under a fade, the fade dims its colours
+///   from there, and puts them back in full.
 /// - **An outline** (`Paint<Outline>`) is laid out from its paint's width
 ///   and offset in [`UiPhase::BeforeLayout`](crate::schedule::UiPhase::BeforeLayout),
 ///   so a paint written before layout is laid out in its frame, and its
