@@ -759,7 +759,9 @@ accepted:
    for each component that is its own paint, from `derived!`'s lists;
    the four other paints write theirs beside how they are drawn. The
    impl's clone behaviour is the derive's for a `Clone` component,
-   `ComponentCloneBehavior::clone`. So a clone that denies the target
+   `ComponentCloneBehavior::clone`, not the cloner's default, which a
+   game may set (`used::tests::a_clone_copies_a_paint_whatever_its_default`).
+   So a clone that denies the target
    denies the paint too, as `deny` adds what requires a denied
    component (`filter_deny`, `entity/clone_entities.rs:1157-1163`). That
    is the default (`attach_required_by_components`, `:1121`). A clone

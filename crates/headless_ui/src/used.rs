@@ -1815,6 +1815,34 @@ pub(crate) mod tests {
         reflected::<Outline>();
     }
 
+    /// A clone copies a paint through its `Clone`, as Bevy's derive has a
+    /// `Clone` component copied, and not by the cloner's default, which a
+    /// game may set, and which, through reflection, copies nothing of a
+    /// type not registered: a clone whose default copies nothing still
+    /// copies the paint, and the colour it requires.
+    ///
+    /// Wrong answer: the paint's clone behaviour left as the cloner's
+    /// default (ruled out by the paint on the copy, beside a component
+    /// that is left to the default, and not copied).
+    #[test]
+    fn a_clone_copies_a_paint_whatever_its_default() {
+        use bevy::ecs::entity::EntityCloner;
+        /// No `Clone`, so left to the cloner's default.
+        #[derive(Component)]
+        struct Defaulted;
+        let mut world = World::new();
+        let node = world.spawn((Paint(BackgroundColor(RED)), Defaulted)).id();
+        let copy = world.spawn_empty().id();
+        EntityCloner::build_opt_out(&mut world)
+            .with_default_clone_fn(|_, _| {})
+            .clone_entity(node, copy);
+        let copy = world.entity(copy);
+        assert!(!copy.contains::<Defaulted>(), "left to the default");
+        let paint = copy.get::<Paint<BackgroundColor>>().map(|p| p.0.0);
+        assert_eq!(paint, Some(RED), "the paint");
+        assert!(copy.contains::<BackgroundColor>(), "its colour");
+    }
+
     fn reflected<C: Paintable>() {
         let app = app();
         let registry = app.world().resource::<AppTypeRegistry>().read();
