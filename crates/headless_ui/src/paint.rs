@@ -288,17 +288,17 @@ pub(crate) fn uninked(
 
 /// What a node is drawn in, of the colour component `C`, before a fade
 /// dims it: the specified value, which the game (or a kit's look) writes.
-/// The kit alone writes the node's `C`, the used value, worked out from
-/// the paint and the fades around the node in
-/// [`UiPhase::FinalPaint`](crate::schedule::UiPhase::FinalPaint): each
-/// colour of the paint, with the share of its alpha the fades leave it
-/// (all of it with no fade), and everything else of it as the paint has
-/// it: a shadow's offset and blur, a gradient's angle and its stops'
-/// places, how many shadows or stops there are. `C` is marked as changed
-/// only if any of that changes. An outline's width and offset are the
-/// exception: they are laid out before layout (below). Nothing is kept of
-/// what the node had, so a copy, a move or a despawn leaves the kit
-/// nothing to put back.
+/// The kit alone writes what the paint is drawn into (its target, below),
+/// the used value, worked out from the paint and the fades around the
+/// node in [`UiPhase::FinalPaint`](crate::schedule::UiPhase::FinalPaint):
+/// each colour of the paint, with the share of its alpha the fades leave
+/// it (all of it with no fade), and everything else of it as the paint
+/// has it: a shadow's offset and blur, a gradient's angle and its stops'
+/// places, how many shadows or stops there are. The target is marked as
+/// changed only if any of that changes. An outline's width and offset are
+/// the exception: they are laid out before layout (below). Nothing is
+/// kept of what the node had, so a copy, a move or a despawn leaves the
+/// kit nothing to put back.
 ///
 /// Paintable: `BackgroundColor`, `OuterColor`, `BorderColor`, `Outline`,
 /// `BackgroundGradient`, `BorderGradient`, `BoxShadow`, `TextColor`,
@@ -309,34 +309,44 @@ pub(crate) fn uninked(
 /// doesn't reflect; and an [`InlineImage`]'s tint, as
 /// [`InlineImageTint`].
 ///
-/// It requires `C`, so a node given a paint has its colour component, and
-/// a clone that denies `C` denies the paint too, as Bevy's `deny` by
-/// default denies what requires what it denies (a clone made
+/// What a paint is drawn into is its target: `C` itself, but for a
+/// [`TextCursor`], drawn into Bevy's `TextCursorStyle`, and a tint, drawn
+/// into its image ([`ImageNode`], [`InlineImage`]). A paint requires its
+/// target, so a node given a paint has it, and a clone that denies the
+/// target denies the paint too, as Bevy's `deny` by default denies what
+/// requires what it denies (a clone made
 /// `without_required_by_components` copies the paint, which draws the
-/// copy). A clone that denies the paint but copies `C` copies the colour
+/// copy). A clone that denies the paint but copies the target copies it
 /// as it was drawn, dimmed or not, as a colour of the copy's own. A tint
 /// brings no image: an image is more than its tint, and an entity isn't
 /// made a UI node by its paint.
 ///
-/// - **Write the paint, not `C`.** A write to `C` on a painted node, to
-///   a colour of it or to anything else of it the paint draws, is
-///   undone: one made in the same frame before `FinalPaint` (by a system
-///   ordered before it, in `Last`) is never drawn; one made after it is
-///   drawn for that frame and undone in the next. So is taking `C` away:
-///   it is given back, drawn. A debug build warns of the first such write
-///   on each node while it has its paint. A `C` the node had before its
-///   paint came, or given along with it, is the paint's to draw over, and
-///   nothing is said of it.
+/// - **Write the paint, not its target.** A write to the target of a
+///   painted node, to a colour of it or to anything else of it the paint
+///   draws, is undone: one made in the same frame before `FinalPaint` (by
+///   a system ordered before it, in `Last`) is never drawn; one made
+///   after it is drawn for that frame and undone in the next. So is
+///   taking the target away: it is given back, drawn. A debug build warns
+///   of the first such write on each node while it has its paint. A
+///   target the node had before its paint came, or given along with it,
+///   is the paint's to draw over, and nothing is said of it.
 /// - **A tint is the image's colour alone.** The image, its crop, its
-///   flip and how it is sized are the game's, written as it likes; only a
-///   write to the tint itself is undone and warned of. An image taken
-///   away is not given back: there is no image to give.
-/// - **Taking the paint away** leaves the node its paint, undimmed, as a
-///   `C` of its own from then on: under a fade, the fade dims its colours
-///   from there, and puts them back in full.
+///   flip and how it is sized are the game's, written field by field as
+///   it likes (or through [`ImageRedraw`], which leaves layout alone);
+///   only a write to the tint itself is undone and warned of. A whole
+///   image inserted over a painted one writes its tint too, so is warned
+///   of as such, though drawn in the paint all the same; an image taken
+///   away and another put in its place, in that frame or a later one, is
+///   the kit's to draw over. An image taken away is not given back: there
+///   is no image to give. A tint's paint on a node with no image draws
+///   nothing, and waits: an image that comes is drawn in it.
+/// - **Taking the paint away** leaves the node its paint, undimmed, drawn
+///   into its target as a colour of its own from then on: under a fade,
+///   the fade dims its colours from there, and puts them back in full.
 /// - **An outline** (`Paint<Outline>`) is laid out from its paint's width
-///   and offset in [`UiPhase::BeforeLayout`](crate::schedule::UiPhase::BeforeLayout),
-///   so a paint written before layout is laid out in its frame, and its
+///   and offset in
+///   [`UiPhase::BeforeLayout`](crate::schedule::UiPhase::BeforeLayout), so
+///   a paint written before layout is laid out in its frame, and its
 ///   colour is drawn in `FinalPaint`, as every colour is. On a focus
 ///   indicator the kit draws the outline painted or not: the ring covers
 ///   the paint while it shows, an indicator with neither has no outline,
@@ -369,8 +379,8 @@ impl<C: Paintable> Component for Paint<C> {
 
 /// What a node can be painted in, as a [`Paint`]: a colour component the
 /// kit derives the used value of from it, or the part of one the kit
-/// draws. Implemented for each the kit derives, and for no other, so that a paint the kit would ignore
-/// doesn't compile.
+/// draws. Implemented for each the kit derives, and for no other, so
+/// that a paint the kit would ignore doesn't compile.
 pub trait Paintable:
     Clone
     + Default

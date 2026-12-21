@@ -1182,8 +1182,9 @@ pub(crate) mod tests {
     }
 
     /// Runs the generic test `$test` for every component the kit draws
-    /// from a paint, each a [`Fixture`]: the bare ones as `derived!` names
-    /// them, so none can be left out, and the text's colour. The outline,
+    /// from a paint, each a [`Fixture`]: those nothing covers (bare and
+    /// own) as `derived!` names them, so none can be left out, and the
+    /// text's colour. The outline,
     /// laid out as well as drawn, has tests of its own.
     macro_rules! each_fixture {
         ($test:ident) => {{

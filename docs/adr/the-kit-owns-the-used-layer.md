@@ -312,7 +312,7 @@ paint, as it does today.
 - a colour component `C` on a node that has `Paint<C>`, or that the kit
   covers (an inked text's `TextColor`); of an image with a
   `Paint<ImageTint>` or an `InlineImageTint`, the tint, and nothing else
-  of it;
+  of it (a whole image inserted over a painted one writes its tint);
 - `Outline` on a focus indicator;
 - `Paint<C>` on a part the kit paints: a skinned widget's own node for
   the components its skin draws;
@@ -751,17 +751,21 @@ accepted:
    (`bevy_ecs_macro_logic-0.20.1/src/component.rs:276-289`), inside the
    generic `impl<C: …> Component for Paint<C>` (`:360-369`), so each
    `Paint<C>` registers its own `C`. No hook is needed. Since slice 4b
-   that impl is written by hand, the same call made by each paint's
-   type (`Paints::bring`): the derive's `#[require]` takes only a type
-   it names (`syn::Path`, `:629-631`), and a tint brings nothing and a
-   `TextCursor` brings Bevy's `TextCursorStyle`. Its clone behaviour is
-   the derive's for a `Clone` component, `ComponentCloneBehavior::clone`. So a clone that
-   denies `C` denies the paint too, as `deny` adds what requires a denied
+   that impl is written by hand, and the same call is made by each
+   paint's type (`Paints::bring`), as it requires its target: the
+   derive's `#[require]` takes only a type it names (`syn::Path`,
+   `:629-631`), and a tint brings nothing and a `TextCursor` brings
+   Bevy's `TextCursorStyle`. `used`'s `drawn_as_itself!` writes `bring`
+   for each component that is its own paint, from `derived!`'s lists;
+   the four other paints write theirs beside how they are drawn. The
+   impl's clone behaviour is the derive's for a `Clone` component,
+   `ComponentCloneBehavior::clone`. So a clone that denies the target
+   denies the paint too, as `deny` adds what requires a denied
    component (`filter_deny`, `entity/clone_entities.rs:1157-1163`). That
    is the default (`attach_required_by_components`, `:1121`). A clone
    made `without_required_by_components` (`:910-915`) copies the paint,
-   and `C` comes back by the requirement, so the copy is drawn from its
-   paint. Pinned
+   and the target comes back by the requirement, so the copy is drawn
+   from its paint. Pinned
    by `used::tests::a_paint_brings_its_colour` and
    `a_clone_that_denies_the_colour_copies_no_paint`. One more thing the
    source shows: Bevy's `Node` requires `BackgroundColor` and
@@ -1106,7 +1110,8 @@ writes raw colours sees.
      - *Bare components.* `derived!` writes a bare component's
        `Derived`, so each of the 12 is one name in its list. (Slice 4a
        found that is not all it takes until 4d, and that two of them
-       need more: see its "What landed".)
+       need more: see its "What landed"; slice 4b, what a paint drawn its
+       own way takes: see its.)
    - **What landed in 4a.**
      - Eight components are paintable: `OuterColor`, `BorderColor`,
        `BackgroundGradient`, `BorderGradient`, `BoxShadow`,
@@ -1213,8 +1218,24 @@ writes raw colours sees.
        Idle frames did not move, so nothing was profiled.
    - **What landed in 4b.**
      - Four more paints, each named in `derived!`'s new `own` list (a
-       component nothing covers, drawn its own way), given an owner in
-       the fade's `Painted` and a `Fixture`:
+       component nothing covers, drawn its own way). Making a component
+       paintable now takes, until 4d deletes the fade's colour work:
+       - *bare or covered* (its own paint): its name in `derived!`'s
+         list, which writes its `Paints` and `UsedValue`
+         (`drawn_as_itself!`), and for a bare one its `Derived`; a
+         covered one writes its `Derived` by hand; its `Colours`, beside
+         the others in `paint::sealed`, if the fade didn't already know
+         it; an `Owner<C>` field in the fade's `Painted`, handed to
+         `unpainted` with its component; and a `Fixture`;
+       - *own* (drawn its own way, or into another component): its name
+         in the `own` list, which writes its `Derived`; a `Paints` and a
+         `UsedValue` by hand, beside each other in `used` (for a paint
+         of a type of the kit's, the type, with its `Default` and its
+         reflection); the target's `Colours`; the `Owner` in `Painted`,
+         handed to `unpainted` with the target (or, for an image, to
+         `untinted`, as `ImageRedraw` is no component); and a `Fixture`.
+
+       The four, each with all of the second list:
        - `Paint<TextBackgroundColor>`, drawn whole, as a component of one
          colour, and marked on its text's `TextLayoutInfo` as well as on
          itself, as the fade marks a raw one since slice 3; no write
@@ -1300,6 +1321,22 @@ writes raw colours sees.
        border: `ContentPainter` tints an `InkIcon` through `ImageRedraw`,
        so on an icon given a `Paint<ImageTint>` the ink is undone and
        warned of until the icon's tint is a cover.
+     - Its review found one more: an image taken off a painted node and
+       another put in its place in the same frame was warned of, judged
+       against the tint last drawn on the old one, which was forgotten
+       only after the frame's draws; it is forgotten first now
+       (`an_image_put_in_place_of_a_painted_ones_is_drawn_over_without_a_warning`,
+       and, for the forgetting as the paint goes,
+       `a_tint_written_while_the_paint_was_away_is_drawn_over_without_a_warning`).
+       A whole image inserted over a painted one is warned of: it writes
+       the tint, and no tick tells an insertion from a write, so
+       `Paint`'s doc says to change an image in place, or through
+       `ImageRedraw`. The cursor's mirror is now checked field by field
+       against Bevy's style (`a_text_cursors_paint_is_drawn_into_bevys_style_field_for_field`):
+       the generic tests read it back through the same mirror, which a
+       swap of two colours both ways passed. And what feeds the warnings
+       alone is noted only in a debug build, gated where it is noted
+       (`used::WARNS`), not field by field.
      - No count changed: no kit writer moved, and nothing a game that
        writes raw colours sees changed. `screens`' counts, among them
        `a_settled_screen_writes_nothing`, still pass as they were.

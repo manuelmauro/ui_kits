@@ -188,9 +188,12 @@ Slice by slice:
   - `Paint<ImageTint>` and `Paint<InlineImageTint>`, the tint of an
     `ImageNode` or an `InlineImage` and nothing else of it. The image,
     its crop and flip, and an inline image's size stay yours to write
-    as you like, laid out in their frame. Only a write to the tint is
-    replaced. A tint brings no image, and an image you take away is not
-    given back.
+    field by field as you like, laid out in their frame. Only a write to
+    the tint is replaced, and a whole new image inserted over a painted
+    one writes its tint too: change the texture in place, or through
+    `ImageRedraw::retexture`. A tint brings no image: on a node without
+    one it waits, and an image that comes, even one you put in place of
+    another, is drawn in it. An image you take away is not given back.
 
   The kits' own writers move to paints after that, in slice 4c.
 - **In slice 4, the breaking one,** you colour nodes a fade may reach
