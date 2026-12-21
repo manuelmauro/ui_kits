@@ -1184,13 +1184,14 @@ pub(crate) mod tests {
     /// is drawn in.
     ///
     /// Wrong answer: a paintable component whose paint is not registered
-    /// (ruled out for each).
+    /// (ruled out for each, the outline's too).
     #[test]
     fn a_paint_is_reflected() {
         each_fixture!(reflected);
+        reflected::<Outline>();
     }
 
-    fn reflected<C: Fixture>() {
+    fn reflected<C: Paintable>() {
         let app = app();
         let registry = app.world().resource::<AppTypeRegistry>().read();
         let paint = registry
@@ -1747,31 +1748,44 @@ pub(crate) mod tests {
         assert_eq!(found, Vec::<String>::new());
     }
 
-    /// A write to a painted colour made in `Last` after the paint is drawn
+    /// A write to a painted `C` made in `Last` after the paint is drawn
     /// is drawn for that frame, and undone in the next, which warns of it.
     ///
     /// Wrong answer: a derivation that goes over only the nodes whose
     /// paint changed (ruled out by the paint in the next frame).
     #[test]
     fn a_write_after_the_paint_is_drawn_is_undone_in_the_next_frame() {
+        each_fixture!(written_after);
+    }
+
+    fn written_after<C: Fixture>() {
+        let name = ShortName::of::<C>();
         let mut app = app();
         app.init_resource::<Overwrite>()
-            .add_systems(Last, overwrite::<true>.after(UiPhase::FinalPaint));
+            .add_systems(Last, overwrite_each::<C, true>.after(UiPhase::FinalPaint));
         let warnings = Warnings::listen(&mut app);
-        let node = app.world_mut().spawn((Node::default(), paint(RED))).id();
+        let node = painted::<C>(&mut app, RED, None);
         app.update();
         app.insert_resource(Overwrite {
             update: None,
             last: Some(GREEN),
             ..default()
         });
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        assert_eq!(drawn(&app, node), GREEN, "drawn for a frame");
+        assert_eq!(
+            warnings.in_a_frame(&mut app),
+            Vec::<String>::new(),
+            "{name}"
+        );
+        assert_eq!(
+            shown::<C>(&app, node),
+            C::of(GREEN, 1.0),
+            "{name}: drawn for a frame"
+        );
         app.insert_resource(Overwrite::default());
         let next = warnings.in_a_frame(&mut app);
-        assert_eq!(drawn(&app, node), RED, "undone");
+        assert_eq!(shown::<C>(&app, node), C::of(RED, 1.0), "{name}: undone");
         #[cfg(debug_assertions)]
-        assert_eq!(next.len(), 1, "{next:?}");
+        assert_eq!(next.len(), 1, "{name}: {next:?}");
         #[cfg(not(debug_assertions))]
         assert_eq!(next, Vec::<String>::new());
     }
@@ -2312,39 +2326,78 @@ pub(crate) mod tests {
         assert_eq!(outline(&app, indicator), None, "taken off");
     }
 
-    /// A colour component taken off a painted node after layout, in `Last`
-    /// before the colours are drawn, is given back in that frame, drawn
-    /// from the paint: an outline (laid out as its paint all the same),
-    /// and a background. A debug build warns of each.
-    ///
-    /// Wrong answer: the derivation going over only the nodes that have
-    /// the component, so the node is drawn without it, the outline until
-    /// it is next laid out and the background for good (ruled out by
-    /// both back in the frame).
-    #[test]
-    fn a_colour_taken_off_a_painted_node_is_given_back_in_its_frame() {
-        let mut app = outline_app();
-        let warnings = Warnings::listen(&mut app);
-        let node = app
-            .world_mut()
-            .spawn((Node::default(), Paint(gold()), paint(RED)))
-            .id();
-        app.update();
+    /// Takes `C` off `nodes` once, in `Last` before the colours are drawn.
+    fn take_off<C: Component>(app: &mut App, nodes: Vec<Entity>) {
         app.add_systems(
             Last,
             (move |mut commands: Commands, mut once: Local<bool>| {
                 if !*once {
                     *once = true;
-                    commands.entity(node).remove::<(Outline, BackgroundColor)>();
+                    for &node in &nodes {
+                        commands.entity(node).remove::<C>();
+                    }
                 }
             })
             .before(UiPhase::FinalPaint),
         );
+    }
+
+    /// A `C` taken off a painted node, in `Last` before the colours are
+    /// drawn, is given back in that frame, drawn from the paint: whole,
+    /// and dimmed under a fade. A debug build warns of each node.
+    ///
+    /// Wrong answers: the derivation going over only the nodes that have
+    /// `C`, so the node is drawn without it for good (ruled out by `C`
+    /// back in the frame); `C` given back as its default is shaped, or as
+    /// the paint undimmed (ruled out by the faded node exactly the root's
+    /// share of the paint).
+    #[test]
+    fn a_colour_taken_off_a_painted_node_is_given_back_in_its_frame() {
+        each_fixture!(taken_off);
+    }
+
+    fn taken_off<C: Fixture>() {
+        let name = ShortName::of::<C>();
+        let mut app = app();
+        let warnings = Warnings::listen(&mut app);
+        let root = root(&mut app);
+        let under = painted::<C>(&mut app, RED, Some(root));
+        let off = painted::<C>(&mut app, GREEN, None);
+        app.update();
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(1.0, AfterFade::Stay));
+        ui_testkit::frames(&mut app, 3);
+        take_off::<C>(&mut app, vec![under, off]);
         let warned = warnings.in_a_frame(&mut app);
-        assert_eq!(outline(&app, node), Some(gold()), "the outline");
-        assert_eq!(drawn(&app, node), RED, "the background");
+        let left = drawn(&app, root).alpha();
+        assert!(0.0 < left && left < 1.0, "fading: {left}");
+        assert_eq!(shown::<C>(&app, under), C::of(RED, left), "{name}: dimmed");
+        assert_eq!(shown::<C>(&app, off), C::of(GREEN, 1.0), "{name}: in full");
         #[cfg(debug_assertions)]
-        assert_eq!(warned.len(), 2, "{warned:?}");
+        assert_eq!(warned.len(), 2, "{name}: {warned:?}");
+        #[cfg(not(debug_assertions))]
+        assert_eq!(warned, Vec::<String>::new());
+    }
+
+    /// An outline taken off a painted node after layout, in `Last` before
+    /// the colours are drawn, is given back in that frame, laid out as its
+    /// paint all the same, and a debug build warns of it.
+    ///
+    /// Wrong answer: the derivation going over only the nodes that have
+    /// an outline, so the node is drawn without it until it is next laid
+    /// out (ruled out by the outline back in the frame).
+    #[test]
+    fn an_outline_taken_off_a_painted_node_is_given_back_in_its_frame() {
+        let mut app = outline_app();
+        let warnings = Warnings::listen(&mut app);
+        let node = app.world_mut().spawn((Node::default(), Paint(gold()))).id();
+        app.update();
+        take_off::<Outline>(&mut app, vec![node]);
+        let warned = warnings.in_a_frame(&mut app);
+        assert_eq!(outline(&app, node), Some(gold()));
+        #[cfg(debug_assertions)]
+        assert_eq!(warned.len(), 1, "{warned:?}");
         #[cfg(not(debug_assertions))]
         assert_eq!(warned, Vec::<String>::new());
     }
