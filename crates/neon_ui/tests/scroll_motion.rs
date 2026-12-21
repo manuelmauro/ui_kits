@@ -203,8 +203,8 @@ fn trace(
 }
 
 /// Dragged up at 1200 dp/s and let go moving: past the slop the scroll
-/// takes the drag and holds the button off; let go, it flings on,
-/// slowing, until it stops.
+/// takes the drag and holds the button off; let go, it flings on along
+/// Android's spline, slowing, until it stops 266.7 dp on, in 0.63 s.
 #[test]
 fn a_drag_let_go_moving_flings_and_slows() {
     let mut app = support::kit_app();

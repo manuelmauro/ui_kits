@@ -4,7 +4,8 @@
 //!
 //! The behaviour is the shared [`headless_ui::scroll`], re-exported here:
 //! drags past [`DRAG_SLOP`](crate::grip::DRAG_SLOP) scroll instead of pressing the control they
-//! started on, flings slow as native lists do, controls activate on a tap
+//! started on, flings go on as Android's lists do, on every platform,
+//! controls activate on a tap
 //! ([`TapToActivate`]), and an edge pulled past glows (see
 //! [`overscroll`](crate::overscroll)), in the palette's chrome.
 

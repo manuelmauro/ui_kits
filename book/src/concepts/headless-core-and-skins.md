@@ -15,7 +15,8 @@ headless_ui holds everything that doesn't depend on a look:
   `Pager`, `PageSwipe`, `Carousel`, `Choice` and `Dropdown`, in the
   `headless` module;
 - **scrolling**: `Scroll`, a column that scrolls by touch drag and wheel,
-  flings, and lets the controls in it activate on a tap; and
+  flings as Android's lists do, on every platform, and lets the controls
+  in it activate on a tap; and
   `overscroll`, the glow at an edge pulled past its end;
 - **fades**: `FadeOut`, which fades a node and everything under it,
   whatever its look;

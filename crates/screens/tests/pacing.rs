@@ -17,8 +17,8 @@ use headless_ui::{
     scroll::Scroll,
 };
 use ui_testkit::{
-    a_frame_after, all, changes_in_a_frame, frames, frames_stop, layout_app, left_alone,
-    load_faces, one, rect, showing, touch,
+    REST_LIMIT, a_frame_after, all, asking, changes_in_a_frame, frames, frames_stop, layout_app,
+    left_alone, load_faces, one, rect, showing, touch,
 };
 
 /// Frames for a screen to be in place: a chart draws its parts a frame after
@@ -286,6 +286,43 @@ fn drag_carousel(app: &mut App, carousel: Entity) -> Vec2 {
         app.update();
     }
     finger
+}
+
+/// A carousel dragged a third of the way to its next page, 30 dp a
+/// frame (1800 dp/s), then held still under the finger for a second
+/// before it lifts, springs back to its page: the finger had stopped
+/// (Android's `ASSUME_POINTER_STOPPED_TIME`, 40 ms), so it doesn't flick.
+/// An idle app runs a frame only for input or when the frame before asked
+/// for it, so the lift, a second on, comes in the frame after the last it
+/// asked for.
+///
+/// Wrong answer: a stop told by a whole frame between, with no frame
+/// asked for once the finger rests: the lift comes in the frame after the
+/// last move, reads as a flick at 1800 dp/s, and turns the page.
+#[test]
+fn a_carousel_held_still_before_its_lift_springs_back() {
+    let mut app = gallery();
+    let carousel = one::<Carousel>(&mut app);
+    let mut finger = rect(&app, carousel).center();
+    touch(&mut app, TouchPhase::Started, finger);
+    app.update();
+    let mut asked = false;
+    for _ in 0..3 {
+        finger.x -= 30.0;
+        touch(&mut app, TouchPhase::Moved, finger);
+        asked = asking(&mut app, App::update).1;
+    }
+    for _ in 0..REST_LIMIT {
+        if !asked {
+            break;
+        }
+        asked = asking(&mut app, App::update).1;
+    }
+    assert!(!asked, "frames never stop coming under the resting finger");
+    touch(&mut app, TouchPhase::Ended, finger);
+    a_frame_after(&mut app, 1.0);
+    frames_stop(&mut app);
+    assert_eq!(app.world().get::<Pager>(carousel).unwrap().page, 0);
 }
 
 /// A carousel dragged part way and let go of springs to its page,

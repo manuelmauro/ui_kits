@@ -29,6 +29,10 @@ and iOS's and the web's pt. Every size in the kits is in dp at
 **Fade.** A `FadeOut` on a node: it dims the node and everything under
 it to transparent and makes them inert.
 
+**Fling.** A scroll moving on by itself after a finger lifts while it
+moves, slowing along Android's `OverScroller` spline until it stops or
+meets an end, on every platform.
+
 **Headless.** Behaviour without a look. `headless_ui` is the headless
 core. Its `headless` module holds the headless widgets.
 

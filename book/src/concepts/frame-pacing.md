@@ -23,7 +23,10 @@ is still on its way, and in no other frame:
   frame is the last one the motion needs.
 - It doesn't ask while a finger holds what moves, such as a list pulled
   past its end or a carousel dragged between pages. The finger moves it,
-  and the finger's input wakes the app.
+  and the finger's input wakes the app. Only once a dragging finger
+  stops moving does it ask for a few frames more, about 50 ms of them,
+  that draw nothing: they tell that the finger stopped, so that lifting
+  it after a rest doesn't fling.
 - It doesn't ask for a motion that never ends: a `FadeOut` of
   `f32::INFINITY` seconds, which makes a node inert without fading it.
 

@@ -14,9 +14,11 @@
 //! scroll (a [`PageSwipe`](crate::headless::PageSwipe)). Dragged past its top or bottom, the scroll lights that
 //! edge (see [`overscroll`](crate::overscroll)).
 //!
-//! Let go while moving, the scroll flings on, slowing as native lists do,
-//! and lights the edge it runs into. A touch catches a fling: it stops
-//! the scroll, and doesn't press the control under it.
+//! Let go while moving, the scroll flings on, as Android's lists do on
+//! every platform (its `VelocityTracker` and `OverScroller`; the decision
+//! record `fling-as-android-flings` says why), and lights the edge it runs
+//! into with the speed it hits it at. A touch catches a
+//! fling: it stops the scroll, and doesn't press the control under it.
 //!
 //! Only a pointer's primary button drags it (a touch, a pen, the mouse's
 //! left button): a right or middle button dragged on it scrolls nothing,
@@ -40,26 +42,13 @@ use bevy::{
 };
 
 use crate::{
+    fling::{self, Clock, Fling, Stamp, VelocityTracker},
     grip::{
         DRAG_SLOP, DragArea, End, Finger, Fingers, FingersDown, Grip, Lift, Lifts, Off, WithAreas,
-        add_grip, claim, claim_all_inside, path, touch_lost,
+        add_grip, claim, claim_all_inside, note_press, path, touch_lost,
     },
     overscroll::{Edge, Overscroll},
 };
-
-/// How much of a drag's latest movement sets the speed it flings at, in
-/// seconds.
-const VELOCITY_WINDOW: f64 = 0.1;
-/// A finger still this long, in seconds, before it lifts doesn't fling.
-const STILL: f64 = 0.07;
-/// The slowest fling, and the fastest, in dp a second (Android's).
-const MIN_FLING: f32 = 50.0;
-const MAX_FLING: f32 = 8000.0;
-/// How quickly a fling slows: its speed falls by a factor of e every
-/// `1 / DECELERATION` seconds (iOS's normal rate).
-const DECELERATION: f32 = 2.0;
-/// Slower than this, in dp a second, a fling stops.
-const STOP: f32 = 10.0;
 
 /// A column whose content scrolls vertically when it overflows: by touch
 /// drag, mouse wheel or trackpad. Give it a bounded height (a fixed one,
@@ -113,44 +102,18 @@ pub struct ScrollDrag {
     /// The drag went sideways: it is not the scroll's, but a swipe's
     /// around it.
     sideways: bool,
-    /// The drag's latest movement: when, in seconds, and how far it had
-    /// scrolled by then, in dp.
+    /// The followed finger's moves, to tell how fast it lifts.
     #[reflect(ignore)]
-    track: Vec<(f64, f32)>,
-    /// How far the drag has scrolled, in dp.
-    travel: f32,
-    /// A fling's speed, in dp a second (toward the end: positive).
-    fling: f32,
+    track: VelocityTracker,
+    /// The fling under way, toward the end for a positive distance.
+    #[reflect(ignore)]
+    fling: Option<Fling>,
 }
 
 impl ScrollDrag {
-    /// Notes the drag scrolled `by` dp at `now` seconds.
-    fn track(&mut self, now: f64, by: f32) {
-        self.travel += by;
-        self.track.push((now, self.travel));
-        self.track.retain(|&(t, _)| now - t <= VELOCITY_WINDOW);
-    }
-
-    /// The speed to fling at, in dp a second, when the drag lets go at
-    /// `now`: how fast it scrolled lately, unless it stopped first.
-    fn fling_speed(&self, now: f64) -> f32 {
-        let (Some(&(first, from)), Some(&(last, to))) = (self.track.first(), self.track.last())
-        else {
-            return 0.0;
-        };
-        if now - last > STILL || last - first < 1e-3 {
-            return 0.0;
-        }
-        let speed = (to - from) / (last - first) as f32;
-        if speed.abs() < MIN_FLING {
-            return 0.0;
-        }
-        speed.clamp(-MAX_FLING, MAX_FLING)
-    }
-
     /// Whether a fling is under way.
     pub fn flinging(&self) -> bool {
-        self.fling != 0.0
+        self.fling.is_some()
     }
 }
 
@@ -162,6 +125,14 @@ impl DragArea for ScrollDrag {
 
     fn gesture(&self) -> Option<Finger> {
         self.grip.followed().filter(|_| self.scrolling)
+    }
+
+    fn tracker(&self) -> &VelocityTracker {
+        &self.track
+    }
+
+    fn track_mut(&mut self) -> &mut VelocityTracker {
+        &mut self.track
     }
 }
 
@@ -197,7 +168,7 @@ fn drag_scroll(
         &ComputedNode,
     )>,
     down: FingersDown,
-    (ui_scale, time): (Res<UiScale>, Res<Time<Real>>),
+    (ui_scale, clock): (Res<UiScale>, Clock),
     mut commands: Commands,
 ) {
     let around = areas.p0().taken_around(drag.entity, &down.parents);
@@ -227,7 +198,7 @@ fn drag_scroll(
     }
     let scale = ui_scale.0.max(f32::EPSILON);
     let delta = drag.delta / scale;
-    state.track(time.elapsed_secs_f64(), -delta.y);
+    state.track.moved(finger, clock.now(), delta);
     if !state.scrolling {
         // Until the drag picks its way, a swipe around the scroll follows
         // it too, and both pick the same way at the same slop.
@@ -254,6 +225,8 @@ fn drag_scroll(
 /// Follows each scroll's fingers: a press catches a fling, or lands on a
 /// scroll another finger drags; a lift ends the drag, or hands it over.
 ///
+/// A press on a scroll no finger drags is noted (see [`note_press`]).
+///
 /// A press on a flinging scroll stops it, and the control under it is
 /// held off, so lifting doesn't activate it; the scroll follows the
 /// finger, unless it follows another already. A press on a scroll another
@@ -264,16 +237,18 @@ fn drag_scroll(
 /// handed to another finger down inside the scroll, if any (but one on
 /// an area inside it that has the gesture), which carries it on from there,
 /// measuring its own speed. Otherwise the drag ends, and flings on if it
-/// was still moving as the finger lifted; a cancelled one doesn't fling.
+/// was still moving as the finger lifted (see [`fling`](crate::fling)); a
+/// cancelled one doesn't fling.
 /// Each finger off the scroll drops what it held; picking sends the click
 /// before the release and the drag's end, so a held control has already
 /// refused it.
 pub(crate) fn follow_fingers(
     mut fingers: Fingers,
     mut areas: WithAreas<(Entity, &mut ScrollDrag, &mut Overscroll)>,
-    time: Res<Time<Real>>,
+    clock: Clock,
     mut commands: Commands,
 ) {
+    let now = clock.now();
     let mut scrolls = areas.p1();
     for (finger, target) in fingers.presses() {
         // Held by the innermost scroll it concerns.
@@ -282,9 +257,10 @@ pub(crate) fn follow_fingers(
             let Ok((_, mut state, _)) = scrolls.get_mut(area) else {
                 continue;
             };
+            note_press(&mut state, finger, now, &fingers.down);
             let caught = state.flinging();
             if caught {
-                state.fling = 0.0;
+                state.fling = None;
                 state.grip.follow(finger);
             }
             let taken = state.scrolling;
@@ -295,7 +271,6 @@ pub(crate) fn follow_fingers(
             }
         }
     }
-    let now = time.elapsed_secs_f64();
     let lifts = fingers.lifts();
     let taken = areas.p0().taken();
     for (area, mut state, mut overscroll) in &mut areas.p1() {
@@ -313,7 +288,7 @@ fn lift_off(
     (state, overscroll): (&mut ScrollDrag, &mut Overscroll),
     lift: Lift,
     next: impl FnOnce() -> Option<Finger>,
-    now: f64,
+    now: Stamp,
 ) {
     match state.grip.lift(lift.finger, next) {
         Off::Kept => {}
@@ -329,8 +304,11 @@ fn lift_off(
             let pulled =
                 overscroll.pulled(Edge::Top) > 0.0 || overscroll.pulled(Edge::Bottom) > 0.0;
             let fling = match lift.end {
-                End::Lifted if state.scrolling && !pulled => state.fling_speed(now),
-                End::Lifted => 0.0,
+                End::Lifted if state.scrolling && !pulled => {
+                    // The finger moving up scrolls toward the end.
+                    fling::fling(-state.track.release(now).y)
+                }
+                End::Lifted => None,
                 // Nothing new; a fling under way goes on.
                 End::Cancelled => state.fling,
             };
@@ -355,14 +333,14 @@ fn lift_off(
 pub(crate) fn forget_lost_drags(
     touches: Option<Res<Touches>>,
     mut areas: WithAreas<(Entity, &mut ScrollDrag, &mut Overscroll)>,
-    (down, time): (FingersDown, Res<Time<Real>>),
+    (down, clock): (FingersDown, Clock),
 ) {
     let Some(touches) = touches else {
         return;
     };
     let lost = |finger: Finger| touch_lost(finger.pointer, &touches);
     let taken = areas.p0().taken();
-    let now = time.elapsed_secs_f64();
+    let now = clock.now();
     for (area, mut state, mut overscroll) in &mut areas.p1() {
         for lift in state.grip.lost(lost) {
             let next = || down.next_inside(area, &taken, lost);
@@ -374,13 +352,16 @@ pub(crate) fn forget_lost_drags(
 /// The mouse wheel takes over from a fling.
 fn wheel_stops_fling(scroll: On<PointerScroll>, mut scrolls: Query<&mut ScrollDrag>) {
     if let Ok(mut state) = scrolls.get_mut(scroll.entity) {
-        state.fling = 0.0;
+        state.fling = None;
     }
 }
 
-/// Moves flinging scrolls on, slowing; one that runs into an end stops
-/// there and lights that edge. Asks for the next frame while one is
-/// still flinging.
+/// Moves flinging scrolls on along their fling's curve (see
+/// [`fling`](crate::fling)), by the time since the frame before, so a
+/// fling goes as far at any frame rate; one that runs into an end stops
+/// there and lights that edge with the speed it hit it at, as the curve
+/// has it where it reaches the end, within the frame. Asks for the next
+/// frame while one is still flinging.
 fn fling(
     mut scrolls: Query<(
         &mut ScrollDrag,
@@ -393,37 +374,30 @@ fn fling(
     let seconds = next.step();
     let mut moving = false;
     for (mut state, mut position, mut overscroll, node) in &mut scrolls {
-        if !state.flinging() {
+        let Some(mut fling) = state.fling else {
             continue;
-        }
-        let (moved, speed) = fling_step(state.fling, seconds);
+        };
+        let before = fling;
+        let step = fling.advance(seconds);
         let max = scroll_range(node);
-        let wanted = position.y + moved;
+        let from = position.y;
+        let wanted = from + step.moved;
         position.y = wanted.clamp(0.0, max);
-        state.fling = speed;
+        state.fling = (!step.done).then_some(fling);
         if wanted < 0.0 || wanted > max {
             if max > 0.0 {
-                let edge = if wanted < 0.0 {
-                    Edge::Top
+                let (edge, end) = if wanted < 0.0 {
+                    (Edge::Top, 0.0)
                 } else {
-                    Edge::Bottom
+                    (Edge::Bottom, max)
                 };
-                overscroll.absorb(edge, speed);
+                overscroll.absorb(edge, before.speed_on_reaching(end - from));
             }
-            state.fling = 0.0;
+            state.fling = None;
         }
         moving |= state.flinging();
     }
     next.ask_if(moving);
-}
-
-/// How far a fling at `speed` dp a second goes in `seconds`, and its
-/// speed after: it slows exponentially, the same at any frame rate.
-fn fling_step(speed: f32, seconds: f32) -> (f32, f32) {
-    let decay = (-DECELERATION * seconds).exp();
-    let moved = speed * (1.0 - decay) / DECELERATION;
-    let after = speed * decay;
-    (moved, if after.abs() < STOP { 0.0 } else { after })
 }
 
 pub(crate) struct ScrollPlugin;
@@ -517,6 +491,11 @@ mod tests {
             kit,
         ))
         .init_resource::<UiScale>()
+        // A fixed clock, at 60 frames a second: a release's speed is
+        // measured by it.
+        .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_secs_f64(1.0 / 60.0),
+        ))
         .init_resource::<Activated>()
         .init_asset::<Font>()
         .add_message::<TouchInput>()
@@ -2313,35 +2292,143 @@ mod tests {
         assert!(app.world().entity(button).contains::<InteractionDisabled>());
     }
 
-    /// A fling slows the same at any frame rate, and goes as far as its
-    /// speed over the deceleration.
-    #[test]
-    fn a_fling_slows_alike_at_any_frame_rate() {
-        let (once, after_once) = fling_step(1000.0, 0.5);
-        let (first, mid) = fling_step(1000.0, 0.25);
-        let (second, after_twice) = fling_step(mid, 0.25);
-        assert!((once - (first + second)).abs() < 1e-3);
-        assert!((after_once - after_twice).abs() < 1e-3);
-        let (all, stopped) = fling_step(1000.0, 60.0);
-        assert!((all - 1000.0 / DECELERATION).abs() < 1e-2);
-        assert_eq!(stopped, 0.0, "stops once slow");
+    /// `app`'s scroll, as [`scroll`] makes it, `range` dp tall.
+    fn scroll_of(app: &mut App, range: f32) -> (Entity, Entity) {
+        let (scroll, button) = scroll(app);
+        let mut node = app.world_mut().get_mut::<ComputedNode>(scroll).unwrap();
+        node.content_size.y = node.size.y + 2.0 * range;
+        (scroll, button)
     }
 
-    /// The fling speed is the drag's latest, unless the finger stopped.
+    /// Runs `app` until its scroll stops flinging; how far it scrolled.
+    fn fling_out(app: &mut App, scroll: Entity) -> f32 {
+        for _ in 0..600 {
+            app.update();
+            if fling_speed(app, scroll) == 0.0 {
+                break;
+            }
+        }
+        assert_eq!(fling_speed(app, scroll), 0.0, "stopped");
+        scrolled(app, scroll)
+    }
+
+    /// A finger pressed, still for a frame, then flicked up and lifted,
+    /// at 60 frames a second: moves of 2, 4, 6, 8 and 10 dp, speeding up
+    /// as it lifts. The last three scroll the list (the first two are
+    /// within the slop): 24 dp. It flings on as Android's lists do: the
+    /// LSQ2 fit reads 660 dp/s (the press, at 0, and the moves lie on one
+    /// parabola), and `OverScroller` flings that 94.45 dp:
+    /// `0.015 * coeff * exp(DR / (DR - 1) * ln(0.35 * 660 / (0.015 *
+    /// coeff)))` (`SplineOverScroller.getSplineFlingDistance`). The list
+    /// rests at 118.45 dp.
+    ///
+    /// Wrong-answer: the plain mean of the last 100 ms, 360 dp/s
+    /// (flinging 32.97 dp); or the exponential glide from 660 (324.67 dp).
+    /// Ruled-out-by: rest at 118.45.
     #[test]
-    fn a_drag_flings_at_its_latest_speed_unless_it_stopped() {
-        let mut drag = ScrollDrag::default();
-        drag.track(0.0, 0.0);
-        drag.track(0.05, 50.0);
-        drag.track(0.1, 50.0);
-        assert_eq!(drag.fling_speed(0.1), 1000.0, "100 dp in 0.1 s");
-        assert_eq!(drag.fling_speed(0.1 + STILL + 0.01), 0.0, "held still");
-        drag.track(0.3, 1.0);
-        assert_eq!(drag.fling_speed(0.3), 0.0, "one recent sample, no speed");
-        let mut slow = ScrollDrag::default();
-        slow.track(0.0, 0.0);
-        slow.track(0.1, 2.0);
-        assert_eq!(slow.fling_speed(0.1), 0.0, "too slow to fling");
+    fn a_flick_flings_on_as_androids_lists_do() {
+        let mut app = app();
+        let (scroll, button) = scroll_of(&mut app, 1000.0);
+        paced(&mut app);
+        press(&mut app, button);
+        app.update();
+        for dy in [2.0, 4.0, 6.0, 8.0, 10.0] {
+            drag(&mut app, button, -dy);
+        }
+        assert_eq!(scrolled(&app, scroll), 24.0, "dragged");
+        end_drag_on(&mut app, button);
+        assert!(fling_speed(&app, scroll) > 0.0, "flings");
+        let at = fling_out(&mut app, scroll);
+        assert!((at - 118.446).abs() < 1e-2, "at {at}");
+    }
+
+    /// A one-move flick flings from where the finger pressed: the tracker
+    /// takes the press as the first sample (`VelocityTracker::
+    /// addMovement`, `ACTION_DOWN`), so a press and a move of 10 dp a
+    /// frame later read as 600 dp/s, and fling 80.04 dp on from the 10
+    /// dragged. The same move with no press seen flings nothing, as one
+    /// move tells no speed.
+    ///
+    /// Wrong-answer: the press ignored. Ruled-out-by: rest at 90.04.
+    #[test]
+    fn a_one_move_flick_flings_from_its_press() {
+        for (pressed, rest) in [(true, 90.041), (false, 10.0)] {
+            let mut app = app();
+            let (scroll, button) = scroll_of(&mut app, 1000.0);
+            paced(&mut app);
+            if pressed {
+                press(&mut app, button);
+            }
+            app.update();
+            drag(&mut app, button, -10.0);
+            end_drag_on(&mut app, button);
+            let at = fling_out(&mut app, scroll);
+            assert!((at - rest).abs() < 1e-2, "{pressed}: at {at}");
+        }
+    }
+
+    /// The mouse wheel takes over from a fling: it stops, and the wheel
+    /// alone moves the scroll from there.
+    ///
+    /// Wrong-answer: the fling left on under the wheel.
+    /// Ruled-out-by: no fling after the wheel turns.
+    #[test]
+    fn the_wheel_stops_a_fling() {
+        let mut app = app();
+        let (scroll, _) = scroll_of(&mut app, 1000.0);
+        paced(&mut app);
+        app.world_mut().get_mut::<ScrollDrag>(scroll).unwrap().fling = fling::fling(1000.0);
+        app.update();
+        assert!(fling_speed(&app, scroll) > 0.0, "flinging");
+        app.world_mut().trigger(PointerScroll {
+            entity: scroll,
+            pointer: mouse(),
+            unit: bevy::input::mouse::MouseScrollUnit::Line,
+            x: 0.0,
+            y: -1.0,
+            hit: hit(),
+            phase: TouchPhase::Moved,
+        });
+        assert_eq!(fling_speed(&app, scroll), 0.0);
+    }
+
+    /// A fling toward the top that runs into it lights the top edge, with
+    /// the speed it reaches it at: from 80 dp/s, 1 dp short of it, 61.49
+    /// dp/s (as at the bottom).
+    ///
+    /// Wrong-answer: every edge struck taken for the bottom.
+    /// Ruled-out-by: the top lit, the bottom not.
+    #[test]
+    fn a_fling_into_the_top_lights_the_top() {
+        let mut app = app();
+        let (scroll, _) = scroll(&mut app);
+        paced(&mut app);
+        app.world_mut().get_mut::<ScrollPosition>(scroll).unwrap().y = 1.0;
+        app.world_mut().get_mut::<ScrollDrag>(scroll).unwrap().fling = fling::fling(-80.0);
+        app.update();
+        assert_eq!(scrolled(&app, scroll), 0.0);
+        let edges = app.world().get::<Overscroll>(scroll).unwrap();
+        let lit = crate::overscroll::lit(61.4932 * crate::overscroll::ABSORB_SECONDS);
+        assert!((edges.glow(Edge::Top) - lit).abs() < 1e-5, "top");
+        assert_eq!(edges.glow(Edge::Bottom), 0.0, "bottom");
+    }
+
+    /// A fling on a list with nowhere to scroll stops, and lights nothing.
+    ///
+    /// Wrong-answer: the list that fits lit as if it had run into its end.
+    /// Ruled-out-by: no light.
+    #[test]
+    fn a_fling_on_a_list_that_fits_lights_nothing() {
+        let mut app = app();
+        let (scroll, _) = scroll(&mut app);
+        let mut node = app.world_mut().get_mut::<ComputedNode>(scroll).unwrap();
+        node.content_size = node.size;
+        paced(&mut app);
+        app.world_mut().get_mut::<ScrollDrag>(scroll).unwrap().fling = fling::fling(1000.0);
+        app.update();
+        let edges = app.world().get::<Overscroll>(scroll).unwrap();
+        assert_eq!(edges.glow(Edge::Bottom), 0.0, "nowhere to scroll");
+        assert_eq!(fling_speed(&app, scroll), 0.0, "stopped");
     }
 
     /// Runs the app at 60 frames a second.
@@ -2353,32 +2440,40 @@ mod tests {
     }
 
     fn fling_speed(app: &App, scroll: Entity) -> f32 {
-        app.world().get::<ScrollDrag>(scroll).unwrap().fling
+        let state = app.world().get::<ScrollDrag>(scroll).unwrap();
+        state.fling.map_or(0.0, |fling| fling.speed())
     }
 
-    /// Let go while moving, a scroll flings on, slowing, and lights the
-    /// edge it runs into.
+    /// Let go while moving, a scroll flings on, slowing, and stops at the
+    /// end it runs into. A drag speeding up, at 60 frames a second, by 10,
+    /// 15, 20, 25 and 30 dp, is let go at 1950 dp/s (LSQ2 fits its
+    /// parabola exactly: (30 + 5 / 2) * 60); a 60th of a second on, the
+    /// fling goes at 1946.17 dp/s (`SplineOverScroller.update`, 1/60 s
+    /// into its 907 ms); it reaches the end, 200 dp, and rests there.
+    ///
+    /// Wrong-answer: the release measured as the plain mean of the last
+    /// 100 ms, 1350 dp/s. Ruled-out-by: 1946.17, where 1350 gives
+    /// 1339.83.
     #[test]
     fn a_scroll_let_go_while_moving_flings_on_to_its_end() {
         let mut app = app();
         let (scroll, button) = scroll(&mut app);
         paced(&mut app);
-        for _ in 0..6 {
-            drag(&mut app, button, -20.0);
+        for dy in [10.0, 15.0, 20.0, 25.0, 30.0] {
+            drag(&mut app, button, -dy);
         }
         let dragged = scrolled(&app, scroll);
+        assert_eq!(dragged, 100.0);
         end_drag_on(&mut app, button);
         let speed = fling_speed(&app, scroll);
-        // 20 dp a frame, 1200 dp a second, less the frame it flung.
-        let expected = 1200.0 * (-DECELERATION / 60.0).exp();
-        assert!((speed - expected).abs() < 1.0, "the drag's speed: {speed}");
+        assert!((speed - 1946.17).abs() < 0.1, "{speed}");
         app.update();
-        assert!(scrolled(&app, scroll) > dragged, "on past the drag");
+        assert!(scrolled(&app, scroll) > dragged, "on");
         for _ in 0..120 {
             app.update();
         }
         assert_eq!(scrolled(&app, scroll), 200.0, "to the end");
-        assert_eq!(fling_speed(&app, scroll), 0.0, "and stops there");
+        assert_eq!(fling_speed(&app, scroll), 0.0, "stops there");
         let edges = app.world().get::<Overscroll>(scroll).unwrap();
         assert_eq!(edges.pulled(Edge::Bottom), 0.0, "a fling pulls nothing");
     }
@@ -2474,17 +2569,31 @@ mod tests {
         assert_eq!(lights, [(Edge::Bottom, 0.9 * lit)]);
     }
 
-    /// A fling that runs into an edge lights it as its speed says, at any
-    /// frame rate: the frame it hits draws the edge as lit as
-    /// [`Overscroll::absorb`] makes it, slow flings and long frames too.
+    /// A fling that runs into an edge lights it with the speed it hits it
+    /// at, at any frame rate: the frame it hits draws the edge as lit as
+    /// [`Overscroll::absorb`] makes it from that speed, slow flings and
+    /// long frames too. The speed is the spline's where the fling reaches
+    /// the edge, within the frame (`SplineOverScroller.update`): from 80
+    /// dp/s, 1 dp before the end, it gets there in the sixteenth
+    /// hundredth of its 86 ms, at `(SPLINE_POSITION[16] -
+    /// SPLINE_POSITION[15]) * 100 * 2.4209 / 0.086` = 61.49 dp/s, at 60
+    /// frames a second and at 10; from 150 dp/s, 3 dp before, in the
+    /// seventeenth of its 137 ms, at 111.89 dp/s, at 30.
     ///
-    /// Wrong answer: fading the light in the frame it is struck, before it
-    /// is drawn, so that a fling slower than about 100 dp a second at 60
-    /// frames a second (200 at 30) draws no glow at all, and a faster one
-    /// peaks dimmer the longer the frame.
+    /// Wrong-answer: the speed at the end of the frame that hits it.
+    /// Ruled-out-by: 61.49 dp/s at 60 frames a second, where the frame
+    /// ends at 54.46; at 10, where it ends at rest and would light
+    /// nothing; and 111.89 at 30, where it ends at 86.76.
+    /// Wrong-answer: fading the light in the frame it is struck, before it
+    /// is drawn, so that a slow fling draws no glow at all, and a faster
+    /// one peaks dimmer the longer the frame.
     #[test]
-    fn a_fling_lights_its_edge_as_its_speed_says() {
-        for (fps, speed) in [(60.0, 80.0), (30.0, 150.0), (60.0, 2000.0)] {
+    fn a_fling_lights_its_edge_with_its_speed_at_the_edge() {
+        for (fps, speed, before, hit) in [
+            (60.0, 80.0, 1.0, 61.4932),
+            (10.0, 80.0, 1.0, 61.4932),
+            (30.0, 150.0, 3.0, 111.8925),
+        ] {
             let mut app = app();
             let (scroll, _) = scroll(&mut app);
             app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
@@ -2494,18 +2603,21 @@ mod tests {
             // Flinging, a frame, so the hit isn't the frame that sets it
             // off, which steps no more than a 60th of a second.
             app.world_mut().get_mut::<ScrollPosition>(scroll).unwrap().y = 100.0;
-            app.world_mut().get_mut::<ScrollDrag>(scroll).unwrap().fling = speed;
+            app.world_mut().get_mut::<ScrollDrag>(scroll).unwrap().fling = fling::fling(speed);
             app.update();
-            // At its end, flinging on toward it.
-            app.world_mut().get_mut::<ScrollPosition>(scroll).unwrap().y = 200.0;
-            app.world_mut().get_mut::<ScrollDrag>(scroll).unwrap().fling = speed;
+            // Short of its end, flinging on toward it.
+            app.world_mut().get_mut::<ScrollPosition>(scroll).unwrap().y = 200.0 - before;
+            app.world_mut().get_mut::<ScrollDrag>(scroll).unwrap().fling = fling::fling(speed);
             app.update();
-            let (_, hit_at) = fling_step(speed, 1.0 / fps as f32);
             // As if pulled that far.
-            let lit = crate::overscroll::lit(hit_at * crate::overscroll::ABSORB_SECONDS);
+            let lit = crate::overscroll::lit(hit * crate::overscroll::ABSORB_SECONDS);
             assert!(lit > 0.0);
             let edges = app.world().get::<Overscroll>(scroll).unwrap();
-            assert_eq!(edges.glow(Edge::Bottom), lit, "{speed} dp/s at {fps} fps");
+            let glow = edges.glow(Edge::Bottom);
+            assert!(
+                (glow - lit).abs() < 1e-5,
+                "{speed} dp/s at {fps} fps: {glow}, not {lit}"
+            );
             let world = app.world_mut();
             let mut glows = world.query::<(&crate::overscroll::EdgeGlow, &BackgroundGradient)>();
             let lights: Vec<_> = glows
@@ -2519,9 +2631,10 @@ mod tests {
                 .collect();
             assert_eq!(
                 lights,
-                [(Edge::Bottom, 0.9 * lit)],
+                [(Edge::Bottom, 0.9 * glow)],
                 "{speed} dp/s at {fps} fps"
             );
+            assert_eq!(scrolled(&app, scroll), 200.0);
         }
     }
 
@@ -2668,8 +2781,8 @@ mod tests {
     /// it began, picked its way or holds a control, so a lost one whose
     /// moves cancel out is kept, its samples too.
     /// Ruled-out-by: the 3 dp down and back up, within the slop, whose
-    /// samples are within the speed's window of the flick's end: kept,
-    /// they slow its fling to 731 dp a second, not 1161.
+    /// samples are within Android's 100 ms of the flick's end: kept, they
+    /// bend its fit to a release of 1475 dp a second, not 1200.
     #[test]
     fn a_lost_drags_samples_are_forgotten() {
         // Three frames before the flick, in every arm.
@@ -3524,6 +3637,138 @@ mod tests {
             }
         }
 
+        /// A drag at 20 frames a second, 10 dp a frame, flings at its
+        /// speed as it lifts, 200 dp/s: each frame read a move, though
+        /// 50 ms apart, longer than Android's 40 ms. Flung a 60th of a
+        /// second (the first frame of a fling steps no more), it goes at
+        /// 179.74 dp/s: `SplineOverScroller.update` at 1/60 of its 169 ms.
+        ///
+        /// Wrong-answer: Android's stop by the time alone, which takes
+        /// each 50 ms frame for a stop. Ruled-out-by: a fling at all.
+        #[test]
+        fn a_drag_at_20_frames_a_second_flings() {
+            let mut app = app();
+            let (scroll, button) = scroll_of(&mut app, 1000.0);
+            app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_secs_f64(1.0 / 20.0),
+            ));
+            app.update();
+            let f1 = finger(1);
+            let mut fingers = Fingers::new(&mut app, &[f1]);
+            fingers.frame(&mut app, &[(f1, Down(button))]);
+            for _ in 0..5 {
+                fingers.frame(&mut app, &[(f1, dy(-10.0))]);
+            }
+            fingers.frame(&mut app, &[(f1, Up)]);
+            let speed = fling_speed(&app, scroll);
+            assert!((speed - 179.741).abs() < 1e-2, "{speed}");
+        }
+
+        /// A finger that drags a scroll and then rests on it has stopped
+        /// once it has been still for more than 40 ms through a whole
+        /// frame, and lifted, it doesn't fling. An idle app runs a frame
+        /// only for input or when one is asked for, so the scroll asks
+        /// for the frames that tell: at 60 frames a second, those 17 and
+        /// 33 ms after the last move, and the one 50 ms after, which
+        /// reads the stop. The lift, a second on, comes in the frame
+        /// after those.
+        ///
+        /// Wrong-answer: no frame asked for once the finger rests: the
+        /// lift comes in the frame after the last move, no whole frame
+        /// between, and flings at the drag's 1200 dp/s.
+        /// Ruled-out-by: three frames asked for, then none, and no fling.
+        #[test]
+        fn a_scroll_asks_for_the_frames_that_tell_a_finger_stopped() {
+            let mut app = app();
+            let (scroll, button) = scroll_of(&mut app, 1000.0);
+            paced(&mut app);
+            let f1 = finger(1);
+            let mut fingers = Fingers::new(&mut app, &[f1]);
+            fingers.frame(&mut app, &[(f1, Down(button))]);
+            let mut asked = false;
+            for _ in 0..5 {
+                let frame = |app: &mut App| fingers.frame(app, &[(f1, dy(-20.0))]);
+                asked = ui_testkit::asking(&mut app, frame).1;
+            }
+            assert!(scrolled(&app, scroll) > 0.0, "dragged");
+            let mut idle = 0;
+            while asked && idle < ui_testkit::REST_LIMIT {
+                idle += 1;
+                asked = ui_testkit::asking(&mut app, App::update).1;
+            }
+            assert_eq!(idle, 3, "the frames that tell");
+            app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_secs(1),
+            ));
+            fingers.frame(&mut app, &[(f1, Up)]);
+            assert_eq!(fling_speed(&app, scroll), 0.0, "stopped");
+        }
+
+        /// A finger held still before it lifts doesn't fling in an app
+        /// without Bevy's `FrameCountPlugin`, whose `FrameCount` stays 0:
+        /// a whole frame between is told by the frames' own times.
+        ///
+        /// Wrong-answer: the stop told by `FrameCount`'s numbers, which
+        /// never differ there, so no gap is a stop and the drag flings.
+        /// Ruled-out-by: no fling after 100 ms still.
+        #[test]
+        fn a_finger_held_still_stops_without_bevys_frame_count() {
+            let mut app = app();
+            let uncounted = |mut count: ResMut<bevy::diagnostic::FrameCount>| count.0 = 0;
+            app.add_systems(Last, uncounted.after(bevy::diagnostic::update_frame_count));
+            let (scroll, button) = scroll_of(&mut app, 1000.0);
+            paced(&mut app);
+            let f1 = finger(1);
+            let mut fingers = Fingers::new(&mut app, &[f1]);
+            fingers.frame(&mut app, &[(f1, Down(button))]);
+            for _ in 0..5 {
+                fingers.frame(&mut app, &[(f1, dy(-20.0))]);
+            }
+            for _ in 0..6 {
+                app.update();
+            }
+            fingers.frame(&mut app, &[(f1, Up)]);
+            assert_eq!(fling_speed(&app, scroll), 0.0);
+        }
+
+        /// A swipe measures its finger from where it pressed, as Android
+        /// tracks from `ACTION_DOWN`: a press and one move of 30 dp a
+        /// frame later read as 1800 dp/s, where the move alone tells
+        /// nothing.
+        ///
+        /// Wrong-answer: the swipe's press not noted.
+        /// Ruled-out-by: -1800 dp/s after the one move.
+        #[test]
+        fn a_swipe_measures_from_its_press() {
+            let mut app = app();
+            let (area, button) = swipe_area_and_button(&mut app);
+            paced(&mut app);
+            let f1 = finger(1);
+            let mut fingers = Fingers::new(&mut app, &[f1]);
+            fingers.frame(&mut app, &[(f1, Down(button))]);
+            fingers.frame(&mut app, &[(f1, dx(-30.0))]);
+            let v = swipe(&app, area).velocity().x;
+            assert!((v + 1800.0).abs() < 1e-2, "{v}");
+        }
+
+        /// A swipe goes in the UI's dp, the window's pixels over
+        /// `UiScale`: at a scale of 0.5, 30 px is 60 dp.
+        ///
+        /// Wrong-answer: the pixels taken for dp, or scaled the wrong way.
+        /// Ruled-out-by: 120 dp after two moves of 30 px.
+        #[test]
+        fn a_swipe_goes_in_the_uis_units() {
+            let mut app = app();
+            let (area, button) = swipe_area_and_button(&mut app);
+            app.insert_resource(UiScale(0.5));
+            let f1 = finger(1);
+            let mut fingers = Fingers::new(&mut app, &[f1]);
+            fingers.frame(&mut app, &[(f1, Down(button))]);
+            fingers.frame(&mut app, &[(f1, dx(-30.0))]);
+            fingers.frame(&mut app, &[(f1, dx(-30.0))]);
+            assert_eq!(swipe(&app, area).travelled(), Vec2::new(-120.0, 0.0));
+        }
+
         /// The tests' app, with picking's pointer events.
         pub(super) fn app() -> App {
             let mut app = super::app();
@@ -4252,6 +4497,10 @@ mod tests {
                 fingers.frame(&mut app, &[(f2, dy(-30.0))]);
                 assert_eq!((scrolled(&app, inner), scrolled(&app, outer)), (30.0, 30.0));
                 fingers.frame(&mut app, &[(f3, Down(rows[1]))]);
+                // Held still, so the outer list doesn't fling as it ends.
+                for _ in 0..3 {
+                    fingers.frame(&mut app, &[]);
+                }
                 fingers.frame(&mut app, &[(f1, Up), (f2, Up)]);
                 let followed =
                     |app: &App, list| app.world().get::<ScrollDrag>(list).unwrap().grip.followed();
@@ -4827,6 +5076,40 @@ mod tests {
                 let (carousel, first) = self::carousel(&mut app);
                 slow_swipe(&mut app, first, -100.0);
                 assert_eq!(page(&app, carousel), turned, "reduced: {reduced}");
+            }
+        }
+
+        /// A carousel whose swipe is cancelled springs back to its page
+        /// from rest, as `ViewPager` settles on `ACTION_CANCEL`
+        /// (`scrollToItem(mCurItem, true, 0, false)`, velocity 0): a
+        /// finger panning it toward the next page at 600 dp/s, cancelled,
+        /// leaves it heading straight back. Lifted, the same flick turns
+        /// the page, and the pan goes on toward it.
+        ///
+        /// Wrong-answer: the cancelled swipe's speed kept, which carries
+        /// the pan further toward the next page before the spring turns it
+        /// back.
+        /// Ruled-out-by: the pan back toward page 0 in the frame of the
+        /// cancel.
+        #[test]
+        fn a_cancelled_carousel_swipe_springs_back_from_rest() {
+            use crate::headless::Carousel;
+            for (end, back) in [(Cancel, true), (Up, false)] {
+                let mut app = app();
+                let (carousel, first) = self::carousel(&mut app);
+                paced(&mut app);
+                let f1 = finger(1);
+                let mut fingers = Fingers::new(&mut app, &[f1]);
+                fingers.frame(&mut app, &[(f1, Down(first))]);
+                for _ in 0..8 {
+                    fingers.frame(&mut app, &[(f1, dx(-10.0))]);
+                }
+                let pan = |app: &App| app.world().get::<Carousel>(carousel).unwrap().pan();
+                let left = pan(&app);
+                assert!(left > 0.0, "panned");
+                fingers.frame(&mut app, &[(f1, end)]);
+                assert_eq!(pan(&app) < left, back, "back: {back}");
+                assert_eq!(page(&app, carousel), usize::from(!back));
             }
         }
 

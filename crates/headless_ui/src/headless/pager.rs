@@ -11,9 +11,10 @@ use bevy::{
 use super::PartsMoved;
 use super::carousel::{Carousel, ReducedMotion, release_target};
 use crate::{
+    fling::{Clock, Stamp, VelocityTracker},
     grip::{
         DRAG_SLOP, DragArea, End, Finger, Fingers, FingersDown, Grip, Lift, Off, WithAreas, claim,
-        claim_all_inside, path, touch_lost,
+        claim_all_inside, note_press, path, touch_lost,
     },
     hold,
     overscroll::{Edge, Overscroll},
@@ -153,16 +154,9 @@ pub(super) fn turn_pager(
 pub const SWIPE_DISTANCE: f32 = 48.0;
 
 /// How fast, in dp per second, a swipe let go of while moving turns the
-/// page however short it went: a flick.
+/// page however short it went: a flick. How fast it went is measured as
+/// Android measures a release (see [`PageSwipe::velocity`]).
 pub const FLICK_VELOCITY: f32 = 400.0;
-
-/// How long, in seconds, a finger may hold still before it lets go and
-/// still flick: held longer, it has stopped.
-const FLICK_WINDOW: f32 = 0.1;
-
-/// How much of each new measure of a swipe's speed its velocity takes: a
-/// little smoothing, against a touch's jitter.
-const VELOCITY_SMOOTHING: f32 = 0.6;
 
 /// How far, in dp, a swipe on this [`PageSwipe`] area goes sideways to turn
 /// the page without a flick, in place of [`SWIPE_DISTANCE`]: a screen
@@ -234,12 +228,9 @@ pub struct PageSwipe {
     /// a pull past the first or last page counts from there, as a
     /// carousel's pan follows the finger from there.
     taken: f32,
-    /// How fast the drag is going, in dp per second, as of its last move;
-    /// zero once the finger has held still for [`FLICK_WINDOW`].
-    velocity: Vec2,
-    /// When the drag last moved, in seconds of [`Time`], and how far it
-    /// has gone since, in a frame not yet measured.
-    moved: Option<(f32, Vec2)>,
+    /// The followed finger's moves, to measure its speed by.
+    #[reflect(ignore)]
+    track: VelocityTracker,
 }
 
 impl PageSwipe {
@@ -257,56 +248,21 @@ impl PageSwipe {
         self.sideways
     }
 
-    /// How fast the current drag is going, in dp per second, as of its
-    /// last move: zero once the finger has held still for a tenth of a
-    /// second (it would no longer flick), and between drags.
+    /// How fast the current drag is going, in dp per second, as Android
+    /// measures a release (`VelocityTracker`'s least-squares fit of the
+    /// last 100 ms of moves, no faster than 8000 dp/s along either axis)
+    /// as of the frame: zero once the finger has held still (for more
+    /// than 40 ms, through a whole frame: it would no longer flick), and
+    /// between drags.
     pub fn velocity(&self) -> Vec2 {
-        self.velocity
+        self.track.velocity()
     }
 
-    /// Adds a move of `delta` dp at `now` seconds: measures the drag's
-    /// speed over the time since the last move (moves in the same frame
-    /// count together).
-    fn track(&mut self, delta: Vec2, now: f32) {
+    /// Adds `finger`'s move of `delta` dp at `now`, and measures the
+    /// drag's speed with it.
+    fn track(&mut self, finger: Finger, delta: Vec2, now: Stamp) {
         self.travelled += delta;
-        let Some((at, pending)) = self.moved else {
-            // The first move: no time to measure it over yet.
-            self.moved = Some((now, Vec2::ZERO));
-            return;
-        };
-        let pending = pending + delta;
-        let dt = now - at;
-        if dt <= 0.0 {
-            self.moved = Some((at, pending));
-            return;
-        }
-        let instant = pending / dt;
-        self.velocity = if self.velocity == Vec2::ZERO {
-            instant
-        } else {
-            self.velocity.lerp(instant, VELOCITY_SMOOTHING)
-        };
-        self.moved = Some((now, Vec2::ZERO));
-    }
-
-    /// Forgets the drag's speed if the finger has held still since its
-    /// last move for longer than [`FLICK_WINDOW`], as of `now`.
-    fn hold_still(&mut self, now: f32) {
-        if let Some((at, pending)) = self.moved
-            && pending == Vec2::ZERO
-            && now - at > FLICK_WINDOW
-        {
-            self.velocity = Vec2::ZERO;
-        }
-    }
-
-    /// How fast the drag was going as it was let go of at `now`: still, if
-    /// the finger had stopped.
-    fn release_velocity(&self, now: f32) -> Vec2 {
-        match self.moved {
-            Some((at, _)) if now - at <= FLICK_WINDOW => self.velocity,
-            _ => Vec2::ZERO,
-        }
+        self.track.moved(finger, now, delta);
     }
 }
 
@@ -319,6 +275,14 @@ impl DragArea for PageSwipe {
 
     fn gesture(&self) -> Option<Finger> {
         self.grip.followed().filter(|_| self.sideways == Some(true))
+    }
+
+    fn tracker(&self) -> &VelocityTracker {
+        &self.track
+    }
+
+    fn track_mut(&mut self) -> &mut VelocityTracker {
+        &mut self.track
     }
 }
 
@@ -390,7 +354,7 @@ pub(super) fn swipe_pages(
     mut areas: WithAreas<(&mut PageSwipe, &mut Overscroll)>,
     (children, pagers, carousels): (Query<&Children>, Query<&Pager>, Query<(), With<Carousel>>),
     down: FingersDown,
-    (ui_scale, time, reduced): (Res<UiScale>, Res<Time<Real>>, Res<ReducedMotion>),
+    (ui_scale, clock, reduced): (Res<UiScale>, Clock, Res<ReducedMotion>),
     mut commands: Commands,
 ) {
     let area = drag.entity;
@@ -421,8 +385,9 @@ pub(super) fn swipe_pages(
         return;
     }
     swipe.track(
+        finger,
         drag.delta / ui_scale.0.max(f32::EPSILON),
-        time.elapsed_secs(),
+        clock.now(),
     );
     let pager_entity = pager_of(area, &children, &pagers, &carousels);
     let pager = pager_entity.and_then(|e| pagers.get(e).ok());
@@ -516,12 +481,19 @@ pub(crate) fn end_swipes(
         Query<&mut Pager>,
         Query<(&mut Carousel, Option<&ComputedNode>)>,
     ),
-    (time, reduced): (Res<Time<Real>>, Res<ReducedMotion>),
+    (clock, reduced): (Clock, Res<ReducedMotion>),
     mut lost: ResMut<LostSwipes>,
     mut commands: Commands,
 ) {
+    let now = clock.now();
     let mut swipes = areas.p1();
     for (finger, target) in fingers.presses() {
+        // Noted on each area no finger swipes.
+        for area in path(target, &fingers.down.parents) {
+            if let Ok((_, mut swipe, _, _)) = swipes.get_mut(area) {
+                note_press(&mut swipe, finger, now, &fingers.down);
+            }
+        }
         let Some(control) = fingers.down.control_of(target) else {
             continue;
         };
@@ -565,7 +537,7 @@ pub(crate) fn end_swipes(
         let Some(pager) = pager_of(area, &children, &pagers.as_readonly(), &carousels) else {
             continue;
         };
-        let vx = ended.release_velocity(time.elapsed_secs()).x;
+        let vx = ended.track.release(now).x;
         if !reduced.0
             && let Ok((mut carousel, node)) = panned.get_mut(pager)
         {
@@ -597,8 +569,7 @@ fn lift_off(
     match swipe.grip.lift(lift.finger, next) {
         Off::Kept => None,
         Off::HandedOver => {
-            swipe.velocity = Vec2::ZERO;
-            swipe.moved = None;
+            swipe.track.clear();
             // Before the drag picks its way, the new finger's own drag
             // picks it.
             if swipe.sideways.is_none() {
@@ -615,11 +586,12 @@ fn lift_off(
 
 /// Forgets the speed of each swipe whose finger holds still: one let go
 /// now wouldn't flick, and its velocity says so.
-pub(super) fn hold_swipes_still(mut swipes: Query<&mut PageSwipe>, time: Res<Time<Real>>) {
-    let now = time.elapsed_secs();
+pub(super) fn hold_swipes_still(mut swipes: Query<&mut PageSwipe>, clock: Clock) {
+    let now = clock.now();
     for mut swipe in &mut swipes {
-        if swipe.velocity != Vec2::ZERO {
-            swipe.hold_still(now);
+        // Only a swipe whose speed goes is written.
+        if swipe.velocity() != Vec2::ZERO && swipe.track.stopped(now) {
+            swipe.track.hold_still(now);
         }
     }
 }
@@ -627,7 +599,9 @@ pub(super) fn hold_swipes_still(mut swipes: Query<&mut PageSwipe>, time: Res<Tim
 /// Lets go of a carousel panned by the swipe that `ended`, let go of at
 /// `vx` dp a second, across pages `width` dp wide: the pan stays where the
 /// finger left it, to spring on from there; returns the page it commits
-/// to, unless the touch was cancelled (`may_turn` false).
+/// to, unless the touch was cancelled or lost (`may_turn` false), which
+/// springs back from rest, as `ViewPager` settles on `ACTION_CANCEL`
+/// (`scrollToItem(mCurItem, true, 0, false)`: velocity 0).
 fn commit(
     carousel: &mut Carousel,
     ended: &PageSwipe,
@@ -639,7 +613,8 @@ fn commit(
 ) -> Option<usize> {
     let pager = *pagers.get(entity).ok()?;
     let last = pager.pages.saturating_sub(1);
-    let pan = carousel.let_go(ended.travelled.x, width, last as f32);
+    let vx = if may_turn { vx } else { 0.0 };
+    let pan = carousel.let_go(ended.travelled.x, width, last as f32, vx);
     may_turn.then(|| release_target(pan, ended.travelled.x, vx, pager.page, last))
 }
 
@@ -672,31 +647,40 @@ mod tests {
         assert_eq!(swiping.sideways(), Some(true));
     }
 
-    /// A finger held still keeps its speed for the flick window, then
-    /// reads as still, as a release then would; moving again, it is
-    /// measured afresh.
+    const FINGER: Finger = Finger {
+        pointer: bevy::picking::pointer::PointerId::Touch(1),
+    };
+
+    /// The frame `frame` at 60 frames a second.
+    fn frame(frame: u32) -> Stamp {
+        Stamp::new(frame as f64 / 60.0, (frame as f64 - 1.0) / 60.0)
+    }
+
+    /// A finger held still keeps its speed for 40 ms, then reads as still,
+    /// as a release then would (Android's `ASSUME_POINTER_STOPPED_TIME`,
+    /// through a whole frame without a move); moving again, it is measured
+    /// afresh.
+    ///
+    /// Wrong-answer: the tenth of a second the swipe waited before.
+    /// Ruled-out-by: still after 45 ms.
     #[test]
     fn a_swipe_held_still_forgets_its_speed() {
         let mut swipe = PageSwipe::default();
-        for frame in 0..5 {
-            swipe.track(Vec2::new(-6.0, 0.0), frame as f32 / 60.0);
+        for n in 0..5 {
+            swipe.track(FINGER, Vec2::new(-6.0, 0.0), frame(n));
         }
         let moved = 4.0 / 60.0;
-        assert!((swipe.velocity().x + 360.0).abs() < 1.0);
-        swipe.hold_still(moved + FLICK_WINDOW * 0.9);
-        assert_eq!(
-            swipe.velocity(),
-            swipe.release_velocity(moved + FLICK_WINDOW * 0.9)
-        );
-        assert!(swipe.velocity().x < -350.0, "still within the window");
-        swipe.hold_still(moved + FLICK_WINDOW * 1.1);
+        assert!((swipe.velocity().x + 360.0).abs() < 1e-2);
+        swipe
+            .track
+            .hold_still(Stamp::new(moved + 0.035, 5.0 / 60.0));
+        assert!(swipe.velocity().x < -359.0, "within 40 ms");
+        swipe
+            .track
+            .hold_still(Stamp::new(moved + 0.045, 6.0 / 60.0));
         assert_eq!(swipe.velocity(), Vec2::ZERO, "held still");
-        assert_eq!(
-            swipe.release_velocity(moved + FLICK_WINDOW * 1.1),
-            Vec2::ZERO
-        );
-        swipe.track(Vec2::new(-6.0, 0.0), moved + 0.2);
-        swipe.track(Vec2::new(-6.0, 0.0), moved + 0.2 + 1.0 / 60.0);
+        swipe.track(FINGER, Vec2::new(-6.0, 0.0), frame(16));
+        swipe.track(FINGER, Vec2::new(-6.0, 0.0), frame(17));
         assert!(swipe.velocity().x < -100.0, "moving again");
     }
 
@@ -747,28 +731,29 @@ mod tests {
         assert_eq!(swipe_step(0.0, FLICK_VELOCITY, 200.0), None);
     }
 
+    /// A swipe measures its speed as Android measures a release: a flick
+    /// speeding up as it goes, moves of 2, 4, 6, 8 and 10 dp a 60th of a
+    /// second to the left, is going 660 dp/s by the LSQ2 fit (see
+    /// `fling`'s tests); and no faster than 8000 dp/s
+    /// (`MAXIMUM_FLING_VELOCITY`), as a carousel's spring takes it.
+    ///
+    /// Wrong-answer: the smoothed speed this replaces (each frame's speed
+    /// eased in by 0.6), 522 dp/s; or the speed unclamped.
+    /// Ruled-out-by: 660; and 200 dp in a 60th of a second read as 8000.
     #[test]
-    fn a_swipe_measures_its_speed() {
+    fn a_swipe_measures_its_speed_as_android_does() {
+        assert_eq!(PageSwipe::default().velocity(), Vec2::ZERO);
         let mut swipe = PageSwipe::default();
-        swipe.track(Vec2::new(-10.0, 0.0), 1.0);
-        assert_eq!(swipe.velocity(), Vec2::ZERO, "nothing to measure yet");
-        swipe.track(Vec2::new(-20.0, 0.0), 1.1);
-        assert!((swipe.velocity().x + 200.0).abs() < 1e-3);
-        // Another move in the same frame counts with the next one.
-        swipe.track(Vec2::new(-10.0, 0.0), 1.1);
-        assert!((swipe.velocity().x + 200.0).abs() < 1e-3);
-        swipe.track(Vec2::new(-10.0, 0.0), 1.2);
-        assert!((swipe.velocity().x + 200.0).abs() < 1e-3);
-        assert_eq!(swipe.travelled(), Vec2::new(-50.0, 0.0));
-        swipe.track(Vec2::new(-30.0, 0.0), 1.3);
+        for (n, dx) in [0.0, 2.0, 4.0, 6.0, 8.0, 10.0].into_iter().enumerate() {
+            swipe.track(FINGER, Vec2::new(-dx, 0.0), frame(n as u32));
+        }
+        assert_eq!(swipe.travelled(), Vec2::new(-30.0, 0.0));
         let v = swipe.velocity().x;
-        assert!(v < -200.0 && v > -300.0, "smoothed: {v}");
-        assert_eq!(
-            swipe.release_velocity(1.3 + FLICK_WINDOW / 2.0),
-            swipe.velocity()
-        );
-        assert_eq!(swipe.release_velocity(1.5), Vec2::ZERO, "it had stopped");
-        assert_eq!(PageSwipe::default().release_velocity(1.0), Vec2::ZERO);
+        assert!((v + 660.0).abs() < 1e-2, "{v}");
+        let mut hard = PageSwipe::default();
+        hard.track(FINGER, Vec2::ZERO, frame(0));
+        hard.track(FINGER, Vec2::new(-200.0, 0.0), frame(1));
+        assert_eq!(hard.velocity().x, -8000.0, "200 dp in a frame");
     }
 
     #[test]
