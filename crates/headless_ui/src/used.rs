@@ -41,7 +41,7 @@ use bevy::{
         bundle::Bundle,
         change_detection::Tick,
         component::Components,
-        query::{QueryData, QueryItem, ReadOnlyQueryData},
+        query::{IterQueryData, QueryData, QueryItem, ReadOnlyQueryData},
         system::SystemChangeTick,
     },
     prelude::*,
@@ -50,50 +50,104 @@ use bevy::{
 
 use crate::anim::{Faded, Fades};
 use crate::focus::{FocusIndicator, FocusRing, FocusWithinIndicator, Ringed};
-use crate::paint::{Inked, Paint, Paintable, sealed::dim};
+use crate::paint::{
+    Inked, Paint, Paintable,
+    sealed::{Colours, Paints, dim},
+};
 use crate::schedule::UiPhase;
 
 /// The components the kit derives, each paintable and drawn from its
 /// paint: a component is made paintable here, by naming it, which
 /// registers its derivation with it. One nothing covers is `bare`, and
 /// drawn from its paint alone; one that is `covered` says how in its own
-/// [`Derived`].
+/// [`Derived`]. Both are drawn whole, into a component that is the
+/// paint's own type; one nothing covers that is drawn its `own` way
+/// (marking what else Bevy draws it by, or into a part of another
+/// component) says how in its own [`UsedValue`].
 macro_rules! derived {
-    (bare: $($bare:ty),+; covered: $($covered:ty),+ $(,)?) => {
+    (bare: $($bare:ty),+; covered: $($covered:ty),+; own: $($own:ty),* $(,)?) => {
         $(
             impl Paintable for $bare {}
-
-            impl Derived for $bare {
-                type Covered = Uncovered;
-                type Cover = Bare;
-                type Marks = ();
-                type Marked = ();
-
-                const COVERED: Option<&'static str> = None;
-                const REST: Rest = Rest::Drawn;
-
-                fn cover(_: &Bare, covered: &Uncovered) -> Self {
-                    match *covered {}
-                }
-
-                fn marked(_: &QueryItem<'_, '_, ()>) -> impl Iterator<Item = Tick> {
-                    std::iter::empty()
-                }
-            }
+            uncovered!($bare);
+            drawn_whole!($bare);
         )+
-        $(impl Paintable for $covered {})+
+        $(
+            impl Paintable for $covered {}
+            drawn_whole!($covered);
+        )+
+        $(
+            impl Paintable for $own {}
+            uncovered!($own);
+        )*
 
-        /// Hands each bare component to `visit`, for the tests that hold
-        /// for every paintable component: one named here without a
-        /// [`tests::Fixture`] doesn't compile.
+        /// Hands each component nothing covers to `visit`, for the tests
+        /// that hold for every paintable component: one named here
+        /// without a [`tests::Fixture`] doesn't compile.
         #[cfg(test)]
-        fn each_bare(visit: &mut impl tests::VisitFixture) {
+        fn each_uncovered(visit: &mut impl tests::VisitFixture) {
             $(visit.visit::<$bare>();)+
+            $(visit.visit::<$own>();)*
         }
 
         fn derive_each(app: &mut App) {
             $(paintable::<$bare>(app);)+
             $(paintable::<$covered>(app);)+
+            $(paintable::<$own>(app);)*
+        }
+    };
+}
+
+/// A paintable component nothing covers, and that no marks make the kit
+/// draw: drawn from its paint alone.
+macro_rules! uncovered {
+    ($paint:ty) => {
+        impl Derived for $paint {
+            type Covered = Uncovered;
+            type Cover = Bare;
+            type Marks = ();
+            type Marked = ();
+
+            const COVERED: Option<&'static str> = None;
+            const REST: Rest = Rest::Drawn;
+
+            fn cover(_: &Bare, covered: &Uncovered) -> Self {
+                match *covered {}
+            }
+
+            fn marked(_: &QueryItem<'_, '_, ()>) -> impl Iterator<Item = Tick> {
+                std::iter::empty()
+            }
+        }
+    };
+}
+
+/// A paint drawn into a component of its own type, whole (as
+/// [`Derived::REST`] says), marked as changed if anything of it changes,
+/// and given back, drawn, if taken away: Bevy draws it again by that mark
+/// alone.
+macro_rules! drawn_whole {
+    ($paint:ty) => {
+        impl UsedValue for $paint {
+            type Used = &'static mut Self;
+
+            fn found(used: &Mut<'_, Self>) -> Found {
+                Found::Changed(used.last_changed())
+            }
+
+            fn draw(used: &mut Mut<'_, Self>, source: &Self, left: f32) -> bool {
+                let whole = <Self as Derived>::REST == Rest::Drawn;
+                let changed = draw_into(used.bypass_change_detection(), source, left, whole);
+                if changed {
+                    used.set_changed();
+                }
+                changed
+            }
+
+            fn given(source: &Self, left: f32) -> Option<Self> {
+                let mut used = source.clone();
+                used.each(None, |colour, _| *colour = dim(*colour, left));
+                Some(used)
+            }
         }
     };
 }
@@ -101,14 +155,51 @@ macro_rules! derived {
 derived!(
     bare: BackgroundColor, OuterColor, BorderColor, BackgroundGradient, BorderGradient, BoxShadow,
         TextShadow, StrikethroughColor, UnderlineColor;
-    covered: Outline, TextColor
+    covered: Outline, TextColor;
+    own:
 );
+
+/// How a paint is drawn into its node: the used value, as the derivation
+/// reads it, writes it and marks it for Bevy to draw again, which differs
+/// where Bevy draws a component again by a mark on another (a text's
+/// background, by its layout), or where the paint is part of a component
+/// whose other parts are the game's (an image's tint, written past the
+/// image's change detection).
+pub(crate) trait UsedValue: Paintable {
+    /// What the derivation writes a node's used value through.
+    type Used: IterQueryData + 'static;
+
+    /// What a write by someone else to the used value would show
+    /// ([`Found`]).
+    fn found(used: &QueryItem<'_, '_, Self::Used>) -> Found;
+
+    /// Draws `source` into `used`, each colour with `left` of its alpha,
+    /// and marks it for Bevy to draw again, if anything changed: whether
+    /// it did.
+    fn draw(used: &mut QueryItem<'_, '_, Self::Used>, source: &Self, left: f32) -> bool;
+
+    /// What to give back a node the kit draws on that lost its
+    /// [`Target`](crate::paint::sealed::Paints::Target), drawn from
+    /// `source` with `left` of its alpha: none for a part of one, whose
+    /// other parts were the game's.
+    fn given(source: &Self, left: f32) -> Option<Self::Target>;
+}
+
+/// What a write by someone else to a node's used value would show, for
+/// [`Drawn::written`].
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Found {
+    /// The tick the component was last marked as changed at, which is a
+    /// write to the paint's if it is someone else's: the paint is all of
+    /// it.
+    Changed(Tick),
+}
 
 /// How the kit draws a paintable component, and on which nodes: from the
 /// node's paint, unless something the kit shows covers it (the focus
 /// ring, of an outline), on a node that has the paint, is covered, or has
 /// one of the component's marks (an outline's indicator markers).
-pub(crate) trait Derived: Paintable {
+pub(crate) trait Derived: UsedValue {
     /// On a node drawn in what covers its paint ([`Derived::cover`]),
     /// painted or not.
     type Covered: Component;
@@ -349,15 +440,23 @@ impl<C: Derived> Drawn<C> {
         self.stamps[by as usize] = Some(now);
     }
 
-    /// Whether a `C`, last changed at `at`, on a node `owner` says the kit
-    /// draws, was written by someone else since `by` last drew: after
-    /// that, and after the kit came to draw the node, which it has since
-    /// the first of what makes it so came; not by another of the kit's
-    /// writers, at its stamp; and not brought by what makes the kit draw
-    /// it. What the node had before is the kit's to draw over.
-    fn written(&self, by: Writer, at: Tick, owner: &OwnerItem<C>, now: Tick) -> bool {
-        let since = latest(now, [self.stamp(by), owner.came(now)]);
-        at.is_newer_than(since, now) && !self.stamps.contains(&Some(at)) && !owner.brought(at)
+    /// Whether a `C`, as `found`, on a node `owner` says the kit
+    /// draws, was written by someone else since `by` last drew.
+    ///
+    /// Last changed at a tick: after that, and after the kit came to draw
+    /// the node, which it has since the first of what makes it so came;
+    /// not by another of the kit's writers, at its stamp; and not brought
+    /// by what makes the kit draw it. What the node had before is the
+    /// kit's to draw over.
+    fn written(&self, by: Writer, found: Found, owner: &OwnerItem<C>, now: Tick) -> bool {
+        match found {
+            Found::Changed(at) => {
+                let since = latest(now, [self.stamp(by), owner.came(now)]);
+                at.is_newer_than(since, now)
+                    && !self.stamps.contains(&Some(at))
+                    && !owner.brought(at)
+            }
+        }
     }
 
     /// Warns of a write by someone else to `entity`'s `C`, which the kit
@@ -403,8 +502,8 @@ fn latest(now: Tick, ticks: impl IntoIterator<Item = Option<Tick>>) -> Tick {
 type Drawable<C> = Or<(With<Paint<C>>, With<<C as Derived>::Covered>)>;
 
 /// What the colour derivation reads and writes of a node: what makes the
-/// kit draw it, its `C`, and whether it is under a fade.
-type Drawing<C> = (Entity, Owner<C>, &'static mut C, Has<Faded>);
+/// kit draw it, its used value, and whether it is under a fade.
+type Drawing<C> = (Entity, Owner<C>, <C as UsedValue>::Used, Has<Faded>);
 
 /// The nodes the colour derivation goes over in each frame, unasked:
 /// under a fade, with their paint, `C` or cover changed or come. And
@@ -422,7 +521,7 @@ type Repainted<'w, 's, C> = ParamSet<
                 Or<(
                     With<Faded>,
                     Changed<Paint<C>>,
-                    Changed<C>,
+                    Changed<<C as Paints>::Target>,
                     Changed<<C as Derived>::Covered>,
                 )>,
             ),
@@ -435,15 +534,15 @@ type Repainted<'w, 's, C> = ParamSet<
 /// those the kit draws `C` on that have none, to give it back to.
 type Lookups<'w, 's, C> = (
     Query<'w, 's, Entity, With<<C as Derived>::Covered>>,
-    Query<'w, 's, (Owner<C>, Has<Faded>), (Drawable<C>, Without<C>)>,
+    Query<'w, 's, (Owner<C>, Has<Faded>), (Drawable<C>, Without<<C as Paints>::Target>)>,
 );
 
 /// What has gone since the colours were last drawn: paints, covers, and
-/// the component itself.
+/// the component drawn into.
 type Undrawn<'w, 's, C> = (
     RemovedComponents<'w, 's, Paint<C>>,
     RemovedComponents<'w, 's, <C as Derived>::Covered>,
-    RemovedComponents<'w, 's, C>,
+    RemovedComponents<'w, 's, <C as Paints>::Target>,
 );
 
 /// Draws every node the kit draws `C` on that is under a fade, every one
@@ -496,9 +595,9 @@ fn derive_colours<C: Derived>(
             continue;
         };
         let left = if faded { fades.left(entity) } else { None };
-        let left = left.unwrap_or(1.0);
-        let mut used = source.clone();
-        used.each(None, |colour, _| *colour = dim(*colour, left));
+        let Some(used) = C::given(source, left.unwrap_or(1.0)) else {
+            continue;
+        };
         drawn.warn(entity, &owner);
         commands.entity(entity).try_insert(used);
     }
@@ -518,17 +617,16 @@ fn draw<C: Derived>(
         return;
     };
     let left = if faded { fades.left(entity) } else { None };
-    let left = left.unwrap_or(1.0);
-    if !draw_into(used.bypass_change_detection(), source, left) {
-        return;
-    }
+    // What someone else's write would show is read before the draw,
+    // which moves it.
+    let found = C::found(&used);
+    let changed = C::draw(&mut used, source, left.unwrap_or(1.0));
     #[cfg(debug_assertions)]
-    if drawn.written(Writer::Colours, used.last_changed(), &owner, now) {
+    if changed && drawn.written(Writer::Colours, found, &owner, now) {
         drawn.warn(entity, &owner);
     }
     #[cfg(not(debug_assertions))]
-    let _ = (now, drawn);
-    used.set_changed();
+    let _ = (found, changed, now, drawn);
 }
 
 /// Leaves a node whose paint is taken away its paint, undimmed, as its
@@ -539,7 +637,7 @@ fn draw<C: Derived>(
 /// derivation; one whose marks go in the same removal is not.
 fn unpaint<C: Derived>(
     remove: On<Remove<Paint<C>>>,
-    mut nodes: Query<(&Paint<C>, &mut C)>,
+    mut nodes: Query<(&Paint<C>, C::Used)>,
     components: &Components,
 ) {
     if let Some(after) = remove.trigger().new_archetype {
@@ -554,15 +652,12 @@ fn unpaint<C: Derived>(
     let Ok((paint, mut used)) = nodes.get_mut(remove.entity) else {
         return;
     };
-    if draw_into(used.bypass_change_detection(), &paint.0, 1.0) {
-        used.set_changed();
-    }
+    C::draw(&mut used, &paint.0, 1.0);
 }
 
 /// Draws `source` into `used`, each colour with `left` of its alpha,
-/// and the rest as [`Derived::REST`] says: as `source` has it
-/// ([`Rest::Drawn`]), or left as it is ([`Rest::LaidOut`]). Whether
-/// anything of `used` changed.
+/// and the rest as `source` has it if `whole` ([`Rest::Drawn`]), or left
+/// as it is ([`Rest::LaidOut`]). Whether anything of `used` changed.
 ///
 /// Drawn whole, the colours are compared dimmed and in place first, and
 /// left undimmed, so that `used` is then `source` unless its shape is
@@ -570,8 +665,12 @@ fn unpaint<C: Derived>(
 /// with a dimmed copy in each frame would be simpler, but would build
 /// that copy, a list of shadows or stops, for each such node under a
 /// fade in every frame.
-fn draw_into<C: Derived>(used: &mut C, source: &C, left: f32) -> bool {
-    let whole = C::REST == Rest::Drawn;
+fn draw_into<C: Colours + Clone + PartialEq>(
+    used: &mut C,
+    source: &C,
+    left: f32,
+    whole: bool,
+) -> bool {
     let mut changed = false;
     used.each(Some(source), |colour, painted| {
         if let Some(painted) = painted {
@@ -718,7 +817,8 @@ impl Lay<'_> {
             .map(|source| (source.width, source.offset));
         let written = outline
             .as_ref()
-            .is_some_and(|o| drawn.written(Writer::Layout, o.last_changed(), &owner, self.now));
+            .map(|o| Found::Changed(o.last_changed()))
+            .is_some_and(|found| drawn.written(Writer::Layout, found, &owner, self.now));
         match (geometry, outline) {
             (Some((width, offset)), Some(mut outline)) => {
                 if (outline.width, outline.offset) == (width, offset) {
@@ -838,15 +938,16 @@ pub(crate) mod tests {
 
     fn overwrite_each<C: Fixture, const LAST: bool>(
         over: Res<Overwrite>,
-        mut colours: Query<&mut C>,
+        mut colours: Query<&mut C::Target>,
     ) {
         if let Some(colour) = if LAST { over.last } else { over.update } {
             for mut written in &mut colours {
-                *written = if over.reshaped {
+                let value = if over.reshaped {
                     C::reshaped(colour, 1.0).expect("a shape to write")
                 } else {
                     C::of(colour, 1.0)
                 };
+                C::write(&mut written, value);
             }
         }
     }
@@ -868,7 +969,7 @@ pub(crate) mod tests {
                     $test::<C>();
                 }
             }
-            each_bare(&mut Each);
+            each_uncovered(&mut Each);
             $test::<TextColor>();
         }};
     }
@@ -879,9 +980,30 @@ pub(crate) mod tests {
     pub(crate) trait Fixture: Derived {
         /// What a node of it is: `Node`, or `Text`.
         type Node: Component + Default;
-        /// Whether [`Fixture::Node`] requires it, as `Node` requires a
-        /// `BackgroundColor` and a `BorderColor`, and `Text` a `TextColor`.
+        /// Whether [`Fixture::Node`] requires the component the paint is
+        /// drawn into, as `Node` requires a `BackgroundColor` and a
+        /// `BorderColor`, and `Text` a `TextColor`.
         const REQUIRED: bool;
+        /// Whether the paint is all of the component it is drawn into, so
+        /// brings it and gives it back, or a part of it (a tint), so
+        /// neither: each fixture says.
+        const WHOLE: bool;
+
+        /// What a node painted in it has but its paint.
+        fn node() -> impl Bundle;
+
+        /// A node with `value` as what it is drawn in, raw, and no paint.
+        fn raw(value: Self) -> impl Bundle;
+
+        /// What `entity` is drawn in, as a paint of it holds it.
+        fn shown(entity: EntityRef) -> Self;
+
+        /// Writes `value` over what a node is drawn in, `target`, as a game
+        /// would.
+        fn write(target: &mut Self::Target, value: Self);
+
+        /// When `entity` was last marked for Bevy to draw it again.
+        fn redrawn_at(entity: EntityRef) -> Tick;
 
         /// The component in colours made from `colour`, each with `left`
         /// of its alpha: unlike each other in hue and alpha, so that one
@@ -911,12 +1033,41 @@ pub(crate) mod tests {
         faded(Color::srgba(r, g, b, alpha), left)
     }
 
+    /// How a fixture whose paint is the component it is drawn into, whole,
+    /// spawns, reads, writes and marks it.
+    macro_rules! drawn_as_itself {
+        () => {
+            const WHOLE: bool = true;
+
+            fn node() -> impl Bundle {
+                <Self as Fixture>::Node::default()
+            }
+
+            fn raw(value: Self) -> impl Bundle {
+                (<Self as Fixture>::Node::default(), value)
+            }
+
+            fn shown(entity: EntityRef) -> Self {
+                entity.get::<Self>().unwrap().clone()
+            }
+
+            fn write(target: &mut Self, value: Self) {
+                *target = value;
+            }
+
+            fn redrawn_at(entity: EntityRef) -> Tick {
+                entity.get_ref::<Self>().unwrap().last_changed()
+            }
+        };
+    }
+
     /// A component of one colour, on `$node`.
     macro_rules! one_colour_fixture {
         ($($component:ident on $node:ty, required: $required:expr;)+) => {$(
             impl Fixture for $component {
                 type Node = $node;
                 const REQUIRED: bool = $required;
+                drawn_as_itself!();
 
                 fn of(colour: Color, left: f32) -> Self {
                     $component(faded(colour, left))
@@ -940,6 +1091,7 @@ pub(crate) mod tests {
     impl Fixture for BorderColor {
         type Node = Node;
         const REQUIRED: bool = true;
+        drawn_as_itself!();
 
         fn of(colour: Color, left: f32) -> Self {
             BorderColor {
@@ -958,6 +1110,7 @@ pub(crate) mod tests {
     impl Fixture for TextShadow {
         type Node = Text;
         const REQUIRED: bool = false;
+        drawn_as_itself!();
 
         fn of(colour: Color, left: f32) -> Self {
             TextShadow {
@@ -988,6 +1141,7 @@ pub(crate) mod tests {
     impl Fixture for BoxShadow {
         type Node = Node;
         const REQUIRED: bool = false;
+        drawn_as_itself!();
 
         fn of(colour: Color, left: f32) -> Self {
             BoxShadow(vec![
@@ -1008,6 +1162,7 @@ pub(crate) mod tests {
     impl Fixture for BackgroundGradient {
         type Node = Node;
         const REQUIRED: bool = false;
+        drawn_as_itself!();
 
         fn of(colour: Color, left: f32) -> Self {
             let stop = |n, at| ColorStop::percent(nth(colour, n, left), at);
@@ -1035,6 +1190,7 @@ pub(crate) mod tests {
     impl Fixture for BorderGradient {
         type Node = Node;
         const REQUIRED: bool = false;
+        drawn_as_itself!();
 
         fn of(colour: Color, left: f32) -> Self {
             let stop = |n, at| AngularColorStop::new(nth(colour, n, left), at);
@@ -1056,9 +1212,9 @@ pub(crate) mod tests {
         }
     }
 
-    /// What `entity`'s `C` is drawn as.
+    /// What `entity` is drawn in, as a `C`.
     fn shown<C: Fixture>(app: &App, entity: Entity) -> C {
-        app.world().get::<C>(entity).unwrap().clone()
+        C::shown(app.world().entity(entity))
     }
 
     /// A node of `C` painted in colours made from `colour`, under `parent`
@@ -1066,7 +1222,7 @@ pub(crate) mod tests {
     fn painted<C: Fixture>(app: &mut App, colour: Color, parent: Option<Entity>) -> Entity {
         let mut node = app
             .world_mut()
-            .spawn((C::Node::default(), Paint(C::of(colour, 1.0))));
+            .spawn((C::node(), Paint(C::of(colour, 1.0))));
         if let Some(parent) = parent {
             node.insert(ChildOf(parent));
         }
@@ -1076,9 +1232,7 @@ pub(crate) mod tests {
     /// A node of `C` in raw colours made from `colour`, under `parent` if
     /// given.
     fn raw<C: Fixture>(app: &mut App, colour: Color, parent: Option<Entity>) -> Entity {
-        let mut node = app
-            .world_mut()
-            .spawn((C::Node::default(), C::of(colour, 1.0)));
+        let mut node = app.world_mut().spawn(C::raw(C::of(colour, 1.0)));
         if let Some(parent) = parent {
             node.insert(ChildOf(parent));
         }
@@ -1087,14 +1241,18 @@ pub(crate) mod tests {
 
     /// A paint brings its colour component, through Bevy's requirement on
     /// the paint's type parameter, and is drawn into it whole: on an entity
-    /// that has no other that requires it, as a UI node does.
+    /// that has no other that requires it, as a UI node does. A paint of a
+    /// part of a component (a tint) brings nothing: an image is more than
+    /// its tint.
     ///
     /// Wrong answers: the requirement left out of a generic component's
     /// registration, so the paint is never drawn (ruled out by an entity
-    /// with the paint alone); and the paint's colours drawn into the
+    /// with the paint alone); the paint's colours drawn into the
     /// component as its default is shaped, so a paint of shadows or stops
     /// is drawn into none, and a shadow's offset is the default's (ruled
-    /// out by the component exactly the paint).
+    /// out by the component exactly the paint); and a tint that brings an
+    /// image, which makes a UI node of what it is put on (ruled out by
+    /// none on the entity).
     #[test]
     fn a_paint_brings_its_colour() {
         each_fixture!(brings_its_colour);
@@ -1105,7 +1263,13 @@ pub(crate) mod tests {
         let mut app = app();
         let alone = app.world_mut().spawn(Paint(C::of(RED, 1.0))).id();
         app.update();
-        assert_eq!(shown::<C>(&app, alone), C::of(RED, 1.0), "{name}");
+        if C::WHOLE {
+            assert_eq!(shown::<C>(&app, alone), C::of(RED, 1.0), "{name}");
+        } else {
+            let alone = app.world().entity(alone);
+            assert!(!alone.contains::<C::Target>(), "{name}: brings nothing");
+            assert!(!alone.contains::<Node>(), "{name}: no node");
+        }
     }
 
     /// A painted node is drawn in its paint, fades from it, each colour
@@ -1515,7 +1679,9 @@ pub(crate) mod tests {
     /// too, as Bevy's `deny` does what requires what it denies: the copy
     /// has neither. (Bevy's `Node` requires `BackgroundColor` and
     /// `BorderColor`, and `Text` requires `TextColor`, so a copy that
-    /// denies one of those is no `Node` or `Text` either.)
+    /// denies one of those is no `Node` or `Text` either.) A tint requires
+    /// no image, so a copy that denies the image copies the tint, which
+    /// draws nothing until an image comes.
     ///
     /// Wrong answer: the paint bringing its colour by a hook, so the copy
     /// has the paint and is drawn in it again (ruled out by no paint on
@@ -1537,13 +1703,13 @@ pub(crate) mod tests {
             .world_mut()
             .entity_mut(node)
             .clone_and_spawn_with_opt_out(|builder| {
-                builder.deny::<C>();
+                builder.deny::<C::Target>();
             });
         app.update();
         let copy = app.world().entity(copy);
         assert_eq!(copy.get::<Name>().map(Name::as_str), Some("painted"));
-        assert!(!copy.contains::<Paint<C>>(), "{name}: no paint");
-        assert!(!copy.contains::<C>(), "{name}: no colour");
+        assert_eq!(copy.contains::<Paint<C>>(), !C::WHOLE, "{name}: its paint");
+        assert!(!copy.contains::<C::Target>(), "{name}: no colour");
         assert_eq!(
             copy.contains::<C::Node>(),
             !C::REQUIRED,
@@ -1646,13 +1812,9 @@ pub(crate) mod tests {
         );
     }
 
-    /// When `entity`'s `C` was last marked as changed.
+    /// When `entity` was last marked for Bevy to draw its `C` again.
     fn marked_at<C: Fixture>(app: &App, entity: Entity) -> Tick {
-        app.world()
-            .entity(entity)
-            .get_ref::<C>()
-            .unwrap()
-            .last_changed()
+        C::redrawn_at(app.world().entity(entity))
     }
 
     /// A painted node under a fade that has settled is gone over in every
@@ -2404,13 +2566,17 @@ pub(crate) mod tests {
 
     /// A `C` taken off a painted node, in `Last` before the colours are
     /// drawn, is given back in that frame, drawn from the paint: whole,
-    /// and dimmed under a fade. A debug build warns of each node.
+    /// and dimmed under a fade. A debug build warns of each node. An image
+    /// taken off a node with a paint of its tint is not given back, and
+    /// nothing is said: the rest of it was the game's.
     ///
     /// Wrong answers: the derivation going over only the nodes that have
     /// `C`, so the node is drawn without it for good (ruled out by `C`
     /// back in the frame); `C` given back as its default is shaped, or as
     /// the paint undimmed (ruled out by the faded node exactly the root's
-    /// share of the paint).
+    /// share of the paint); and an image given back as its default, with
+    /// the tint, which is not the image the game took away (ruled out by
+    /// none).
     #[test]
     fn a_colour_taken_off_a_painted_node_is_given_back_in_its_frame() {
         each_fixture!(taken_off);
@@ -2428,8 +2594,16 @@ pub(crate) mod tests {
             .entity_mut(root)
             .insert(FadeOut::new(1.0, AfterFade::Stay));
         ui_testkit::frames(&mut app, 3);
-        take_off::<C>(&mut app, vec![under, off]);
+        take_off::<C::Target>(&mut app, vec![under, off]);
         let warned = warnings.in_a_frame(&mut app);
+        if !C::WHOLE {
+            for node in [under, off] {
+                let node = app.world().entity(node);
+                assert!(!node.contains::<C::Target>(), "{name}: not given back");
+            }
+            assert_eq!(warned, Vec::<String>::new(), "{name}");
+            return;
+        }
         let left = drawn(&app, root).alpha();
         assert!(0.0 < left && left < 1.0, "fading: {left}");
         assert_eq!(shown::<C>(&app, under), C::of(RED, left), "{name}: dimmed");

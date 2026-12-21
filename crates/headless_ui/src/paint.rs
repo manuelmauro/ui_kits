@@ -21,7 +21,13 @@
 //! fade, as a [`Paint`] of the colour component.
 
 use bevy::{
-    ecs::{component::Mutable, system::SystemParam},
+    ecs::{
+        component::{
+            ComponentCloneBehavior, ComponentId, Mutable, RequiredComponentsRegistrator,
+            StorageType,
+        },
+        system::SystemParam,
+    },
     prelude::*,
     reflect::{GetTypeRegistration, Typed},
 };
@@ -330,26 +336,44 @@ pub(crate) fn uninked(
 /// The components a node can be painted in are the implementors of
 /// [`Paintable`]; the fade dims every other as it finds it, as it does a
 /// paintable component a node has without its paint.
-#[derive(Component, Reflect, Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Reflect, Clone, Copy, Debug, Default, PartialEq)]
 #[reflect(Component, Clone, Default, PartialEq, Debug)]
-#[require(C)]
 pub struct Paint<C: Paintable>(pub C);
 
-/// A colour component a node can be given as a [`Paint`], whose used
-/// value the kit works out from it. Implemented for each component the
-/// kit derives, and for no other, so that a paint the kit would ignore
+/// Written by hand, not derived, for what the paint brings: Bevy's derive
+/// can require only a type it names, and a tint brings nothing. A paint
+/// of a whole component brings it, as `#[require(C)]` would
+/// (`register_required` with its default, as the derive emits).
+impl<C: Paintable> Component for Paint<C> {
+    const STORAGE_TYPE: StorageType = StorageType::Table;
+    type Mutability = Mutable;
+
+    fn register_required_components(_: ComponentId, required: &mut RequiredComponentsRegistrator) {
+        C::bring(required);
+    }
+
+    fn clone_behavior() -> ComponentCloneBehavior {
+        ComponentCloneBehavior::clone::<Self>()
+    }
+}
+
+/// What a node can be painted in, as a [`Paint`]: a colour component the
+/// kit derives the used value of from it, or the part of one the kit
+/// draws. Implemented for each the kit derives, and for no other, so that a paint the kit would ignore
 /// doesn't compile.
 pub trait Paintable:
-    Component<Mutability = Mutable>
-    + Clone
+    Clone
     + Default
     + PartialEq
     + std::fmt::Debug
+    + Send
+    + Sync
+    + 'static
     + FromReflect
     + TypePath
     + GetTypeRegistration
     + Typed
-    + sealed::Colours
+    + sealed::Paints
 {
 }
 
@@ -357,7 +381,7 @@ pub trait Paintable:
 /// only the components the kit derives are paintable.
 pub(crate) mod sealed {
     use bevy::{
-        ecs::component::Mutable,
+        ecs::component::{Mutable, RequiredComponentsRegistrator},
         prelude::*,
         text::{StrikethroughColor, TextCursorStyle, UnderlineColor},
     };
@@ -367,10 +391,51 @@ pub(crate) mod sealed {
         colour.with_alpha(colour.alpha() * left)
     }
 
+    /// What a [`Paint`](super::Paint) of it is drawn into, and what the
+    /// paint brings.
+    pub trait Paints {
+        /// The component of Bevy's the paint is drawn into: itself, for a
+        /// paint of a whole component, or the one it is part of (an
+        /// image, of its tint).
+        type Target: Component<Mutability = Mutable>;
+
+        /// Has a paint of it bring what it does: its component, with its
+        /// default, for a paint of a whole component (as `#[require(C)]`
+        /// would), and nothing for a part of one.
+        fn bring(required: &mut RequiredComponentsRegistrator);
+    }
+
+    /// A paint of a whole component, which brings it.
+    macro_rules! whole {
+        ($($component:ty),+ $(,)?) => {$(
+            impl Paints for $component {
+                type Target = Self;
+
+                fn bring(required: &mut RequiredComponentsRegistrator) {
+                    required.register_required::<Self>(<Self as Default>::default);
+                }
+            }
+        )+};
+    }
+
+    whole!(
+        BackgroundColor,
+        OuterColor,
+        BorderColor,
+        Outline,
+        BackgroundGradient,
+        BorderGradient,
+        BoxShadow,
+        TextColor,
+        TextShadow,
+        StrikethroughColor,
+        UnderlineColor,
+    );
+
     /// The colours Bevy's UI draws from a component, and nothing else of
     /// it: one description of them, which the fade dims and the kit draws
     /// a paint's into.
-    pub trait Colours: Component<Mutability = Mutable> {
+    pub trait Colours {
         /// Hands each of them to `draw`, in an order that holds while the
         /// component keeps its shape, with the colour in the same place of
         /// `paint`, if it is given and has one there.
