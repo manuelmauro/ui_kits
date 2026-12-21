@@ -974,7 +974,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// A shadow in `colour`, with `left` of its alpha, `at` a distance.
+    /// A shadow in `colour`, `at` a distance.
     fn shadow(colour: Color, at: f32) -> ShadowStyle {
         ShadowStyle {
             color: colour,

@@ -95,8 +95,8 @@ changes what two phases do, slice by slice:
 - From slice 1 on, `FinalPaint` draws a node's `BackgroundColor` from
   its `Paint<BackgroundColor>`, before the fades dim it, and from slice
   3 on a text's `TextColor` from its widget's ink (`Inked`) or its
-  `Paint<TextColor>`, and from slice 4a on its outer and border
-  colours, gradients and shadows, and a text's shadow, strikethrough and
+  `Paint<TextColor>`, and from slice 4a on a node's outer and border
+  colours, gradients and shadow, and a text's shadow, strikethrough and
   underline, from their paints. By slice 4's end it
   derives every colour from `Paint<C>` and the fade, instead of the fade
   dimming over the game's colours.
