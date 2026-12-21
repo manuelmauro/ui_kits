@@ -50,6 +50,10 @@ pub enum AfterFade {
 /// `UiMaterial`'s own uniforms, which only the material knows.
 ///
 /// - A colour component a node has a [`Paint`](crate::paint::Paint) of
+///   (or of what it is drawn into: an image's tint, of an
+///   [`ImageTint`](crate::paint::ImageTint) or an
+///   [`InlineImageTint`](crate::paint::InlineImageTint), and a
+///   `TextCursorStyle`, of a [`TextCursor`](crate::paint::TextCursor))
 ///   is drawn by the kit from the paint, which the fade dims, each colour
 ///   by the fades' share of its alpha, and so is a focus indicator's
 ///   outline, from its ring or its paint (see

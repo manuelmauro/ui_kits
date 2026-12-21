@@ -43,6 +43,13 @@ draw through `&mut C` (`OuterColor`, `BorderColor`, the two gradients,
 drawn whole, its shape with its colours. What it found is written into
 the slice, into "The rule" and into slice 4's split.
 
+Slice 4b has landed: `Paint<TextBackgroundColor>`, its text's layout
+marked; `Paint<TextCursor>`, a reflected mirror of `TextCursorStyle`;
+and `Paint<ImageTint>` and `Paint<InlineImageTint>`, the tint of an
+image and of an inline image alone. What it found is written into the
+slice, into "The rule", into the write detection under "The token
+contract" and into settled question 7.
+
 ## Context
 
 ### What the hold model costs
@@ -231,20 +238,26 @@ There are three layers, named as in CSS:
 
 `Paint<C>` is one generic component in `headless_ui::paint`, the module
 that already holds `ContentInk`. It holds the value of the Bevy component
-`C` that a node is drawn in, before the fade and the ring. `C` is one of
-the 15 components the fade handles today, which are the colour
-components among the fields of `Painted`, in `anim/colours.rs`.
+that a node is drawn in, before the fade and the ring: one of the 15
+components the fade handles today, which are the colour components
+among the fields of `Painted`, in `anim/colours.rs`. That component is
+`C` itself, but for three (slice 4b): an image's and an inline image's
+tint, which are the paint's alone (`ImageTint`, `InlineImageTint`,
+below), and a text cursor's style, which Bevy doesn't reflect
+(`TextCursor`, a mirror of it). The component a paint is drawn into is
+its `Paints::Target`.
 
-- **`Paint<C>` brings `C`.** It requires `C` through its type parameter
-  (`#[require(C)]`), which Bevy's derive can express (settled question
-  7).
+- **`Paint<C>` brings `C`.** It requires its target through its type
+  parameter, as `#[require(C)]` would (settled question 7). A tint
+  brings nothing.
 - **Only what is derived can be painted.** `C` is bound by a sealed
   trait, `paint::Paintable`, implemented for each component as its slice
-  derives it: after slice 4a, `BackgroundColor`, `OuterColor`,
+  derives it: after slice 4b, `BackgroundColor`, `OuterColor`,
   `BorderColor`, `Outline`, the two gradients, `BoxShadow`, `TextColor`,
-  `TextShadow`, `StrikethroughColor` and `UnderlineColor`. A
-  `Paint<TextBackgroundColor>` doesn't compile until slice 4b, rather
-  than being accepted and ignored.
+  `TextShadow`, `TextBackgroundColor`, `StrikethroughColor`,
+  `UnderlineColor`, `TextCursor`, `ImageTint` and `InlineImageTint`. A
+  `Paint<ImageNode>` or a `Paint<TextCursorStyle>` doesn't compile,
+  rather than being accepted and ignored.
 - **A paint is drawn whole.** Its colours are dimmed, and the shape they
   are in (a shadow's offset and blur, a gradient's angle and its stops'
   places, how many shadows or stops there are) is drawn as the paint has
@@ -253,8 +266,21 @@ components among the fields of `Painted`, in `anim/colours.rs`.
   (`Rest::LaidOut`).
 - **The image tint.** For the `ImageNode` tint, the paint is the tint
   alone. A whole `ImageNode` would copy the handle, and a write to it makes
-  Bevy measure the image again (#45 item 5). The type is decided in
-  slice 4.
+  Bevy measure the image again (#45 item 5). Slice 4b decided the type:
+  `paint::ImageTint(Color)`, a type of the kit's that is no component,
+  painted as `Paint<ImageTint>`, drawn through `ImageRedraw` into the
+  image's `color`. Not `Paint<ImageNode>` with its colour alone drawn:
+  the game would have to give a whole image to say a colour, the
+  paint's image would be one more thing on the node that means nothing,
+  and the paint would bring a default `ImageNode`, which requires a
+  `Node` and makes a UI node of what it is put on. An `InlineImage` is
+  painted the same way, as `Paint<InlineImageTint>`: Bevy reads its image
+  and size before layout (`update_inline_image_boxes`), so a paint of
+  them, drawn in `FinalPaint`, would lay a new size out a frame late. A
+  tint is the one paint that is part of a component the game writes
+  the rest of: its image, crop, flip and size are the game's, written
+  as it likes; the tint brings no image, and an image taken away is not
+  given back.
 
 The kit owns `C` on a node in two cases:
 
@@ -284,7 +310,9 @@ paint, as it does today.
 **What a game must not write:**
 
 - a colour component `C` on a node that has `Paint<C>`, or that the kit
-  covers (an inked text's `TextColor`);
+  covers (an inked text's `TextColor`); of an image with a
+  `Paint<ImageTint>` or an `InlineImageTint`, the tint, and nothing else
+  of it (a whole image inserted over a painted one writes its tint);
 - `Outline` on a focus indicator;
 - `Paint<C>` on a part the kit paints: a skinned widget's own node for
   the components its skin draws;
@@ -335,6 +363,16 @@ debug build says so.
   A node warned of is not warned of again until it loses its paint or
   stops being an indicator: both systems share one list of the nodes
   warned of.
+  A tint is the exception (slice 4b): the game writes the rest of its
+  image, and Bevy marks an image as its texture loads, so the image's
+  tick says only that some of it was written. A debug build keeps the
+  tint `derive_colours` last drew on each node instead, and a tint
+  found other than that was written by someone else (`Found::Tint`, in
+  `used`); one the kit has drawn nothing on yet, as a paint or an image
+  comes, is the kit's to draw over. The derivation goes over a painted
+  image for a change to its `ImageNodeSize` too, the mark `ImageRedraw`
+  leaves, so a tint written through `ImageRedraw`, which moves no tick
+  of the image's, is undone in its frame.
 - **A write to a skin's `Paint<C>`** (the third case above) is not
   detected. The skin writes over it the next time the look eases. This
   is documented on `Skin`.
@@ -712,13 +750,24 @@ accepted:
    Default>::default)` for `#[require(C)]`
    (`bevy_ecs_macro_logic-0.20.1/src/component.rs:276-289`), inside the
    generic `impl<C: …> Component for Paint<C>` (`:360-369`), so each
-   `Paint<C>` registers its own `C`. No hook is needed. So a clone that
-   denies `C` denies the paint too, as `deny` adds what requires a denied
+   `Paint<C>` registers its own `C`. No hook is needed. Since slice 4b
+   that impl is written by hand, and the same call is made by each
+   paint's type (`Paints::bring`), as it requires its target: the
+   derive's `#[require]` takes only a type it names (`syn::Path`,
+   `:629-631`), and a tint brings nothing and a `TextCursor` brings
+   Bevy's `TextCursorStyle`. `used`'s `drawn_as_itself!` writes `bring`
+   for each component that is its own paint, from `derived!`'s lists;
+   the four other paints write theirs beside how they are drawn. The
+   impl's clone behaviour is the derive's for a `Clone` component,
+   `ComponentCloneBehavior::clone`, not the cloner's default, which a
+   game may set (`used::tests::a_clone_copies_a_paint_whatever_its_default`).
+   So a clone that denies the target
+   denies the paint too, as `deny` adds what requires a denied
    component (`filter_deny`, `entity/clone_entities.rs:1157-1163`). That
    is the default (`attach_required_by_components`, `:1121`). A clone
    made `without_required_by_components` (`:910-915`) copies the paint,
-   and `C` comes back by the requirement, so the copy is drawn from its
-   paint. Pinned
+   and the target comes back by the requirement, so the copy is drawn
+   from its paint. Pinned
    by `used::tests::a_paint_brings_its_colour` and
    `a_clone_that_denies_the_colour_copies_no_paint`. One more thing the
    source shows: Bevy's `Node` requires `BackgroundColor` and
@@ -1063,7 +1112,8 @@ writes raw colours sees.
      - *Bare components.* `derived!` writes a bare component's
        `Derived`, so each of the 12 is one name in its list. (Slice 4a
        found that is not all it takes until 4d, and that two of them
-       need more: see its "What landed".)
+       need more: see its "What landed"; slice 4b, what a paint drawn its
+       own way takes: see its.)
    - **What landed in 4a.**
      - Eight components are paintable: `OuterColor`, `BorderColor`,
        `BackgroundGradient`, `BorderGradient`, `BoxShadow`,
@@ -1168,6 +1218,149 @@ writes raw colours sees.
        147.4 µs). Drawing `BackgroundColor` and `TextColor` whole, as
        every component but the outline now is, cost nothing measured.
        Idle frames did not move, so nothing was profiled.
+   - **What landed in 4b.**
+     - Four more paints, each named in `derived!`'s new `own` list (a
+       component nothing covers, drawn its own way). Making a component
+       paintable now takes, until 4d deletes the fade's colour work:
+       - *bare or covered* (its own paint): its name in `derived!`'s
+         list, which writes its `Paints` and `UsedValue`
+         (`drawn_as_itself!`), and for a bare one its `Derived`; a
+         covered one writes its `Derived` by hand; its `Colours`, beside
+         the others in `paint::sealed`, if the fade didn't already know
+         it; an `Owner<C>` field in the fade's `Painted`, handed to
+         `unpainted` with its component; and a `Fixture`;
+       - *own* (drawn its own way, or into another component): its name
+         in the `own` list, which writes its `Derived`; a `Paints` and a
+         `UsedValue` by hand, beside each other in `used` (for a paint
+         of a type of the kit's, the type, with its `Default` and its
+         reflection); the target's `Colours`; the `Owner` in `Painted`,
+         handed to `unpainted` with the target (or, for an image, to
+         `untinted`, as `ImageRedraw` is no component); and a `Fixture`.
+
+       The four, each with all of the second list:
+       - `Paint<TextBackgroundColor>`, drawn whole, as a component of one
+         colour, and marked on its text's `TextLayoutInfo` as well as on
+         itself, as the fade marks a raw one since slice 3; no write
+         check reads the layout's tick.
+       - `Paint<TextCursor>`. *Decided:* a reflected mirror of
+         `TextCursorStyle`, field for field (its four colours and the
+         selection's corner radius), with conversions both ways, drawn
+         whole into the node's `TextCursorStyle`, which it brings. Not
+         its colours alone: the radius would then be the one field of a
+         paint's component the paint leaves to the game, a third answer
+         beside `Rest::Drawn` and `Rest::LaidOut` with nothing gained,
+         and a write to it would stand.
+       - `Paint<ImageTint>` (see "The image tint" for the type and
+         why), drawn through `ImageRedraw`, which marks the image's
+         `ImageNodeSize` and never moves `ImageNode`'s tick.
+       - `Paint<InlineImageTint>`. *Decided:* the tint alone, like the
+         image's, as 4a expected: the image, width and height are read
+         before layout, and stay the game's, laid out in their frame. The
+         tint is drawn into the image's `color` and marked there, which
+         Bevy draws an inline image again by; the mark has Bevy measure
+         it again before the next layout (`Changed<InlineImage>`), which
+         finds the size it had and changes nothing.
+     - The hook for how a paint is written and marked, as "What
+       `used::Derived` leaves to this slice" foresaw, and its shape: a
+       paint's type is apart from the component it is drawn into
+       (`paint::sealed::Paints`, its `Target`, and `bring`, what the
+       paint brings), and `used::UsedValue` says how the derivation
+       draws it: `Used`, the query for the used value; `Written`, the
+       filter for a node someone else may have written (its target
+       changed, and for an image its `ImageNodeSize` too); `found`, what
+       such a write would show; `draw`, which writes and marks; and
+       `given`, what to give back where the target was taken away (none
+       for a tint). `used`'s `drawn_as_itself!` writes both, the
+       `Paints` and the `UsedValue`, for every bare or covered component,
+       from `derived!`'s lists, so the components that are their own
+       paint are listed once; a text's background writes its own, to
+       mark its layout, and so does each paint of another type. Besides
+       `derive_colours` and `unpaint`, it reached the fade's
+       `unpainted`, which takes the target now, and `derive_outlines`'
+       write check, which passes `Found::Changed`.
+     - The red tests, in `headless_ui/src/used.rs`: first, each
+       `Fixture`, which didn't compile (`Derived` not satisfied, or no
+       such type); then, named in `derived!`, every generic test under
+       a fade found each of the four dimmed twice, by the derivation and
+       the fade, until `Painted` asked its owner. Then, for each:
+       `a_painted_text_background_is_drawn_again_by_its_layout` (a text
+       and a span, their glyphs clear and raw) found the text's layout
+       unmarked as the fade began, the background drawn as any bare
+       component; `a_painted_tint_is_drawn_without_laying_its_image_out`
+       found the image's tick moved, drawn through `&mut ImageNode`, and
+       then, through `ImageRedraw` with the write check this ADR named
+       (the image's tick), the game's crop under the fade warned of;
+       `a_tint_written_through_image_redraw_over_a_paint_is_undone_in_its_frame`
+       found the game's tint standing, the derivation going over a
+       painted image only for a change to its `ImageNode`; and
+       `an_inline_images_size_beside_a_painted_tint_is_laid_out_in_its_frame`
+       (its box at the game's new width in that frame, under a fade)
+       found the game's width warned of, by the image's tick. The
+       generic tests now run for the four too, and three say what a
+       tint does otherwise (`Fixture::WHOLE`):
+       `a_paint_brings_its_colour` (a tint brings no image, and makes no
+       UI node), `a_clone_that_denies_the_colour_copies_no_paint` (a
+       copy that denies the image keeps the tint) and
+       `a_colour_taken_off_a_painted_node_is_given_back_in_its_frame` (an
+       image is not given back, and nothing is warned of).
+     - Three things the slice found that this ADR had wrong or left out.
+       The write check for the tint can't be the image's tick, as this
+       ADR had it: the game writes the rest of the image (a crop, a
+       texture, an atlas index), and Bevy marks an image as its texture
+       loads, so under a fade, which draws the tint anew each frame, a
+       crop was warned of as a write over the paint. The tint is judged
+       by value instead, against what the kit last drew on the node, kept
+       in a debug build only, where the warnings are (see "The token
+       contract"). A tint written through `ImageRedraw`, the kit's public
+       way to tint without layout, moves no tick of the image's, so the
+       derivation follows `ImageNodeSize` too. And `Paint`'s
+       `#[require(C)]` could not stay: a tint brings nothing, and Bevy's
+       derive requires only a type it names, so the `Component` impl is
+       written by hand (settled question 7). The warning now names the
+       component written and the paint to write, which differ for these
+       three (`its ImageNode was written, but the kit draws it from its
+       Paint<ImageTint>`). One more for 4c, as with an `InkMark`'s
+       border: `ContentPainter` tints an `InkIcon` through `ImageRedraw`,
+       so on an icon given a `Paint<ImageTint>` the ink is undone and
+       warned of until the icon's tint is a cover.
+     - Its review found one more: an image taken off a painted node and
+       another put in its place in the same frame was warned of, judged
+       against the tint last drawn on the old one, which was forgotten
+       only after the frame's draws; it is forgotten first now
+       (`an_image_put_in_place_of_a_painted_ones_is_drawn_over_without_a_warning`,
+       and, for the forgetting as the paint goes,
+       `a_tint_written_while_the_paint_was_away_is_drawn_over_without_a_warning`).
+       A whole image inserted over a painted one is warned of: it writes
+       the tint, and no tick tells an insertion from a write, so
+       `Paint`'s doc says to change an image in place, or through
+       `ImageRedraw`. The cursor's mirror is now checked field by field
+       against Bevy's style (`a_text_cursors_paint_is_drawn_into_bevys_style_field_for_field`):
+       the generic tests read it back through the same mirror, which a
+       swap of two colours both ways passed. And what feeds the warnings
+       alone is noted only in a debug build, gated where it is noted
+       (`used::WARNS`), not field by field.
+     - No count changed: no kit writer moved, and nothing a game that
+       writes raw colours sees changed. `screens`' counts, among them
+       `a_settled_screen_writes_nothing`, still pass as they were.
+     - **4b's validation run**, base e50de1e (`origin/main`) against
+       the reviewed head (8e4f4db), four benchmarks the slice's paths
+       touch, two alternating rounds from separate builds, binaries
+       checked to differ (shasum `b47a0bb` against `ed291cc`), started
+       with no `rustc` running (load falling from 5 to 4). Criterion
+       medians in µs, least of two; every pair of rounds agreed within
+       2.1%:
+
+       | Bench | Base | Head | Change | Base rounds | Head rounds |
+       |---|---|---|---|---|---|
+       | `fading/neon/100` | 124.0 | 124.5 | +0.4% | 124.3, 124.0 | 125.2, 124.5 |
+       | `fading/pastel/100` | 146.9 | 149.5 | +1.8% | 148.6, 146.9 | 151.4, 149.5 |
+       | `idle/neon/1000` | 583.6 | 582.0 | -0.3% | 583.6, 584.4 | 582.0, 584.1 |
+       | `idle/plain/1000` | 505.4 | 514.8 | +1.8% | 515.8, 505.4 | 514.8, 517.7 |
+
+       The fade asks four more `Owner`s per node, as 4a's eight did,
+       which 4d takes away with its loop; `idle/plain`'s change is
+       within its base's own spread (2.1%). Nothing reached 5%, so
+       nothing was profiled.
 5. **The records.**
    - What it delivers: `hold-back-what-others-write` is marked
      superseded in its colour and outline parts, and the phases ADR's

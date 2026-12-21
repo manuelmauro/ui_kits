@@ -14,7 +14,10 @@ use bevy::{
 
 use crate::{
     hold::{Gone, Kind, Record, Thing},
-    paint::sealed::{Colours, dim},
+    paint::{
+        ImageTint, InlineImageTint, TextCursor,
+        sealed::{Colours, dim},
+    },
     redraw::{ImageRedraw, ImageRedrawItem},
     used::{Derived, Owner, OwnerItem},
 };
@@ -524,6 +527,8 @@ pub(crate) struct Painted {
     shadow: Option<&'static mut BoxShadow>,
     shadow_owner: Owner<BoxShadow>,
     image: Option<ImageRedraw>,
+    /// Whether the kit draws the image's tint, from its paint.
+    image_owner: Owner<ImageTint>,
     text: Option<&'static mut TextColor>,
     /// Whether the kit draws the text's colour, from its paint or its
     /// widget's ink.
@@ -534,27 +539,46 @@ pub(crate) struct Painted {
     text_shadow: Option<&'static mut TextShadow>,
     text_shadow_owner: Owner<TextShadow>,
     text_background: Option<&'static mut TextBackgroundColor>,
+    text_background_owner: Owner<TextBackgroundColor>,
     strikethrough: Option<&'static mut StrikethroughColor>,
     strikethrough_owner: Owner<StrikethroughColor>,
     underline: Option<&'static mut UnderlineColor>,
     underline_owner: Owner<UnderlineColor>,
     cursor: Option<&'static mut TextCursorStyle>,
+    /// Whether the kit draws the cursor, from its paint's mirror of it.
+    cursor_owner: Owner<TextCursor>,
     inline_image: Option<&'static mut InlineImage>,
+    /// Whether the kit draws the inline image's tint, from its paint.
+    inline_image_owner: Owner<InlineImageTint>,
 }
 
-/// `component`, unless `owner`, of the same component, says the kit
+/// `component`, unless `owner`, of the paint drawn into it, says the kit
 /// draws it, which the fade leaves out: it takes its number all the same.
 #[inline(always)]
 fn unpainted<'a, 'w, C: Derived>(
-    component: &'a mut Option<Mut<'w, C>>,
+    component: &'a mut Option<Mut<'w, C::Target>>,
     owner: &OwnerItem<'_, '_, C>,
-) -> Option<&'a mut Mut<'w, C>> {
+) -> Option<&'a mut Mut<'w, C::Target>> {
     // A `match`, not `filter` with a closure that asks the owner: with
     // the closure, the fade's loop no longer inlined its marks, and
     // `fading/*` took 20% longer (slice 4a's validation run).
     let kit_draws = owner.owned();
     match component {
         Some(component) if !kit_draws => Some(component),
+        _ => None,
+    }
+}
+
+/// An image, unless `owner` says the kit draws its tint, which the fade
+/// leaves out, as [`unpainted`] does a component.
+#[inline(always)]
+fn untinted<'a, 'w, 's>(
+    image: &'a mut Option<ImageRedrawItem<'w, 's>>,
+    owner: &OwnerItem<'_, '_, ImageTint>,
+) -> Option<&'a mut ImageRedrawItem<'w, 's>> {
+    let kit_draws = owner.owned();
+    match image {
+        Some(image) if !kit_draws => Some(image),
         _ => None,
     }
 }
@@ -578,17 +602,22 @@ impl PaintedItem<'_, '_> {
             &self.border_gradient_owner,
         ));
         brush.component(unpainted(&mut self.shadow, &self.shadow_owner));
-        brush.component(self.image.as_mut());
+        brush.component(untinted(&mut self.image, &self.image_owner));
         brush.component(unpainted(&mut self.text, &self.text_owner));
         debug_assert_eq!(brush.component, TEXT, "the text's number");
         brush.component(unpainted(&mut self.text_shadow, &self.text_shadow_owner));
-        if brush.component(self.text_background.as_mut()) {
+        if brush.component(unpainted(
+            &mut self.text_background,
+            &self.text_background_owner,
+        )) {
             // Bevy 0.20 draws a text again for a change to its
             // `TextColor` or its `TextLayoutInfo`, but for one to its
             // `TextBackgroundColor` only on a span
             // (`extract_uinode_changes` in bevy_ui_render): the mark makes
             // it draw the background as faded on a text whose glyphs
             // don't change, being clear, or drawn by the kit from a paint.
+            // A painted background is the derivation's, which marks the
+            // layout itself.
             // Not the `TextColor`, which the kit may own: no UI system of
             // Bevy 0.20 reads the layout's change but the extraction (a
             // game's `Changed<TextLayoutInfo>` sees the mark). Look at
@@ -605,8 +634,8 @@ impl PaintedItem<'_, '_> {
         debug_assert_eq!(brush.component, STRIKETHROUGH, "its number");
         brush.component(unpainted(&mut self.underline, &self.underline_owner));
         debug_assert_eq!(brush.component, UNDERLINE, "its number");
-        brush.component(self.cursor.as_mut());
-        brush.component(self.inline_image.as_mut());
+        brush.component(unpainted(&mut self.cursor, &self.cursor_owner));
+        brush.component(unpainted(&mut self.inline_image, &self.inline_image_owner));
     }
 }
 

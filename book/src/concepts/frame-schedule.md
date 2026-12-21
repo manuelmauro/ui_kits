@@ -97,7 +97,11 @@ changes what two phases do, slice by slice:
   3 on a text's `TextColor` from its widget's ink (`Inked`) or its
   `Paint<TextColor>`, and from slice 4a on a node's outer and border
   colours, gradients and shadow, and a text's shadow, strikethrough and
-  underline, from their paints. By slice 4's end it
+  underline, from their paints. From slice 4b on it also draws a text's
+  background, its cursor's style and an image's or inline image's tint
+  from theirs. A tint is drawn without laying the image out, and an
+  inline image's size is left to the game, as layout reads it before
+  `FinalPaint`. By slice 4's end it
   derives every colour from `Paint<C>` and the fade, instead of the fade
   dimming over the game's colours.
 - From slice 2 on, `BeforeLayout` *derives* a node's outline (its
