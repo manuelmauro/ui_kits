@@ -50,10 +50,7 @@ use bevy::{
 
 use crate::anim::{Faded, Fades};
 use crate::focus::{FocusIndicator, FocusRing, FocusWithinIndicator, Ringed};
-use crate::paint::{
-    Inked, Paint, Paintable,
-    sealed::{Rest, dim},
-};
+use crate::paint::{Inked, Paint, Paintable, sealed::dim};
 use crate::schedule::UiPhase;
 
 /// The components the kit derives, each paintable and drawn from its
@@ -73,6 +70,7 @@ macro_rules! derived {
                 type Marked = ();
 
                 const COVERED: Option<&'static str> = None;
+                const REST: Rest = Rest::Drawn;
 
                 fn cover(_: &Bare, covered: &Uncovered) -> Self {
                     match *covered {}
@@ -117,12 +115,31 @@ pub(crate) trait Derived: Paintable {
     /// What a game writes instead of `Self` on a covered node, if not its
     /// paint: what a debug build says of a write to it there.
     const COVERED: Option<&'static str>;
+    /// Who draws what of `Self` is not a colour: the derivation's own
+    /// question, apart from the fade's `Shape` (in `anim/colours.rs`),
+    /// which goes with the fade's colour work in slice 4.
+    const REST: Rest;
 
     /// What covers the paint of a node, `covered`.
     fn cover(cover: &Self::Cover, covered: &Self::Covered) -> Self;
 
     /// When each of its marks a node has came.
     fn marked(marked: &QueryItem<'_, '_, Self::Marked>) -> impl Iterator<Item = Tick>;
+}
+
+/// Who draws what of a paintable component is not a colour: its shape
+/// (a shadow's offset, a stop's place, how many there are), or what
+/// layout reads.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Rest {
+    /// [`derive_colours`], with the colours, as the paint has it: the
+    /// component is drawn whole. Every component's but the outline's, as
+    /// one that is colours alone is drawn whole all the same.
+    Drawn,
+    /// [`derive_outlines`], before layout, which reads it (an outline's
+    /// width and offset): the colours are drawn into the component in
+    /// place, the rest left as it is.
+    LaidOut,
 }
 
 /// On no node: it can't be made, so nothing covers a paint of a bare
@@ -147,6 +164,8 @@ impl Derived for Outline {
 
     // The paint shows again as the ring goes.
     const COVERED: Option<&'static str> = None;
+    // Its width and offset are laid out before layout.
+    const REST: Rest = Rest::LaidOut;
 
     fn cover(ring: &FocusRing, _: &Ringed) -> Self {
         ring.outline()
@@ -172,6 +191,7 @@ impl Derived for TextColor {
         "it takes the ink of the widget it is in: give it OwnTextColor, \
          and a Paint<TextColor> of its own",
     );
+    const REST: Rest = Rest::Drawn;
 
     fn cover(_: &Bare, inked: &Inked) -> Self {
         TextColor(inked.0)
@@ -531,21 +551,28 @@ fn unpaint<C: Derived>(
     }
 }
 
-/// Draws `source` into `used`, each colour with `left` of its alpha:
-/// the colours in place, and the shape they are in as `source` has it,
-/// if the component has one ([`Rest::Drawn`]), but nothing layout reads
-/// ([`Rest::LaidOut`]). Whether anything of `used` changed.
+/// Draws `source` into `used`, each colour with `left` of its alpha,
+/// and the rest as [`Derived::REST`] says: as `source` has it
+/// ([`Rest::Drawn`]), or left as it is ([`Rest::LaidOut`]). Whether
+/// anything of `used` changed.
+///
+/// Drawn whole, the colours are compared dimmed and in place first, and
+/// left undimmed, so that `used` is then `source` unless its shape is
+/// not: only then is `source` cloned into it. A clone and a comparison
+/// with a dimmed copy in each frame would be simpler, but would build
+/// that copy, a list of shadows or stops, for each such node under a
+/// fade in every frame.
 fn draw_into<C: Derived>(used: &mut C, source: &C, left: f32) -> bool {
+    let whole = C::REST == Rest::Drawn;
     let mut changed = false;
     used.each(Some(source), |colour, painted| {
         if let Some(painted) = painted {
             let to = dim(painted, left);
             changed |= *colour != to;
-            // Undimmed for now, if the shape is to be compared.
-            *colour = if C::REST == Rest::Drawn { painted } else { to };
+            *colour = if whole { painted } else { to };
         }
     });
-    if C::REST == Rest::Drawn {
+    if whole {
         // Each colour in its place is the source's now: any other
         // difference is of the shape, or a colour with no place in it.
         if used != source {
@@ -2111,7 +2138,10 @@ pub(crate) mod tests {
     /// the kit's own as the colours are drawn (ruled out by the colour's
     /// warning); and a width the colours' draw passed over taken for the
     /// kit's as the outline is next laid out, since the colours drew after
-    /// it (ruled out by the width's warning).
+    /// it (ruled out by the width's warning); and the width drawn with the
+    /// colours too, so it has two owners, the colours undoing a write
+    /// layout never saw (ruled out by the width written standing until
+    /// the outline is next laid out).
     #[test]
     fn a_write_to_one_field_of_a_painted_outline_is_warned_of() {
         for colour in [true, false] {
@@ -2131,6 +2161,12 @@ pub(crate) mod tests {
                 warned.extend(warnings.in_a_frame(&mut app));
                 if colour || frame > 0 {
                     assert_eq!(outline(&app, node), Some(gold()), "{colour} {frame}");
+                } else {
+                    let written = Outline {
+                        width: px(9),
+                        ..gold()
+                    };
+                    assert_eq!(outline(&app, node), Some(written), "until laid out");
                 }
             }
             assert_eq!(laid_out(&app, node), (6.0, 4.0), "{colour}");

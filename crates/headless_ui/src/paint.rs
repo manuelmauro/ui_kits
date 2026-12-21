@@ -371,35 +371,16 @@ pub(crate) mod sealed {
     /// it: one description of them, which the fade dims and the kit draws
     /// a paint's into.
     pub trait Colours: Component<Mutability = Mutable> {
-        /// What of the component is not a colour, and who draws it.
-        const REST: Rest;
-
         /// Hands each of them to `draw`, in an order that holds while the
         /// component keeps its shape, with the colour in the same place of
         /// `paint`, if it is given and has one there.
         fn each(&mut self, paint: Option<&Self>, draw: impl FnMut(&mut Color, Option<Color>));
     }
 
-    /// What of a component is not a colour, and who draws it from a paint.
-    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-    pub enum Rest {
-        /// Nothing: it is colours and nothing else.
-        None,
-        /// A shape its colours are in (a shadow's offset, a stop's place,
-        /// how many there are), drawn as the paint has it, with them.
-        Drawn,
-        /// What layout reads (an outline's width and offset), which is
-        /// laid out before layout, and left as it is when the colours are
-        /// drawn.
-        LaidOut,
-    }
-
     /// A component that is one colour.
     macro_rules! one_colour {
         ($($component:ty),+) => {$(
             impl Colours for $component {
-                const REST: Rest = Rest::None;
-
                 fn each(&mut self, paint: Option<&Self>, mut draw: impl FnMut(&mut Color, Option<Color>)) {
                     draw(&mut self.0, paint.map(|p| p.0));
                 }
@@ -417,8 +398,6 @@ pub(crate) mod sealed {
     );
 
     impl Colours for BorderColor {
-        const REST: Rest = Rest::None;
-
         fn each(&mut self, paint: Option<&Self>, mut draw: impl FnMut(&mut Color, Option<Color>)) {
             draw(&mut self.top, paint.map(|p| p.top));
             draw(&mut self.right, paint.map(|p| p.right));
@@ -428,32 +407,24 @@ pub(crate) mod sealed {
     }
 
     impl Colours for Outline {
-        const REST: Rest = Rest::LaidOut;
-
         fn each(&mut self, paint: Option<&Self>, mut draw: impl FnMut(&mut Color, Option<Color>)) {
             draw(&mut self.color, paint.map(|p| p.color));
         }
     }
 
     impl Colours for TextShadow {
-        const REST: Rest = Rest::Drawn;
-
         fn each(&mut self, paint: Option<&Self>, mut draw: impl FnMut(&mut Color, Option<Color>)) {
             draw(&mut self.color, paint.map(|p| p.color));
         }
     }
 
     impl Colours for InlineImage {
-        const REST: Rest = Rest::Drawn;
-
         fn each(&mut self, paint: Option<&Self>, mut draw: impl FnMut(&mut Color, Option<Color>)) {
             draw(&mut self.color, paint.map(|p| p.color));
         }
     }
 
     impl Colours for TextCursorStyle {
-        const REST: Rest = Rest::Drawn;
-
         fn each(&mut self, paint: Option<&Self>, mut draw: impl FnMut(&mut Color, Option<Color>)) {
             draw(&mut self.color, paint.map(|p| p.color));
             draw(&mut self.selection_color, paint.map(|p| p.selection_color));
@@ -468,8 +439,6 @@ pub(crate) mod sealed {
     }
 
     impl Colours for BoxShadow {
-        const REST: Rest = Rest::Drawn;
-
         fn each(&mut self, paint: Option<&Self>, mut draw: impl FnMut(&mut Color, Option<Color>)) {
             for (i, shadow) in self.0.iter_mut().enumerate() {
                 draw(
@@ -522,16 +491,12 @@ pub(crate) mod sealed {
     }
 
     impl Colours for BackgroundGradient {
-        const REST: Rest = Rest::Drawn;
-
         fn each(&mut self, paint: Option<&Self>, draw: impl FnMut(&mut Color, Option<Color>)) {
             each_stop(&mut self.0, paint.map(|p| &p.0[..]), draw);
         }
     }
 
     impl Colours for BorderGradient {
-        const REST: Rest = Rest::Drawn;
-
         fn each(&mut self, paint: Option<&Self>, draw: impl FnMut(&mut Color, Option<Color>)) {
             each_stop(&mut self.0, paint.map(|p| &p.0[..]), draw);
         }

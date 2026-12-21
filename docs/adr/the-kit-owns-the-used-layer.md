@@ -248,9 +248,9 @@ components among the fields of `Painted`, in `anim/colours.rs`.
 - **A paint is drawn whole.** Its colours are dimmed, and the shape they
   are in (a shadow's offset and blur, a gradient's angle and its stops'
   places, how many shadows or stops there are) is drawn as the paint has
-  it: what `paint::sealed::Colours::REST` says (`Rest::Drawn`). An
-  outline's width and offset are the exception, laid out by
-  `derive_outlines` (`Rest::LaidOut`).
+  it: what `used::Derived::REST` says (`Rest::Drawn`). An outline's
+  width and offset are the exception, laid out by `derive_outlines`
+  (`Rest::LaidOut`).
 - **The image tint.** For the `ImageNode` tint, the paint is the tint
   alone. A whole `ImageNode` would copy the handle, and a write to it makes
   Bevy measure the image again (#45 item 5). The type is decided in
@@ -1074,11 +1074,17 @@ writes raw colours sees.
        `derive_colours`' own mark is enough, as the ADR expected. No kit
        writer moved, and nothing a game that writes raw colours sees
        changed.
-     - A paint is drawn whole (see "The rule"): `Colours::REST` says
-       what of a component is not a colour, and `used::draw_into` draws
-       it as the paint has it, from the derivation and from `unpaint`.
-       It compares the whole component only for those with a shape
-       (`Rest::Drawn`); for the rest the derivation is as before.
+     - A paint is drawn whole (see "The rule"): `used::Derived::REST`
+       says who draws what of a component is not a colour, and
+       `used::draw_into` draws it as the paint has it, from the
+       derivation and from `unpaint`, for every component but the
+       outline (`Rest::Drawn`); the outline's colour alone is drawn
+       there (`Rest::LaidOut`), its width and offset being
+       `derive_outlines`'. Only derived components say: the four not
+       yet paintable decide in 4b, `InlineImage`'s image and size being
+       read before layout. A component of colours alone is drawn whole
+       too, which comes to the same, so there is no third answer to get
+       wrong.
      - The red tests, in `headless_ui/src/used.rs`: first, the
        `Fixture`s, which didn't compile (`BorderColor: Derived` not
        satisfied, as "The rule" has it); then, with the components
