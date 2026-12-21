@@ -83,6 +83,14 @@ macro_rules! derived {
         )+
         $(impl Paintable for $covered {})+
 
+        /// Hands each bare component to `visit`, for the tests that hold
+        /// for every paintable component: one named here without a
+        /// [`tests::Fixture`] doesn't compile.
+        #[cfg(test)]
+        fn each_bare(visit: &mut impl tests::VisitFixture) {
+            $(visit.visit::<$bare>();)+
+        }
+
         fn derive_each(app: &mut App) {
             $(paintable::<$bare>(app);)+
             $(paintable::<$covered>(app);)+
@@ -843,22 +851,26 @@ pub(crate) mod tests {
         }
     }
 
+    /// What is done with each component the kit draws from a paint.
+    pub(crate) trait VisitFixture {
+        fn visit<C: Fixture>(&mut self);
+    }
+
     /// Runs the generic test `$test` for every component the kit draws
-    /// from a paint, each a [`Fixture`]: a component made paintable is
-    /// named here once.
+    /// from a paint, each a [`Fixture`]: the bare ones as `derived!` names
+    /// them, so none can be left out, and the text's colour. The outline,
+    /// laid out as well as drawn, has tests of its own.
     macro_rules! each_fixture {
-        ($test:ident) => {
-            $test::<BackgroundColor>();
+        ($test:ident) => {{
+            struct Each;
+            impl VisitFixture for Each {
+                fn visit<C: Fixture>(&mut self) {
+                    $test::<C>();
+                }
+            }
+            each_bare(&mut Each);
             $test::<TextColor>();
-            $test::<OuterColor>();
-            $test::<BorderColor>();
-            $test::<BackgroundGradient>();
-            $test::<BorderGradient>();
-            $test::<BoxShadow>();
-            $test::<TextShadow>();
-            $test::<StrikethroughColor>();
-            $test::<UnderlineColor>();
-        };
+        }};
     }
 
     /// A component the kit draws from a paint, as the tests that hold for
