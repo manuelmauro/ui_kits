@@ -1292,7 +1292,10 @@ writes raw colours sees.
        written by hand (settled question 7). The warning now names the
        component written and the paint to write, which differ for these
        three (`its ImageNode was written, but the kit draws it from its
-       Paint<ImageTint>`).
+       Paint<ImageTint>`). One more for 4c, as with an `InkMark`'s
+       border: `ContentPainter` tints an `InkIcon` through `ImageRedraw`,
+       so on an icon given a `Paint<ImageTint>` the ink is undone and
+       warned of until the icon's tint is a cover.
      - No count changed: no kit writer moved, and nothing a game that
        writes raw colours sees changed. `screens`' counts, among them
        `a_settled_screen_writes_nothing`, still pass as they were.
