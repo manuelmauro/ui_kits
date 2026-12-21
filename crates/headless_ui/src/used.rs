@@ -754,25 +754,11 @@ fn derive_colours<C: Derived>(
     for entity in unpainted.read() {
         drawn.forget(entity);
     }
-    let now = ticks.this_run();
-    for node in &mut nodes.p0() {
-        draw(node, &cover, &fades, now, &mut drawn);
-    }
-    // Those whose cover went or changed, which changed nothing of theirs.
-    again.clear();
-    again.extend(uncovered.read());
-    if cover.is_changed() {
-        again.extend(&covered);
-    }
-    let mut all = nodes.p1();
-    for &entity in again.iter() {
-        if let Ok(node) = all.get_mut(entity) {
-            draw(node, &cover, &fades, now, &mut drawn);
-        }
-    }
     // Taken away by someone else: given back as it is drawn, before it
     // is drawn. A part of another isn't: the rest of it was the game's,
-    // and one that comes is drawn over.
+    // and one that comes, in this frame or a later one, is drawn over, so
+    // what was drawn on the one that went is forgotten before any draw
+    // is judged.
     for entity in taken.read() {
         drawn.unsee(entity);
         let Ok((owner, faded)) = taken_from.get(entity) else {
@@ -788,6 +774,22 @@ fn derive_colours<C: Derived>(
         };
         drawn.warn(entity, &owner);
         commands.entity(entity).try_insert(used);
+    }
+    let now = ticks.this_run();
+    for node in &mut nodes.p0() {
+        draw(node, &cover, &fades, now, &mut drawn);
+    }
+    // Those whose cover went or changed, which changed nothing of theirs.
+    again.clear();
+    again.extend(uncovered.read());
+    if cover.is_changed() {
+        again.extend(&covered);
+    }
+    let mut all = nodes.p1();
+    for &entity in again.iter() {
+        if let Ok(node) = all.get_mut(entity) {
+            draw(node, &cover, &fades, now, &mut drawn);
+        }
     }
     drawn.drew(Writer::Colours, now);
 }
@@ -3273,6 +3275,87 @@ pub(crate) mod tests {
         assert_eq!(warned.len(), 1, "{warned:?}");
         #[cfg(not(debug_assertions))]
         assert_eq!(warned, Vec::<String>::new());
+    }
+
+    /// An image taken off a painted node and another put in its place, in
+    /// the same frame or a later one, is drawn in the paint, and nothing
+    /// is warned of: an image that comes is the kit's to draw over,
+    /// whatever its tint. A write to the new image's tint after that is
+    /// warned of, once for each node.
+    ///
+    /// Wrong answers: the tint last drawn on the old image forgotten only
+    /// after the frame's draws are judged, so an image put back in the
+    /// frame the old one went is judged against the old one's tint
+    /// (ruled out by no warning on `now`); never forgotten (ruled out by
+    /// none on `later`); and nothing kept of the new image, so a write to
+    /// its tint is not told (ruled out by one warning for each).
+    #[test]
+    fn an_image_put_in_place_of_a_painted_ones_is_drawn_over_without_a_warning() {
+        let mut app = app();
+        let warnings = Warnings::listen(&mut app);
+        let [now, later] = [(); 2].map(|_| {
+            app.world_mut()
+                .spawn((image(Color::WHITE), Paint(ImageTint(RED))))
+                .id()
+        });
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        let tint = |app: &App, e: Entity| app.world().get::<ImageNode>(e).unwrap().color;
+        for node in [now, later] {
+            app.world_mut().entity_mut(node).remove::<ImageNode>();
+        }
+        app.world_mut().entity_mut(now).insert(image(BLUE));
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new(), "now");
+        assert_eq!(tint(&app, now), RED, "drawn over in its frame");
+        app.world_mut().entity_mut(later).insert(image(GREEN));
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new(), "later");
+        assert_eq!(tint(&app, later), RED, "drawn over");
+        let mut warned = Vec::new();
+        for node in [now, later] {
+            app.world_mut().get_mut::<ImageNode>(node).unwrap().color = BLUE;
+            warned.extend(warnings.in_a_frame(&mut app));
+            assert_eq!(tint(&app, node), RED, "undone");
+        }
+        #[cfg(debug_assertions)]
+        {
+            assert_eq!(warned.len(), 2, "{warned:?}");
+            for node in [now, later] {
+                let named = format!("{node}");
+                assert!(warned.iter().any(|w| w.contains(&named)), "{warned:?}");
+            }
+        }
+        #[cfg(not(debug_assertions))]
+        assert_eq!(warned, Vec::<String>::new());
+    }
+
+    /// A paint of a tint taken away leaves the image the game's: a tint it
+    /// writes then stands, and a paint put on again draws over it without
+    /// a warning, as over any image's tint the kit has drawn nothing on.
+    ///
+    /// Wrong answer: the tint last drawn kept as the paint goes, so the
+    /// game's tint, written while the image was its own, is judged against
+    /// it as the paint comes back (ruled out by no warning).
+    #[test]
+    fn a_tint_written_while_the_paint_was_away_is_drawn_over_without_a_warning() {
+        let mut app = app();
+        let warnings = Warnings::listen(&mut app);
+        let node = app
+            .world_mut()
+            .spawn((image(Color::WHITE), Paint(ImageTint(RED))))
+            .id();
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        let tint = |app: &App| app.world().get::<ImageNode>(node).unwrap().color;
+        app.world_mut()
+            .entity_mut(node)
+            .remove::<Paint<ImageTint>>();
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        app.world_mut().get_mut::<ImageNode>(node).unwrap().color = GREEN;
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        assert_eq!(tint(&app), GREEN, "the game's");
+        app.world_mut()
+            .entity_mut(node)
+            .insert(Paint(ImageTint(BLUE)));
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        assert_eq!(tint(&app), BLUE, "the paint's");
     }
 
     /// A text's painted background is drawn again, by a mark on the text's
