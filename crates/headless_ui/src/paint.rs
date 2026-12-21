@@ -420,8 +420,8 @@ impl Default for InlineImageTint {
 }
 
 /// How an editable text's cursor and selection are drawn, as a node is
-/// painted in it: Bevy's [`TextCursorStyle`]
-/// field for field, which Bevy 0.20 doesn't reflect, as every paint is.
+/// painted in it: Bevy's [`TextCursorStyle`] field for field, as Bevy
+/// 0.20 doesn't reflect it, and a paint must be reflected.
 /// The kit draws it whole into the node's `TextCursorStyle`, which a paint
 /// of it brings: each colour dimmed under a fade, and the selection's
 /// corners as the paint has them.
@@ -622,15 +622,24 @@ pub(crate) mod sealed {
         }
     }
 
+    /// Taken apart whole, so that a field Bevy adds doesn't build until
+    /// it is said whether it is a colour, as the mirror's conversions are.
     impl Colours for TextCursorStyle {
         fn each(&mut self, paint: Option<&Self>, mut draw: impl FnMut(&mut Color, Option<Color>)) {
-            draw(&mut self.color, paint.map(|p| p.color));
-            draw(&mut self.selection_color, paint.map(|p| p.selection_color));
+            let TextCursorStyle {
+                color,
+                selection_color,
+                unfocused_selection_color,
+                selected_text_color,
+                selection_radius: _,
+            } = self;
+            draw(color, paint.map(|p| p.color));
+            draw(selection_color, paint.map(|p| p.selection_color));
             draw(
-                &mut self.unfocused_selection_color,
+                unfocused_selection_color,
                 paint.map(|p| p.unfocused_selection_color),
             );
-            if let Some(colour) = &mut self.selected_text_color {
+            if let Some(colour) = selected_text_color {
                 draw(colour, paint.and_then(|p| p.selected_text_color));
             }
         }
