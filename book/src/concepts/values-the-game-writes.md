@@ -179,9 +179,20 @@ Slice by slice:
   and `Paint<UnderlineColor>`. A paint is drawn whole: its colours,
   dimmed under a fade, and the rest as the paint has it, such as a
   shadow's offset or a stop's place; a write to any of it is replaced.
-  The image tint, `TextBackgroundColor`, `TextCursorStyle` and
-  `InlineImage` come later in slice 4, and the kits' own writers move to
-  paints after that.
+- **From slice 4b on, the rest of what Bevy draws in colour is painted
+  too:**
+  - `Paint<TextBackgroundColor>`, drawn whole like the others;
+  - `Paint<TextCursor>`, for an editable text's `TextCursorStyle`. Bevy
+    doesn't reflect that style, so the kit's `TextCursor` mirrors it
+    field for field, and the paint brings the style;
+  - `Paint<ImageTint>` and `Paint<InlineImageTint>`, the tint of an
+    `ImageNode` or an `InlineImage` and nothing else of it. The image,
+    its crop and flip, and an inline image's size stay yours to write
+    as you like, laid out in their frame. Only a write to the tint is
+    replaced. A tint brings no image, and an image you take away is not
+    given back.
+
+  The kits' own writers move to paints after that, in slice 4c.
 - **In slice 4, the breaking one,** you colour nodes a fade may reach
   through `Paint<C>`, such as `Paint<BackgroundColor>`, and not through
   Bevy's colour components. The kits' `themed` and `tinted` helpers

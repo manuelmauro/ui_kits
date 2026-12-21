@@ -420,7 +420,7 @@ impl Default for InlineImageTint {
 }
 
 /// How an editable text's cursor and selection are drawn, as a node is
-/// painted in it: Bevy's [`TextCursorStyle`](bevy::text::TextCursorStyle)
+/// painted in it: Bevy's [`TextCursorStyle`]
 /// field for field, which Bevy 0.20 doesn't reflect, as every paint is.
 /// The kit draws it whole into the node's `TextCursorStyle`, which a paint
 /// of it brings: each colour dimmed under a fade, and the selection's

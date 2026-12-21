@@ -11,7 +11,9 @@
 //! share of its alpha the fades around the node leave it (all of it with
 //! no fade); every other field is the paint's, or the ring's. An
 //! indicator with neither has no outline. Nothing the node had is read,
-//! so there is nothing to put back.
+//! so there is nothing to put back. A paint of a tint ([`ImageTint`],
+//! [`InlineImageTint`]) is drawn into its image's tint and nothing else
+//! of it: the rest of the image is the game's.
 //!
 //! One owner per field:
 //!
