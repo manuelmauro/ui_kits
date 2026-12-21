@@ -1340,6 +1340,25 @@ writes raw colours sees.
      - No count changed: no kit writer moved, and nothing a game that
        writes raw colours sees changed. `screens`' counts, among them
        `a_settled_screen_writes_nothing`, still pass as they were.
+     - **4b's validation run**, base e50de1e (`origin/main`) against
+       the reviewed head (8e4f4db), four benchmarks the slice's paths
+       touch, two alternating rounds from separate builds, binaries
+       checked to differ (shasum `b47a0bb` against `ed291cc`), started
+       with no `rustc` running (load falling from 5 to 4). Criterion
+       medians in µs, least of two; every pair of rounds agreed within
+       2.1%:
+
+       | Bench | Base | Head | Change | Base rounds | Head rounds |
+       |---|---|---|---|---|---|
+       | `fading/neon/100` | 124.0 | 124.5 | +0.4% | 124.3, 124.0 | 125.2, 124.5 |
+       | `fading/pastel/100` | 146.9 | 149.5 | +1.8% | 148.6, 146.9 | 151.4, 149.5 |
+       | `idle/neon/1000` | 583.6 | 582.0 | -0.3% | 583.6, 584.4 | 582.0, 584.1 |
+       | `idle/plain/1000` | 505.4 | 514.8 | +1.8% | 515.8, 505.4 | 514.8, 517.7 |
+
+       The fade asks four more `Owner`s per node, as 4a's eight did,
+       which 4d takes away with its loop; `idle/plain`'s change is
+       within its base's own spread (2.1%). Nothing reached 5%, so
+       nothing was profiled.
 5. **The records.**
    - What it delivers: `hold-back-what-others-write` is marked
      superseded in its colour and outline parts, and the phases ADR's
