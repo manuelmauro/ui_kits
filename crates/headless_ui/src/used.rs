@@ -36,13 +36,12 @@
 
 use std::marker::PhantomData;
 
-#[cfg(debug_assertions)]
-use bevy::ecs::entity::{EntityHashMap, EntityHashSet};
 use bevy::{
     ecs::{
         bundle::Bundle,
         change_detection::Tick,
         component::Components,
+        entity::{EntityHashMap, EntityHashSet},
         query::{IterQueryData, QueryData, QueryFilter, QueryItem, ReadOnlyQueryData},
         system::SystemChangeTick,
     },
@@ -335,7 +334,7 @@ pub(crate) enum Found {
     /// of (an image's tint), which is someone else's if it is not what the
     /// kit last drew: the component's tick says only that some of it was
     /// written, by the game or by Bevy as its texture loads.
-    Tint(#[cfg_attr(not(debug_assertions), expect(dead_code, reason = "read for warnings"))] Color),
+    Tint(Color),
 }
 
 /// How the kit draws a paintable component, and on which nodes: from the
@@ -552,27 +551,31 @@ enum Writer {
 /// the kit, was written by someone else ([`Drawn::written`]): that is what
 /// the derivation warns of. Of a part of a component the game writes the
 /// rest of, a debug build keeps what it last drew on each node instead.
+///
+/// Only the warnings need the nodes noted, so a release build notes none
+/// ([`WARNS`]): its sets stay empty, and allocate nothing.
 #[derive(Resource)]
 struct Drawn<C> {
     /// The tick each [`Writer`] last drew at.
     stamps: [Option<Tick>; 2],
     /// The nodes warned of, each until it is no longer the kit's to draw.
-    #[cfg(debug_assertions)]
     warned: EntityHashSet,
     /// The tint last drawn on each node, of a paint that is a tint
     /// ([`Found::Tint`]), until it is no longer the kit's to draw.
-    #[cfg(debug_assertions)]
     tints: EntityHashMap<Color>,
     of: PhantomData<fn() -> C>,
 }
+
+/// Whether a write by someone else to what the kit draws is warned of:
+/// in a debug build. What is noted only for the warnings is noted only
+/// then, so a release build undoes such a write without looking for it.
+const WARNS: bool = cfg!(debug_assertions);
 
 impl<C> Default for Drawn<C> {
     fn default() -> Self {
         Drawn {
             stamps: [None; 2],
-            #[cfg(debug_assertions)]
             warned: EntityHashSet::default(),
-            #[cfg(debug_assertions)]
             tints: EntityHashMap::default(),
             of: PhantomData,
         }
@@ -616,33 +619,22 @@ impl<C: Derived> Drawn<C> {
                     && !self.stamps.contains(&Some(at))
                     && !owner.brought(at)
             }
-            #[cfg(debug_assertions)]
             Found::Tint(tint) => self.tints.get(&entity).is_some_and(|&last| last != tint),
-            #[cfg(not(debug_assertions))]
-            Found::Tint(_) => {
-                let _ = entity;
-                false
-            }
         }
     }
 
-    /// Notes what the kit drew on `entity`, as `found`, if it is a tint.
+    /// Notes what the kit drew on `entity`, as `found`, if it is a tint,
+    /// in a debug build.
     fn saw(&mut self, entity: Entity, found: Found) {
-        #[cfg(debug_assertions)]
-        if let Found::Tint(tint) = found {
+        if let (true, Found::Tint(tint)) = (WARNS, found) {
             self.tints.insert(entity, tint);
         }
-        #[cfg(not(debug_assertions))]
-        let _ = (entity, found);
     }
 
     /// Forgets the tint last drawn on `entity`, whose image went: the kit
     /// draws over the tint of one that comes.
     fn unsee(&mut self, entity: Entity) {
-        #[cfg(debug_assertions)]
         self.tints.remove(&entity);
-        #[cfg(not(debug_assertions))]
-        let _ = entity;
     }
 
     /// Warns of a write by someone else to `entity`'s `C`, which the kit
@@ -650,8 +642,7 @@ impl<C: Derived> Drawn<C> {
     /// write instead is its paint, unless `owner` says it is covered and
     /// the cover says otherwise ([`Derived::COVERED`]).
     fn warn(&mut self, entity: Entity, owner: &OwnerItem<C>) {
-        #[cfg(debug_assertions)]
-        if self.warned.insert(entity) {
+        if WARNS && self.warned.insert(entity) {
             let (name, paint) = (ShortName::of::<C::Target>(), ShortName::of::<C>());
             match C::COVERED.filter(|_| owner.covered.is_some()) {
                 Some(instead) => warn!("{entity}: its {name} was written, but {instead}"),
@@ -661,14 +652,11 @@ impl<C: Derived> Drawn<C> {
                 ),
             }
         }
-        #[cfg(not(debug_assertions))]
-        let _ = (entity, owner);
     }
 
     /// Forgets `entity`, which may be warned of again, and what was drawn
     /// on it.
     fn forget(&mut self, entity: Entity) {
-        #[cfg(debug_assertions)]
         self.warned.remove(&entity);
         self.unsee(entity);
     }
@@ -808,17 +796,15 @@ fn draw<C: Derived>(
     };
     let left = if faded { fades.left(entity) } else { None };
     // What someone else's write would show is read before the draw,
-    // which moves it.
-    #[cfg(debug_assertions)]
-    let found = C::found(&used);
+    // which moves it, and only to warn of it.
+    let found = WARNS.then(|| C::found(&used));
     let changed = C::draw(&mut used, source, left.unwrap_or(1.0));
-    #[cfg(debug_assertions)]
-    if changed && drawn.written(Writer::Colours, found, (entity, &owner), now) {
-        drawn.warn(entity, &owner);
+    if let Some(found) = found {
+        if changed && drawn.written(Writer::Colours, found, (entity, &owner), now) {
+            drawn.warn(entity, &owner);
+        }
+        drawn.saw(entity, C::found(&used));
     }
-    drawn.saw(entity, C::found(&used));
-    #[cfg(not(debug_assertions))]
-    let _ = (changed, now);
 }
 
 /// Leaves a node whose paint is taken away its paint, undimmed, as its
@@ -1007,10 +993,13 @@ impl Lay<'_> {
         let geometry = owner
             .source(self.ring, &mut covering)
             .map(|source| (source.width, source.offset));
-        let written = outline
-            .as_ref()
-            .map(|o| Found::Changed(o.last_changed()))
-            .is_some_and(|found| drawn.written(Writer::Layout, found, (entity, &owner), self.now));
+        let written = WARNS
+            && outline
+                .as_ref()
+                .map(|o| Found::Changed(o.last_changed()))
+                .is_some_and(|found| {
+                    drawn.written(Writer::Layout, found, (entity, &owner), self.now)
+                });
         match (geometry, outline) {
             (Some((width, offset)), Some(mut outline)) => {
                 if (outline.width, outline.offset) == (width, offset) {
