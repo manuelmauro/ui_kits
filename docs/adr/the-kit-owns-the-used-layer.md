@@ -1144,6 +1144,30 @@ writes raw colours sees.
        `Paint<BorderColor>` the ink is undone and warned of until the
        mark's border is a cover.
      - No count changed: no kit writer moved.
+     - **4a's validation run**, base b9bc934 (`origin/main`) against
+       the reviewed head (69c1b08), four benchmarks the slice's paths
+       touch, two alternating rounds from separate builds, binaries
+       checked to differ (shasum `8129413` against `b47a0bb`), started
+       with no `rustc` running (load falling from 5 to 4). Criterion
+       medians in µs, least of two; every pair of rounds agreed within
+       0.5%:
+
+       | Bench | Base | Head | Change | Base rounds | Head rounds |
+       |---|---|---|---|---|---|
+       | `fading/neon/100` | 119.0 | 123.3 | +3.6% | 119.1, 119.0 | 123.8, 123.3 |
+       | `fading/pastel/100` | 142.3 | 147.4 | +3.6% | 142.9, 142.3 | 147.4, 147.7 |
+       | `idle/neon/1000` | 582.9 | 581.2 | -0.3% | 583.5, 582.9 | 581.7, 581.2 |
+       | `idle/plain/1000` | 514.7 | 510.7 | -0.8% | 515.9, 514.7 | 510.7, 513.0 |
+
+       The fade is dearer in both kits, pastel painting nothing: its
+       loop asks eight more `Owner`s per node, which 4d takes away with
+       the loop. A first run had it 20% dearer (`fading/neon/100` 144.4
+       µs): the review had `unpainted` ask the owner in a `filter`
+       closure, and the loop lost its inlining, as in slice 1. A `match`
+       brought it back to the PR's head before the review (122.6 and
+       147.4 µs). Drawing `BackgroundColor` and `TextColor` whole, as
+       every component but the outline now is, cost nothing measured.
+       Idle frames did not move, so nothing was profiled.
 5. **The records.**
    - What it delivers: `hold-back-what-others-write` is marked
      superseded in its colour and outline parts, and the phases ADR's
