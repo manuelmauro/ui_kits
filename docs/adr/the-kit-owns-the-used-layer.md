@@ -1014,9 +1014,10 @@ writes raw colours sees.
      colours sees:
      - *4a, the bare components `derive_colours` draws as it stands:*
        `OuterColor`, `BorderColor`, the two gradients, `BoxShadow`,
-       `TextShadow`, `StrikethroughColor` and `UnderlineColor`, each one
-       name in `derived!`'s bare list, with a `Fixture` in the generic
-       tests. Raw components keep fading through `ColourTracks`.
+       `TextShadow`, `StrikethroughColor` and `UnderlineColor`, each
+       named in `derived!`'s bare list, given an owner in the fade's
+       `Painted`, and given a `Fixture` for the generic tests. Raw
+       components keep fading through `ColourTracks`.
      - *4b, the components that need a write, a mark or a type of their
        own:* the `ImageNode` tint (through `ImageRedraw`, a tint-only
        paint), `TextBackgroundColor` (its text's `TextLayoutInfo`
@@ -1061,14 +1062,19 @@ writes raw colours sees.
        command where missing) and taken back as the part leaves.
      - *Bare components.* `derived!` writes a bare component's
        `Derived`, so each of the 12 is one name in its list. (Slice 4a
-       found two of them need more: see its "What landed".)
+       found that is not all it takes until 4d, and that two of them
+       need more: see its "What landed".)
    - **What landed in 4a.**
-     - Eight components are paintable, each one name in `derived!`'s
-       bare list: `OuterColor`, `BorderColor`, `BackgroundGradient`,
-       `BorderGradient`, `BoxShadow`, `TextShadow`,
-       `StrikethroughColor` and `UnderlineColor`. The fade's `Painted`
-       asks `Owner<C>` for each, and leaves it out where the kit draws
-       it. Bevy 0.20 draws each again for a change to it
+     - Eight components are paintable: `OuterColor`, `BorderColor`,
+       `BackgroundGradient`, `BorderGradient`, `BoxShadow`,
+       `TextShadow`, `StrikethroughColor` and `UnderlineColor`. Each
+       took three edits, not one name: its name in `derived!`'s bare
+       list; an `Owner<C>` field beside it in the fade's `Painted`, which
+       `PaintedItem::paint` hands to `unpainted` with the component (of
+       the same `C`, so the two can't be mispaired) to leave it out
+       where the kit draws it, until 4d deletes the fade's colour work;
+       and a `Fixture`, without which the tests don't compile, since
+       `each_fixture!` runs over the components `derived!` names. Bevy 0.20 draws each again for a change to it
        (`extract_uinode_changes`, `bevy_ui_render-0.20.1/src/lib.rs:439-500`,
        on the node or, for the two text decorations, on a span too), so
        `derive_colours`' own mark is enough, as the ADR expected. No kit
@@ -1096,15 +1102,28 @@ writes raw colours sees.
        paintable bare component and `TextColor` (`each_fixture!`), each
        `Fixture` the whole component made from one colour: its colours
        unlike in hue and alpha (a border's four sides, two shadows, five
-       stops), everything else off its default, and a reshaped variant.
+       stops), everything else off its default, and a reshaped variant
+       where it has a shape (`Fixture::reshaped`, `None` for colours
+       alone, which each fixture must say).
        Newly generic: `a_paint_brings_its_colour`,
        `a_painted_node_fades_from_its_paint_and_comes_back`,
        `a_paint_written_under_a_fade_fades_from_the_new_value` (the new
-       paint reshaped), `a_raw_coloured_node_still_fades_beside_a_painted_one`
-       and `a_paint_is_reflected`. New:
-       `a_write_to_the_rest_of_a_painted_component_is_undone_in_its_frame`
+       paint reshaped), `a_raw_coloured_node_still_fades_beside_a_painted_one`,
+       `a_paint_is_reflected` (with `Paint<Outline>`),
+       `a_paint_taken_away_marks_its_colour_only_if_it_changes`,
+       `a_write_after_the_paint_is_drawn_is_undone_in_the_next_frame`
+       and `a_colour_taken_off_a_painted_node_is_given_back_in_its_frame`
+       (under a fade too; the outline's is
+       `an_outline_taken_off_a_painted_node_is_given_back_in_its_frame`).
+       New: `a_write_to_the_rest_of_a_painted_component_is_undone_in_its_frame`
        (a shadow's offset, a stop's place, a gradient's kind, with the
-       colours as the paint's, undone and warned of).
+       colours as the paint's, undone and warned of), and
+       `a_paint_under_a_settled_fade_is_not_marked_again` (a component
+       drawn whole is marked only as something of it changes, so a still
+       screen is not drawn again each frame).
+       `a_write_to_one_field_of_a_painted_outline_is_warned_of` now
+       checks that a width written after layout stands until it is next
+       laid out, the colours' draw leaving it alone.
      - Three things the slice found that this ADR had wrong or left out.
        Slice 1 drew a paint into `C` in place, the colours only, though
        step 4 above says every other field is copied: a
