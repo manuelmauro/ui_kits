@@ -835,7 +835,7 @@ pub(crate) mod tests {
         if let Some(colour) = if LAST { over.last } else { over.update } {
             for mut written in &mut colours {
                 *written = if over.reshaped {
-                    C::reshaped(colour, 1.0)
+                    C::reshaped(colour, 1.0).expect("a shape to write")
                 } else {
                     C::of(colour, 1.0)
                 };
@@ -878,11 +878,11 @@ pub(crate) mod tests {
         fn of(colour: Color, left: f32) -> Self;
 
         /// As [`Fixture::of`], but shaped otherwise in what of it is not
-        /// a colour, if anything is: a shadow or a stop more or fewer, an
-        /// offset, a place, a kind of gradient.
-        fn reshaped(colour: Color, left: f32) -> Self {
-            Self::of(colour, left)
-        }
+        /// a colour (a shadow or a stop more or fewer, an offset, a place,
+        /// a kind of gradient), or `None` for a component of colours
+        /// alone: each fixture says, so one with a shape can't leave the
+        /// tests of it out by forgetting.
+        fn reshaped(colour: Color, left: f32) -> Option<Self>;
     }
 
     /// The `n`th colour of a component made from `colour`, with `left` of
@@ -909,6 +909,10 @@ pub(crate) mod tests {
                 fn of(colour: Color, left: f32) -> Self {
                     $component(faded(colour, left))
                 }
+
+                fn reshaped(_: Color, _: f32) -> Option<Self> {
+                    None
+                }
             }
         )+};
     }
@@ -933,6 +937,10 @@ pub(crate) mod tests {
                 left: nth(colour, 3, left),
             }
         }
+
+        fn reshaped(_: Color, _: f32) -> Option<Self> {
+            None
+        }
     }
 
     impl Fixture for TextShadow {
@@ -946,11 +954,11 @@ pub(crate) mod tests {
             }
         }
 
-        fn reshaped(colour: Color, left: f32) -> Self {
-            TextShadow {
+        fn reshaped(colour: Color, left: f32) -> Option<Self> {
+            Some(TextShadow {
                 offset: Vec2::new(-1.0, 5.0),
                 ..Self::of(colour, left)
-            }
+            })
         }
     }
 
@@ -976,12 +984,12 @@ pub(crate) mod tests {
             ])
         }
 
-        fn reshaped(colour: Color, left: f32) -> Self {
-            BoxShadow(vec![
+        fn reshaped(colour: Color, left: f32) -> Option<Self> {
+            Some(BoxShadow(vec![
                 shadow(nth(colour, 0, left), 3.0),
                 shadow(nth(colour, 1, left), 6.0),
                 shadow(nth(colour, 2, left), 9.0),
-            ])
+            ]))
         }
     }
 
@@ -1004,12 +1012,11 @@ pub(crate) mod tests {
             ])
         }
 
-        fn reshaped(colour: Color, left: f32) -> Self {
+        fn reshaped(colour: Color, left: f32) -> Option<Self> {
             let stop = |n, at| ColorStop::percent(nth(colour, n, left), at);
-            BackgroundGradient(vec![Gradient::Linear(LinearGradient::new(
-                1.2,
-                vec![stop(0, 20.0), stop(1, 60.0)],
-            ))])
+            Some(BackgroundGradient(vec![Gradient::Linear(
+                LinearGradient::new(1.2, vec![stop(0, 20.0), stop(1, 60.0)]),
+            )]))
         }
     }
 
@@ -1028,12 +1035,12 @@ pub(crate) mod tests {
             )])
         }
 
-        fn reshaped(colour: Color, left: f32) -> Self {
+        fn reshaped(colour: Color, left: f32) -> Option<Self> {
             let stop = |n, at| ColorStop::percent(nth(colour, n, left), at);
-            BorderGradient(vec![Gradient::Linear(LinearGradient::new(
+            Some(BorderGradient(vec![Gradient::Linear(LinearGradient::new(
                 0.2,
                 vec![stop(0, 0.0), stop(1, 50.0), stop(2, 100.0)],
-            ))])
+            ))]))
         }
     }
 
@@ -1154,13 +1161,12 @@ pub(crate) mod tests {
             .entity_mut(root)
             .insert(FadeOut::new(1.0, AfterFade::Stay));
         ui_testkit::frames(&mut app, 3);
-        app.world_mut()
-            .entity_mut(node)
-            .insert(Paint(C::reshaped(GREEN, 1.0)));
+        let new = |left| C::reshaped(GREEN, left).unwrap_or_else(|| C::of(GREEN, left));
+        app.world_mut().entity_mut(node).insert(Paint(new(1.0)));
         app.update();
         let left = drawn(&app, root).alpha();
         assert!(0.0 < left && left < 1.0, "fading: {left}");
-        assert_eq!(shown::<C>(&app, node), C::reshaped(GREEN, left), "{name}");
+        assert_eq!(shown::<C>(&app, node), new(left), "{name}");
     }
 
     /// A node with a raw `C` and no paint fades from what it has, as it
@@ -1381,10 +1387,16 @@ pub(crate) mod tests {
     }
 
     fn rest_undone<C: Fixture>() {
-        if C::reshaped(RED, 1.0) == C::of(RED, 1.0) {
+        let Some(reshaped) = C::reshaped(RED, 1.0) else {
             // Colours and nothing else.
             return;
-        }
+        };
+        assert_ne!(
+            reshaped,
+            C::of(RED, 1.0),
+            "{}: shaped otherwise",
+            ShortName::of::<C>()
+        );
         let name = ShortName::of::<C>();
         let mut app = app();
         app.init_resource::<Overwrite>()
