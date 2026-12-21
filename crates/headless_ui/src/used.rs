@@ -45,7 +45,7 @@ use bevy::{
         system::SystemChangeTick,
     },
     prelude::*,
-    text::{StrikethroughColor, UnderlineColor},
+    text::{StrikethroughColor, TextLayoutInfo, UnderlineColor},
 };
 
 use crate::anim::{Faded, Fades};
@@ -156,7 +156,7 @@ derived!(
     bare: BackgroundColor, OuterColor, BorderColor, BackgroundGradient, BorderGradient, BoxShadow,
         TextShadow, StrikethroughColor, UnderlineColor;
     covered: Outline, TextColor;
-    own:
+    own: TextBackgroundColor
 );
 
 /// How a paint is drawn into its node: the used value, as the derivation
@@ -183,6 +183,47 @@ pub(crate) trait UsedValue: Paintable {
     /// `source` with `left` of its alpha: none for a part of one, whose
     /// other parts were the game's.
     fn given(source: &Self, left: f32) -> Option<Self::Target>;
+}
+
+/// A text's background is drawn whole, as a component of one colour, and
+/// marked on the text's laid-out glyphs as well as on itself: Bevy 0.20
+/// draws a text again for a change to its `TextLayoutInfo` or its
+/// `TextColor`, but for one to its `TextBackgroundColor` only on a span
+/// (`extract_uinode_changes` in bevy_ui_render), so a text whose glyphs
+/// don't change would keep its background as it was. Not the
+/// `TextColor`, the game's or the kit's to draw: no UI system of Bevy 0.20
+/// reads the layout's change but the extraction (a game's
+/// `Changed<TextLayoutInfo>` sees the mark), and no write check judges it.
+/// The fade marks a raw background so too. Look at this again when Bevy
+/// is upgraded.
+impl UsedValue for TextBackgroundColor {
+    type Used = (
+        &'static mut TextBackgroundColor,
+        Option<&'static mut TextLayoutInfo>,
+    );
+
+    fn found((background, _): &QueryItem<'_, '_, Self::Used>) -> Found {
+        Found::Changed(background.last_changed())
+    }
+
+    fn draw(
+        (background, layout): &mut QueryItem<'_, '_, Self::Used>,
+        source: &Self,
+        left: f32,
+    ) -> bool {
+        let changed = draw_into(background.bypass_change_detection(), source, left, true);
+        if changed {
+            background.set_changed();
+            if let Some(layout) = layout {
+                layout.set_changed();
+            }
+        }
+        changed
+    }
+
+    fn given(source: &Self, left: f32) -> Option<Self> {
+        Some(TextBackgroundColor(dim(source.0, left)))
+    }
 }
 
 /// What a write by someone else to a node's used value would show, for
@@ -1086,6 +1127,46 @@ pub(crate) mod tests {
         OuterColor on Node, required: false;
         StrikethroughColor on Text, required: false;
         UnderlineColor on Text, required: false;
+    }
+
+    /// Marked for Bevy to draw it again on its text's layout, as Bevy
+    /// draws a text's background again only for a mark on that, or on its
+    /// glyphs' colour, but on a span for one on the background.
+    impl Fixture for TextBackgroundColor {
+        type Node = Text;
+        const REQUIRED: bool = false;
+        const WHOLE: bool = true;
+
+        fn node() -> impl Bundle {
+            Text::new("x")
+        }
+
+        fn raw(value: Self) -> impl Bundle {
+            (Text::new("x"), value)
+        }
+
+        fn shown(entity: EntityRef) -> Self {
+            *entity.get::<Self>().unwrap()
+        }
+
+        fn write(target: &mut Self, value: Self) {
+            *target = value;
+        }
+
+        fn redrawn_at(entity: EntityRef) -> Tick {
+            entity
+                .get_ref::<bevy::text::TextLayoutInfo>()
+                .unwrap()
+                .last_changed()
+        }
+
+        fn of(colour: Color, left: f32) -> Self {
+            TextBackgroundColor(faded(colour, left))
+        }
+
+        fn reshaped(_: Color, _: f32) -> Option<Self> {
+            None
+        }
     }
 
     impl Fixture for BorderColor {
@@ -2708,6 +2789,101 @@ pub(crate) mod tests {
         assert_eq!(glyphs(&app, text), GREEN, "back");
         assert_eq!(glyphs(&app, span), BLUE, "back");
         assert_eq!(glyphs(&app, raw), RED, "the raw span, back");
+    }
+
+    /// A text's painted background is drawn again, by a mark on the text's
+    /// layout, in each frame a fade dims it, and as the fade goes: its
+    /// glyphs, clear and raw, are left as they are, unmarked, and nothing
+    /// is warned of. A painted span's background is marked on the span,
+    /// which Bevy draws again by. Once the fade is over, nothing is marked.
+    ///
+    /// Wrong answers: the background drawn and marked as any component
+    /// the kit draws, alone, which Bevy 0.20 doesn't draw again on a text
+    /// whose glyphs don't change (ruled out by the layout marked in each
+    /// such frame); the glyphs' `TextColor` marked instead, which is the
+    /// game's, or the kit's on a painted text, whose derivation would take
+    /// the mark for a write (ruled out by its tick never moving, and no
+    /// warning); and the layout marked every frame the text is under a
+    /// fade, so a still screen is drawn each frame (ruled out by none once
+    /// the fade is over).
+    #[test]
+    fn a_painted_text_background_is_drawn_again_by_its_layout() {
+        let mut app = app();
+        let warnings = Warnings::listen(&mut app);
+        let root = root(&mut app);
+        let clear = GREEN.with_alpha(0.0);
+        let text = app
+            .world_mut()
+            .spawn((
+                Text::new("x"),
+                TextColor(clear),
+                Paint(TextBackgroundColor(RED)),
+                ChildOf(root),
+            ))
+            .id();
+        let span = app
+            .world_mut()
+            .spawn((
+                TextSpan::new("y"),
+                TextColor(clear),
+                Paint(TextBackgroundColor(BLUE)),
+                ChildOf(text),
+            ))
+            .id();
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        let tick = |app: &App, entity: Entity, layout: bool| {
+            let entity = app.world().entity(entity);
+            if layout {
+                entity
+                    .get_ref::<bevy::text::TextLayoutInfo>()
+                    .unwrap()
+                    .last_changed()
+            } else {
+                entity
+                    .get_ref::<TextBackgroundColor>()
+                    .unwrap()
+                    .last_changed()
+            }
+        };
+        let glyphs_at = |app: &App| {
+            let at = |e: Entity| {
+                app.world()
+                    .entity(e)
+                    .get_ref::<TextColor>()
+                    .unwrap()
+                    .last_changed()
+            };
+            [at(text), at(span)]
+        };
+        let glyphs = glyphs_at(&app);
+        // Whether a frame marked the text's layout and the span's
+        // background, warning of nothing.
+        let marked = |app: &mut App| {
+            let before = [tick(app, text, true), tick(app, span, false)];
+            assert_eq!(warnings.in_a_frame(app), Vec::<String>::new());
+            let after = [tick(app, text, true), tick(app, span, false)];
+            [after[0] != before[0], after[1] != before[1]]
+        };
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(0.3, AfterFade::Stay));
+        for frame in 0..3 {
+            assert_eq!(marked(&mut app), [true, true], "as it fades, {frame}");
+        }
+        let left = drawn(&app, root).alpha();
+        assert!(0.0 < left && left < 1.0, "fading: {left}");
+        let background =
+            |app: &App, e: Entity| app.world().get::<TextBackgroundColor>(e).unwrap().0;
+        assert_eq!(background(&app, text), faded(RED, left), "dimmed once");
+        assert_eq!(background(&app, span), faded(BLUE, left), "dimmed once");
+        ui_testkit::frames(&mut app, 3);
+        assert_eq!(background(&app, text), faded(RED, 0.0), "faded out");
+        assert_eq!(marked(&mut app), [false, false], "over");
+        app.world_mut().entity_mut(root).remove::<FadeOut>();
+        assert_eq!(marked(&mut app), [true, true], "as the fade goes");
+        assert_eq!(background(&app, text), RED);
+        assert_eq!(background(&app, span), BLUE);
+        assert_eq!(glyphs_at(&app), glyphs, "the glyphs unmarked");
     }
 
     /// The fade draws a painted text's raw background again, each frame it

@@ -534,6 +534,7 @@ pub(crate) struct Painted {
     text_shadow: Option<&'static mut TextShadow>,
     text_shadow_owner: Owner<TextShadow>,
     text_background: Option<&'static mut TextBackgroundColor>,
+    text_background_owner: Owner<TextBackgroundColor>,
     strikethrough: Option<&'static mut StrikethroughColor>,
     strikethrough_owner: Owner<StrikethroughColor>,
     underline: Option<&'static mut UnderlineColor>,
@@ -542,13 +543,13 @@ pub(crate) struct Painted {
     inline_image: Option<&'static mut InlineImage>,
 }
 
-/// `component`, unless `owner`, of the same component, says the kit
+/// `component`, unless `owner`, of the paint drawn into it, says the kit
 /// draws it, which the fade leaves out: it takes its number all the same.
 #[inline(always)]
 fn unpainted<'a, 'w, C: Derived>(
-    component: &'a mut Option<Mut<'w, C>>,
+    component: &'a mut Option<Mut<'w, C::Target>>,
     owner: &OwnerItem<'_, '_, C>,
-) -> Option<&'a mut Mut<'w, C>> {
+) -> Option<&'a mut Mut<'w, C::Target>> {
     // A `match`, not `filter` with a closure that asks the owner: with
     // the closure, the fade's loop no longer inlined its marks, and
     // `fading/*` took 20% longer (slice 4a's validation run).
@@ -582,13 +583,18 @@ impl PaintedItem<'_, '_> {
         brush.component(unpainted(&mut self.text, &self.text_owner));
         debug_assert_eq!(brush.component, TEXT, "the text's number");
         brush.component(unpainted(&mut self.text_shadow, &self.text_shadow_owner));
-        if brush.component(self.text_background.as_mut()) {
+        if brush.component(unpainted(
+            &mut self.text_background,
+            &self.text_background_owner,
+        )) {
             // Bevy 0.20 draws a text again for a change to its
             // `TextColor` or its `TextLayoutInfo`, but for one to its
             // `TextBackgroundColor` only on a span
             // (`extract_uinode_changes` in bevy_ui_render): the mark makes
             // it draw the background as faded on a text whose glyphs
             // don't change, being clear, or drawn by the kit from a paint.
+            // A painted background is the derivation's, which marks the
+            // layout itself.
             // Not the `TextColor`, which the kit may own: no UI system of
             // Bevy 0.20 reads the layout's change but the extraction (a
             // game's `Changed<TextLayoutInfo>` sees the mark). Look at

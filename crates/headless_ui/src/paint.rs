@@ -301,9 +301,9 @@ pub(crate) fn uninked(
 ///
 /// Paintable: `BackgroundColor`, `OuterColor`, `BorderColor`, `Outline`,
 /// `BackgroundGradient`, `BorderGradient`, `BoxShadow`, `TextColor`,
-/// `TextShadow`, `StrikethroughColor` and `UnderlineColor`. The image
-/// tint, `TextBackgroundColor`, `TextCursorStyle` and `InlineImage` are
-/// not yet: the fade dims them as it finds them.
+/// `TextShadow`, `TextBackgroundColor`, `StrikethroughColor` and
+/// `UnderlineColor`. The image tint, `TextCursorStyle` and `InlineImage`
+/// are not yet: the fade dims them as it finds them.
 ///
 /// It requires `C`, so a node given a paint has its colour component, and
 /// a clone that denies `C` denies the paint too, as Bevy's `deny` by
@@ -428,6 +428,7 @@ pub(crate) mod sealed {
         BoxShadow,
         TextColor,
         TextShadow,
+        TextBackgroundColor,
         StrikethroughColor,
         UnderlineColor,
     );
