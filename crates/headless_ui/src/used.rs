@@ -45,13 +45,13 @@ use bevy::{
         system::SystemChangeTick,
     },
     prelude::*,
-    text::{StrikethroughColor, TextLayoutInfo, UnderlineColor},
+    text::{StrikethroughColor, TextCursorStyle, TextLayoutInfo, UnderlineColor},
 };
 
 use crate::anim::{Faded, Fades};
 use crate::focus::{FocusIndicator, FocusRing, FocusWithinIndicator, Ringed};
 use crate::paint::{
-    Inked, Paint, Paintable,
+    Inked, Paint, Paintable, TextCursor,
     sealed::{Colours, Paints, dim},
 };
 use crate::schedule::UiPhase;
@@ -156,7 +156,7 @@ derived!(
     bare: BackgroundColor, OuterColor, BorderColor, BackgroundGradient, BorderGradient, BoxShadow,
         TextShadow, StrikethroughColor, UnderlineColor;
     covered: Outline, TextColor;
-    own: TextBackgroundColor
+    own: TextBackgroundColor, TextCursor
 );
 
 /// How a paint is drawn into its node: the used value, as the derivation
@@ -223,6 +223,31 @@ impl UsedValue for TextBackgroundColor {
 
     fn given(source: &Self, left: f32) -> Option<Self> {
         Some(TextBackgroundColor(dim(source.0, left)))
+    }
+}
+
+/// A text cursor's paint is drawn whole into Bevy's `TextCursorStyle`,
+/// which it mirrors, and marked there, which Bevy draws it again by.
+impl UsedValue for TextCursor {
+    type Used = &'static mut TextCursorStyle;
+
+    fn found(style: &Mut<'_, TextCursorStyle>) -> Found {
+        Found::Changed(style.last_changed())
+    }
+
+    fn draw(style: &mut Mut<'_, TextCursorStyle>, source: &Self, left: f32) -> bool {
+        let source = TextCursorStyle::from(*source);
+        let changed = draw_into(style.bypass_change_detection(), &source, left, true);
+        if changed {
+            style.set_changed();
+        }
+        changed
+    }
+
+    fn given(source: &Self, left: f32) -> Option<TextCursorStyle> {
+        let mut style = TextCursorStyle::from(*source);
+        style.each(None, |colour, _| *colour = dim(*colour, left));
+        Some(style)
     }
 }
 
@@ -1166,6 +1191,51 @@ pub(crate) mod tests {
 
         fn reshaped(_: Color, _: f32) -> Option<Self> {
             None
+        }
+    }
+
+    /// Drawn into Bevy's `TextCursorStyle`, which it mirrors.
+    impl Fixture for TextCursor {
+        type Node = Node;
+        const REQUIRED: bool = false;
+        const WHOLE: bool = true;
+
+        fn node() -> impl Bundle {
+            Node::default()
+        }
+
+        fn raw(value: Self) -> impl Bundle {
+            (Node::default(), TextCursorStyle::from(value))
+        }
+
+        fn shown(entity: EntityRef) -> Self {
+            (*entity.get::<TextCursorStyle>().unwrap()).into()
+        }
+
+        fn write(target: &mut TextCursorStyle, value: Self) {
+            *target = value.into();
+        }
+
+        fn redrawn_at(entity: EntityRef) -> Tick {
+            entity.get_ref::<TextCursorStyle>().unwrap().last_changed()
+        }
+
+        fn of(colour: Color, left: f32) -> Self {
+            TextCursor {
+                color: nth(colour, 0, left),
+                selection_color: nth(colour, 1, left),
+                unfocused_selection_color: nth(colour, 2, left),
+                selected_text_color: Some(nth(colour, 3, left)),
+                selection_radius: 0.3,
+            }
+        }
+
+        fn reshaped(colour: Color, left: f32) -> Option<Self> {
+            Some(TextCursor {
+                selected_text_color: None,
+                selection_radius: 0.1,
+                ..Self::of(colour, left)
+            })
         }
     }
 

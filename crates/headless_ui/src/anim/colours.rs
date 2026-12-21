@@ -14,7 +14,10 @@ use bevy::{
 
 use crate::{
     hold::{Gone, Kind, Record, Thing},
-    paint::sealed::{Colours, dim},
+    paint::{
+        TextCursor,
+        sealed::{Colours, dim},
+    },
     redraw::{ImageRedraw, ImageRedrawItem},
     used::{Derived, Owner, OwnerItem},
 };
@@ -540,6 +543,8 @@ pub(crate) struct Painted {
     underline: Option<&'static mut UnderlineColor>,
     underline_owner: Owner<UnderlineColor>,
     cursor: Option<&'static mut TextCursorStyle>,
+    /// Whether the kit draws the cursor, from its paint's mirror of it.
+    cursor_owner: Owner<TextCursor>,
     inline_image: Option<&'static mut InlineImage>,
 }
 
@@ -611,7 +616,7 @@ impl PaintedItem<'_, '_> {
         debug_assert_eq!(brush.component, STRIKETHROUGH, "its number");
         brush.component(unpainted(&mut self.underline, &self.underline_owner));
         debug_assert_eq!(brush.component, UNDERLINE, "its number");
-        brush.component(self.cursor.as_mut());
+        brush.component(unpainted(&mut self.cursor, &self.cursor_owner));
         brush.component(self.inline_image.as_mut());
     }
 }

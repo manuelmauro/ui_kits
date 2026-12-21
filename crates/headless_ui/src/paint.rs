@@ -30,6 +30,7 @@ use bevy::{
     },
     prelude::*,
     reflect::{GetTypeRegistration, Typed},
+    text::TextCursorStyle,
 };
 
 use crate::redraw::ImageRedraw;
@@ -302,8 +303,10 @@ pub(crate) fn uninked(
 /// Paintable: `BackgroundColor`, `OuterColor`, `BorderColor`, `Outline`,
 /// `BackgroundGradient`, `BorderGradient`, `BoxShadow`, `TextColor`,
 /// `TextShadow`, `TextBackgroundColor`, `StrikethroughColor` and
-/// `UnderlineColor`. The image tint, `TextCursorStyle` and `InlineImage`
-/// are not yet: the fade dims them as it finds them.
+/// `UnderlineColor`, each a paint of the component itself; and a
+/// [`TextCursorStyle`], as [`TextCursor`], which Bevy doesn't reflect.
+/// The image tint and `InlineImage` are not yet: the fade dims them as it
+/// finds them.
 ///
 /// It requires `C`, so a node given a paint has its colour component, and
 /// a clone that denies `C` denies the paint too, as Bevy's `deny` by
@@ -377,6 +380,72 @@ pub trait Paintable:
 {
 }
 
+/// How an editable text's cursor and selection are drawn, as a node is
+/// painted in it: Bevy's [`TextCursorStyle`](bevy::text::TextCursorStyle)
+/// field for field, which Bevy 0.20 doesn't reflect, as every paint is.
+/// The kit draws it whole into the node's `TextCursorStyle`, which a paint
+/// of it brings: each colour dimmed under a fade, and the selection's
+/// corners as the paint has them.
+#[derive(Clone, Copy, Debug, PartialEq, Reflect)]
+#[reflect(Clone, Default, PartialEq, Debug)]
+pub struct TextCursor {
+    /// The cursor's colour.
+    pub color: Color,
+    /// Behind the selected text.
+    pub selection_color: Color,
+    /// Behind the selected text while the text has no focus.
+    pub unfocused_selection_color: Color,
+    /// The selected text's own colour, if it has one.
+    pub selected_text_color: Option<Color>,
+    /// How round the selection's corners are, as Bevy has it.
+    pub selection_radius: f32,
+}
+
+impl Default for TextCursor {
+    /// Bevy's.
+    fn default() -> Self {
+        TextCursorStyle::default().into()
+    }
+}
+
+impl From<TextCursorStyle> for TextCursor {
+    fn from(style: TextCursorStyle) -> Self {
+        let TextCursorStyle {
+            color,
+            selection_color,
+            unfocused_selection_color,
+            selected_text_color,
+            selection_radius,
+        } = style;
+        TextCursor {
+            color,
+            selection_color,
+            unfocused_selection_color,
+            selected_text_color,
+            selection_radius,
+        }
+    }
+}
+
+impl From<TextCursor> for TextCursorStyle {
+    fn from(cursor: TextCursor) -> Self {
+        let TextCursor {
+            color,
+            selection_color,
+            unfocused_selection_color,
+            selected_text_color,
+            selection_radius,
+        } = cursor;
+        TextCursorStyle {
+            color,
+            selection_color,
+            unfocused_selection_color,
+            selected_text_color,
+            selection_radius,
+        }
+    }
+}
+
 /// The colours Bevy's UI draws a component in, kept out of reach so that
 /// only the components the kit derives are paintable.
 pub(crate) mod sealed {
@@ -416,6 +485,15 @@ pub(crate) mod sealed {
                 }
             }
         )+};
+    }
+
+    /// A text cursor's paint brings Bevy's own style, which it mirrors.
+    impl Paints for super::TextCursor {
+        type Target = TextCursorStyle;
+
+        fn bring(required: &mut RequiredComponentsRegistrator) {
+            required.register_required::<TextCursorStyle>(TextCursorStyle::default);
+        }
     }
 
     whole!(
