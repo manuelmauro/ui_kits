@@ -549,7 +549,14 @@ fn unpainted<'a, 'w, C: Derived>(
     component: &'a mut Option<Mut<'w, C>>,
     owner: &OwnerItem<'_, '_, C>,
 ) -> Option<&'a mut Mut<'w, C>> {
-    component.as_mut().filter(|_| !owner.owned())
+    // A `match`, not `filter` with a closure that asks the owner: with
+    // the closure, the fade's loop no longer inlined its marks, and
+    // `fading/*` took 20% longer (slice 4a's validation run).
+    let kit_draws = owner.owned();
+    match component {
+        Some(component) if !kit_draws => Some(component),
+        _ => None,
+    }
 }
 
 impl PaintedItem<'_, '_> {
