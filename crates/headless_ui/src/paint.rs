@@ -485,8 +485,10 @@ impl From<TextCursor> for TextCursorStyle {
     }
 }
 
-/// The colours Bevy's UI draws a component in, kept out of reach so that
-/// only the components the kit derives are paintable.
+/// What a paint is drawn into and brings, and the colours Bevy's UI draws
+/// a component in, kept out of reach so that only the components the kit
+/// derives are paintable: each paint's [`Paints`](sealed::Paints) is
+/// written beside how the kit draws it, in `used`.
 pub(crate) mod sealed {
     use bevy::{
         ecs::component::{Mutable, RequiredComponentsRegistrator},
@@ -512,58 +514,6 @@ pub(crate) mod sealed {
         /// would), and nothing for a part of one.
         fn bring(required: &mut RequiredComponentsRegistrator);
     }
-
-    /// A paint of a whole component, which brings it.
-    macro_rules! whole {
-        ($($component:ty),+ $(,)?) => {$(
-            impl Paints for $component {
-                type Target = Self;
-
-                fn bring(required: &mut RequiredComponentsRegistrator) {
-                    required.register_required::<Self>(<Self as Default>::default);
-                }
-            }
-        )+};
-    }
-
-    /// A tint brings no image: an image is more than its tint, and an
-    /// entity is not made a UI node by its paint.
-    impl Paints for super::ImageTint {
-        type Target = ImageNode;
-
-        fn bring(_: &mut RequiredComponentsRegistrator) {}
-    }
-
-    /// Nor does an inline image's.
-    impl Paints for super::InlineImageTint {
-        type Target = InlineImage;
-
-        fn bring(_: &mut RequiredComponentsRegistrator) {}
-    }
-
-    /// A text cursor's paint brings Bevy's own style, which it mirrors.
-    impl Paints for super::TextCursor {
-        type Target = TextCursorStyle;
-
-        fn bring(required: &mut RequiredComponentsRegistrator) {
-            required.register_required::<TextCursorStyle>(TextCursorStyle::default);
-        }
-    }
-
-    whole!(
-        BackgroundColor,
-        OuterColor,
-        BorderColor,
-        Outline,
-        BackgroundGradient,
-        BorderGradient,
-        BoxShadow,
-        TextColor,
-        TextShadow,
-        TextBackgroundColor,
-        StrikethroughColor,
-        UnderlineColor,
-    );
 
     /// The colours Bevy's UI draws from a component, and nothing else of
     /// it: one description of them, which the fade dims and the kit draws

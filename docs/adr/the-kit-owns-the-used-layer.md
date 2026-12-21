@@ -1247,10 +1247,14 @@ writes raw colours sees.
        changed, and for an image its `ImageNodeSize` too); `found`, what
        such a write would show; `draw`, which writes and marks; and
        `given`, what to give back where the target was taken away (none
-       for a tint). `drawn_whole!` writes it for every component that is
-       its own paint. Besides `derive_colours` and `unpaint`, it reached
-       the fade's `unpainted`, which takes the target now, and
-       `derive_outlines`' write check, which passes `Found::Changed`.
+       for a tint). `used`'s `drawn_as_itself!` writes both, the
+       `Paints` and the `UsedValue`, for every bare or covered component,
+       from `derived!`'s lists, so the components that are their own
+       paint are listed once; a text's background writes its own, to
+       mark its layout, and so does each paint of another type. Besides
+       `derive_colours` and `unpaint`, it reached the fade's
+       `unpainted`, which takes the target now, and `derive_outlines`'
+       write check, which passes `Found::Changed`.
      - The red tests, in `headless_ui/src/used.rs`: first, each
        `Fixture`, which didn't compile (`Derived` not satisfied, or no
        such type); then, named in `derived!`, every generic test under

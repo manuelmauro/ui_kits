@@ -40,7 +40,7 @@ use bevy::{
     ecs::{
         bundle::Bundle,
         change_detection::Tick,
-        component::Components,
+        component::{Components, RequiredComponentsRegistrator},
         entity::{EntityHashMap, EntityHashSet},
         query::{IterQueryData, QueryData, QueryFilter, QueryItem, ReadOnlyQueryData},
         system::SystemChangeTick,
@@ -63,20 +63,21 @@ use crate::schedule::UiPhase;
 /// paint: a component is made paintable here, by naming it, which
 /// registers its derivation with it. One nothing covers is `bare`, and
 /// drawn from its paint alone; one that is `covered` says how in its own
-/// [`Derived`]. Both are drawn whole, into a component that is the
-/// paint's own type; one nothing covers that is drawn its `own` way
-/// (marking what else Bevy draws it by, or into a part of another
-/// component) says how in its own [`UsedValue`].
+/// [`Derived`]. Both are drawn as themselves, into a component that is
+/// the paint's own type (`drawn_as_itself!`); one nothing covers that
+/// is drawn its `own` way (marking what else Bevy draws it by, or into
+/// another component, or a part of one) says what it is drawn into in
+/// its own [`Paints`], and how in its own [`UsedValue`].
 macro_rules! derived {
     (bare: $($bare:ty),+; covered: $($covered:ty),+; own: $($own:ty),* $(,)?) => {
         $(
             impl Paintable for $bare {}
             uncovered!($bare);
-            drawn_whole!($bare);
+            drawn_as_itself!($bare);
         )+
         $(
             impl Paintable for $covered {}
-            drawn_whole!($covered);
+            drawn_as_itself!($covered);
         )+
         $(
             impl Paintable for $own {}
@@ -124,12 +125,21 @@ macro_rules! uncovered {
     };
 }
 
-/// A paint drawn into a component of its own type, whole (as
-/// [`Derived::REST`] says), marked as changed if anything of it changes,
-/// and given back, drawn, if taken away: Bevy draws it again by that mark
-/// alone.
-macro_rules! drawn_whole {
+/// A paint drawn into a component of its own type, which it brings, as
+/// `#[require(C)]` would: whole, or its colours alone where
+/// [`Derived::REST`] says the rest is laid out; marked as changed if
+/// anything of it changes, and given back, drawn, if taken away: Bevy
+/// draws it again by that mark alone.
+macro_rules! drawn_as_itself {
     ($paint:ty) => {
+        impl Paints for $paint {
+            type Target = Self;
+
+            fn bring(required: &mut RequiredComponentsRegistrator) {
+                required.register_required::<Self>(<Self as Default>::default);
+            }
+        }
+
         impl UsedValue for $paint {
             type Used = &'static mut Self;
             type Written = Changed<Self>;
@@ -205,6 +215,14 @@ pub(crate) trait UsedValue: Paintable {
 /// `Changed<TextLayoutInfo>` sees the mark), and no write check judges it.
 /// The fade marks a raw background so too. Look at this again when Bevy
 /// is upgraded.
+impl Paints for TextBackgroundColor {
+    type Target = Self;
+
+    fn bring(required: &mut RequiredComponentsRegistrator) {
+        required.register_required::<Self>(<Self as Default>::default);
+    }
+}
+
 impl UsedValue for TextBackgroundColor {
     type Used = (
         &'static mut TextBackgroundColor,
@@ -238,7 +256,16 @@ impl UsedValue for TextBackgroundColor {
 }
 
 /// A text cursor's paint is drawn whole into Bevy's `TextCursorStyle`,
-/// which it mirrors, and marked there, which Bevy draws it again by.
+/// which it mirrors and brings, and marked there, which Bevy draws it
+/// again by.
+impl Paints for TextCursor {
+    type Target = TextCursorStyle;
+
+    fn bring(required: &mut RequiredComponentsRegistrator) {
+        required.register_required::<TextCursorStyle>(TextCursorStyle::default);
+    }
+}
+
 impl UsedValue for TextCursor {
     type Used = &'static mut TextCursorStyle;
     type Written = Changed<TextCursorStyle>;
@@ -269,6 +296,15 @@ impl UsedValue for TextCursor {
 /// rest of the image is the game's, so a write to it is told from one to
 /// the tint by the tint ([`Found::Tint`]), and an image taken away is not
 /// given back.
+///
+/// It brings no image: an image is more than its tint, and an entity is
+/// not made a UI node by its paint.
+impl Paints for ImageTint {
+    type Target = ImageNode;
+
+    fn bring(_: &mut RequiredComponentsRegistrator) {}
+}
+
 impl UsedValue for ImageTint {
     type Used = ImageRedraw;
     // A tint written through `ImageRedraw` marks the size alone.
@@ -300,6 +336,13 @@ impl UsedValue for ImageTint {
 /// the tint alone: drawn in `FinalPaint`, a size of the paint's would be
 /// laid out a frame late. A write to it is told by the tint, as an
 /// image's is ([`Found::Tint`]), and one taken away is not given back.
+/// Nor does it bring one.
+impl Paints for InlineImageTint {
+    type Target = InlineImage;
+
+    fn bring(_: &mut RequiredComponentsRegistrator) {}
+}
+
 impl UsedValue for InlineImageTint {
     type Used = &'static mut InlineImage;
     type Written = Changed<InlineImage>;
@@ -1216,7 +1259,7 @@ pub(crate) mod tests {
 
     /// How a fixture whose paint is the component it is drawn into, whole,
     /// spawns, reads, writes and marks it.
-    macro_rules! drawn_as_itself {
+    macro_rules! shown_as_itself {
         () => {
             const WHOLE: bool = true;
 
@@ -1248,7 +1291,7 @@ pub(crate) mod tests {
             impl Fixture for $component {
                 type Node = $node;
                 const REQUIRED: bool = $required;
-                drawn_as_itself!();
+                shown_as_itself!();
 
                 fn of(colour: Color, left: f32) -> Self {
                     $component(faded(colour, left))
@@ -1462,7 +1505,7 @@ pub(crate) mod tests {
     impl Fixture for BorderColor {
         type Node = Node;
         const REQUIRED: bool = true;
-        drawn_as_itself!();
+        shown_as_itself!();
 
         fn of(colour: Color, left: f32) -> Self {
             BorderColor {
@@ -1481,7 +1524,7 @@ pub(crate) mod tests {
     impl Fixture for TextShadow {
         type Node = Text;
         const REQUIRED: bool = false;
-        drawn_as_itself!();
+        shown_as_itself!();
 
         fn of(colour: Color, left: f32) -> Self {
             TextShadow {
@@ -1512,7 +1555,7 @@ pub(crate) mod tests {
     impl Fixture for BoxShadow {
         type Node = Node;
         const REQUIRED: bool = false;
-        drawn_as_itself!();
+        shown_as_itself!();
 
         fn of(colour: Color, left: f32) -> Self {
             BoxShadow(vec![
@@ -1533,7 +1576,7 @@ pub(crate) mod tests {
     impl Fixture for BackgroundGradient {
         type Node = Node;
         const REQUIRED: bool = false;
-        drawn_as_itself!();
+        shown_as_itself!();
 
         fn of(colour: Color, left: f32) -> Self {
             let stop = |n, at| ColorStop::percent(nth(colour, n, left), at);
@@ -1561,7 +1604,7 @@ pub(crate) mod tests {
     impl Fixture for BorderGradient {
         type Node = Node;
         const REQUIRED: bool = false;
-        drawn_as_itself!();
+        shown_as_itself!();
 
         fn of(colour: Color, left: f32) -> Self {
             let stop = |n, at| AngularColorStop::new(nth(colour, n, left), at);
