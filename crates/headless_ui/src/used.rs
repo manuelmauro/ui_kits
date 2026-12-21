@@ -45,11 +45,15 @@ use bevy::{
         system::SystemChangeTick,
     },
     prelude::*,
+    text::{StrikethroughColor, UnderlineColor},
 };
 
 use crate::anim::{Faded, Fades};
 use crate::focus::{FocusIndicator, FocusRing, FocusWithinIndicator, Ringed};
-use crate::paint::{Inked, Paint, Paintable, sealed::dim};
+use crate::paint::{
+    Inked, Paint, Paintable,
+    sealed::{Rest, dim},
+};
 use crate::schedule::UiPhase;
 
 /// The components the kit derives, each paintable and drawn from its
@@ -88,7 +92,11 @@ macro_rules! derived {
     };
 }
 
-derived!(bare: BackgroundColor; covered: Outline, TextColor);
+derived!(
+    bare: BackgroundColor, OuterColor, BorderColor, BackgroundGradient, BorderGradient, BoxShadow,
+        TextShadow, StrikethroughColor, UnderlineColor;
+    covered: Outline, TextColor
+);
 
 /// How the kit draws a paintable component, and on which nodes: from the
 /// node's paint, unless something the kit shows covers it (the focus
@@ -413,11 +421,12 @@ type Undrawn<'w, 's, C> = (
 /// Draws every node the kit draws `C` on that is under a fade, every one
 /// whose paint or `C` changed, every one covered or uncovered since, and
 /// every covered one as what covers them changes: in its paint or what
-/// covers it, dimmed by the fades around it, only its colours, and
-/// marked as changed only if one of them changes. A `C` someone else
-/// wrote is written over, and one they took away is given back, drawn;
-/// a debug build warns of the first such write on each node while the
-/// kit draws it.
+/// covers it, dimmed by the fades around it: its colours and the shape
+/// they are in, but not what layout reads, which [`derive_outlines`]
+/// lays out; marked as changed only if any of that changes. A `C`
+/// someone else wrote is written over, and one they took away is given
+/// back, drawn; a debug build warns of the first such write on each node
+/// while the kit draws it.
 fn derive_colours<C: Derived>(
     mut nodes: Repainted<C>,
     (covered, taken_from): Lookups<C>,
@@ -482,16 +491,7 @@ fn draw<C: Derived>(
     };
     let left = if faded { fades.left(entity) } else { None };
     let left = left.unwrap_or(1.0);
-    let mut changed = false;
-    used.bypass_change_detection()
-        .each(Some(source), |colour, painted| {
-            if let Some(painted) = painted {
-                let to = dim(painted, left);
-                changed |= *colour != to;
-                *colour = to;
-            }
-        });
-    if !changed {
+    if !draw_into(used.bypass_change_detection(), source, left) {
         return;
     }
     #[cfg(debug_assertions)]
@@ -503,8 +503,8 @@ fn draw<C: Derived>(
     used.set_changed();
 }
 
-/// Leaves a node whose paint is taken away its paint's colours, undimmed,
-/// as its own: under a fade, the fade dims them from there, and puts them
+/// Leaves a node whose paint is taken away its paint, undimmed, as its
+/// own: under a fade, the fade dims its colours from there, and puts them
 /// back in full, instead of taking the colours as last drawn, dimmed, for
 /// the node's own. A node the kit still draws `C` on once the paint has
 /// gone, covered or marked (an indicator's outline), is left to the
@@ -526,17 +526,35 @@ fn unpaint<C: Derived>(
     let Ok((paint, mut used)) = nodes.get_mut(remove.entity) else {
         return;
     };
-    let mut changed = false;
-    used.bypass_change_detection()
-        .each(Some(&paint.0), |colour, painted| {
-            if let Some(painted) = painted {
-                changed |= *colour != painted;
-                *colour = painted;
-            }
-        });
-    if changed {
+    if draw_into(used.bypass_change_detection(), &paint.0, 1.0) {
         used.set_changed();
     }
+}
+
+/// Draws `source` into `used`, each colour with `left` of its alpha:
+/// the colours in place, and the shape they are in as `source` has it,
+/// if the component has one ([`Rest::Drawn`]), but nothing layout reads
+/// ([`Rest::LaidOut`]). Whether anything of `used` changed.
+fn draw_into<C: Derived>(used: &mut C, source: &C, left: f32) -> bool {
+    let mut changed = false;
+    used.each(Some(source), |colour, painted| {
+        if let Some(painted) = painted {
+            let to = dim(painted, left);
+            changed |= *colour != to;
+            // Undimmed for now, if the shape is to be compared.
+            *colour = if C::REST == Rest::Drawn { painted } else { to };
+        }
+    });
+    if C::REST == Rest::Drawn {
+        // Each colour in its place is the source's now: any other
+        // difference is of the shape, or a colour with no place in it.
+        if used != source {
+            used.clone_from(source);
+            changed = true;
+        }
+        used.each(None, |colour, _| *colour = dim(*colour, left));
+    }
+    changed
 }
 
 /// What [`derive_outlines`] reads of a node: what makes the kit draw its
@@ -709,7 +727,12 @@ pub(crate) mod tests {
             tracing::{self, Event, Subscriber, field::Visit},
             tracing_subscriber::{Layer, layer::Context, layer::SubscriberExt, registry::Registry},
         },
+        text::{StrikethroughColor, UnderlineColor},
         time::TimeUpdateStrategy,
+        ui::{
+            AngularColorStop, ColorStop, ConicGradient, Gradient, LinearGradient, RadialGradient,
+            RadialGradientShape, ShadowStyle, UiPosition,
+        },
     };
     use std::time::Duration;
 
@@ -764,114 +787,14 @@ pub(crate) mod tests {
         (root, node)
     }
 
-    /// A paint brings its colour component, through Bevy's requirement on
-    /// the paint's type parameter: on a node that has no other that
-    /// requires it, as a UI node does.
-    ///
-    /// Wrong answer: the requirement left out of a generic component's
-    /// registration, so the paint is never drawn (ruled out by an entity
-    /// with the paint alone).
-    #[test]
-    fn a_paint_brings_its_colour() {
-        let mut app = app();
-        let alone = app.world_mut().spawn(paint(RED)).id();
-        app.update();
-        assert_eq!(drawn(&app, alone), RED);
-    }
-
-    /// A painted node is drawn in its paint, fades from it, each colour
-    /// by the fade's share of its alpha, and is drawn in its paint again
-    /// once the fade is taken away.
-    ///
-    /// Wrong answers: a derivation that runs only when the paint changes,
-    /// which leaves the node undimmed under the fade and dimmed once it is
-    /// taken away (ruled out by both: the frame the fade is taken away
-    /// has no paint change); and the fade dimming the painted
-    /// `BackgroundColor` too, from the colour the derivation drew, so dimmed
-    /// twice (ruled out by the colour exactly the root's share of the
-    /// paint's).
-    #[test]
-    fn a_painted_node_fades_from_its_paint_and_comes_back() {
-        let mut app = app();
-        let (root, node) = painted_under_a_root(&mut app, RED);
-        assert_eq!(drawn(&app, node), RED, "drawn in its paint");
-        app.world_mut()
-            .entity_mut(root)
-            .insert(FadeOut::new(1.0, AfterFade::Stay));
-        for _ in 0..5 {
-            app.update();
-        }
-        let left = drawn(&app, root).alpha();
-        assert!(0.0 < left && left < 1.0, "fading: {left}");
-        assert_eq!(drawn(&app, node), faded(RED, left), "as the root");
-        for _ in 0..10 {
-            app.update();
-        }
-        assert_eq!(drawn(&app, node), faded(RED, 0.0), "faded out");
-        app.world_mut().entity_mut(root).remove::<FadeOut>();
-        app.update();
-        assert_eq!(drawn(&app, node), RED, "back");
-    }
-
-    /// A paint written under a fade fades from the new paint.
-    ///
-    /// Wrong answer: the paint the node had as the fade began dimmed on
-    /// (ruled out by the new paint's hue and alpha).
-    #[test]
-    fn a_paint_written_under_a_fade_fades_from_the_new_value() {
-        let mut app = app();
-        let (root, node) = painted_under_a_root(&mut app, RED);
-        app.world_mut()
-            .entity_mut(root)
-            .insert(FadeOut::new(1.0, AfterFade::Stay));
-        for _ in 0..3 {
-            app.update();
-        }
-        app.world_mut().entity_mut(node).insert(paint(GREEN));
-        app.update();
-        let left = drawn(&app, root).alpha();
-        assert!(0.0 < left && left < 1.0, "fading: {left}");
-        assert_eq!(drawn(&app, node), faded(GREEN, left));
-    }
-
-    /// A node with a raw `BackgroundColor` and no paint fades from what it
-    /// has, as it did before paints, beside a painted one: the fade leaves
-    /// out only the painted node's.
-    ///
-    /// Wrong answer: the fade leaving `BackgroundColor` out on every node
-    /// once a paint of it is anywhere, or on a node beside a painted one
-    /// (ruled out by the raw node dimmed beside the painted, and back).
-    #[test]
-    fn a_raw_coloured_node_still_fades_beside_a_painted_one() {
-        let mut app = app();
-        let (root, painted) = painted_under_a_root(&mut app, RED);
-        let raw = app
-            .world_mut()
-            .spawn((Node::default(), BackgroundColor(BLUE), ChildOf(root)))
-            .id();
-        app.update();
-        app.world_mut()
-            .entity_mut(root)
-            .insert(FadeOut::new(1.0, AfterFade::Stay));
-        for _ in 0..4 {
-            app.update();
-        }
-        let left = drawn(&app, root).alpha();
-        assert!(0.0 < left && left < 1.0, "fading: {left}");
-        assert_eq!(drawn(&app, raw), faded(BLUE, left), "raw");
-        assert_eq!(drawn(&app, painted), faded(RED, left), "painted");
-        app.world_mut().entity_mut(root).remove::<FadeOut>();
-        app.update();
-        assert_eq!(drawn(&app, raw), BLUE, "raw, back");
-        assert_eq!(drawn(&app, painted), RED, "painted, back");
-    }
-
-    /// The colour the game writes over every `C` (a `BackgroundColor`
-    /// unless named), in `Update` and in `Last`, if any.
+    /// What the game writes over every `C` (a `BackgroundColor` unless
+    /// named), in `Update` and in `Last`, if any: the component in that
+    /// colour, as its [`Fixture`] has it, shaped otherwise if `reshaped`.
     #[derive(Resource, Clone, Copy, Default)]
     struct Overwrite {
         update: Option<Color>,
         last: Option<Color>,
+        reshaped: bool,
     }
 
     fn overwrite<const LAST: bool>(over: Res<Overwrite>, colours: Query<&mut BackgroundColor>) {
@@ -884,72 +807,396 @@ pub(crate) mod tests {
     ) {
         if let Some(colour) = if LAST { over.last } else { over.update } {
             for mut written in &mut colours {
-                *written = C::of(colour);
+                *written = if over.reshaped {
+                    C::reshaped(colour, 1.0)
+                } else {
+                    C::of(colour, 1.0)
+                };
             }
         }
     }
 
-    /// A component the kit draws from a paint of one colour, as the tests
-    /// that hold for each such component paint and read it: each of them
-    /// runs for every implementor.
+    /// Runs the generic test `$test` for every component the kit draws
+    /// from a paint, each a [`Fixture`]: a component made paintable is
+    /// named here once.
+    macro_rules! each_fixture {
+        ($test:ident) => {
+            $test::<BackgroundColor>();
+            $test::<TextColor>();
+            $test::<OuterColor>();
+            $test::<BorderColor>();
+            $test::<BackgroundGradient>();
+            $test::<BorderGradient>();
+            $test::<BoxShadow>();
+            $test::<TextShadow>();
+            $test::<StrikethroughColor>();
+            $test::<UnderlineColor>();
+        };
+    }
+
+    /// A component the kit draws from a paint, as the tests that hold for
+    /// each such component paint and read it: each of them runs for every
+    /// implementor ([`each_fixture!`]).
     pub(crate) trait Fixture: Derived {
-        /// What a node of it is: `Node`, or `Text`, which requires it.
+        /// What a node of it is: `Node`, or `Text`.
         type Node: Component + Default;
+        /// Whether [`Fixture::Node`] requires it, as `Node` requires a
+        /// `BackgroundColor` and a `BorderColor`, and `Text` a `TextColor`.
+        const REQUIRED: bool;
 
-        /// The component in `colour`.
-        fn of(colour: Color) -> Self;
+        /// The component in colours made from `colour`, each with `left`
+        /// of its alpha: unlike each other in hue and alpha, so that one
+        /// drawn in another's place, or by another's alpha, shows; and
+        /// what of it is not a colour unlike its default.
+        fn of(colour: Color, left: f32) -> Self;
 
-        /// The colour it is in.
-        fn colour(&self) -> Color;
+        /// As [`Fixture::of`], but shaped otherwise in what of it is not
+        /// a colour, if anything is: a shadow or a stop more or fewer, an
+        /// offset, a place, a kind of gradient.
+        fn reshaped(colour: Color, left: f32) -> Self {
+            Self::of(colour, left)
+        }
     }
 
-    impl Fixture for BackgroundColor {
+    /// The `n`th colour of a component made from `colour`, with `left` of
+    /// its alpha: its channels turned `n` places, and less of its alpha
+    /// the further along.
+    fn nth(colour: Color, n: usize, left: f32) -> Color {
+        let c = colour.to_srgba();
+        let [r, g, b] = match n % 3 {
+            0 => [c.red, c.green, c.blue],
+            1 => [c.green, c.blue, c.red],
+            _ => [c.blue, c.red, c.green],
+        };
+        let alpha = c.alpha * (1.0 - 0.1 * n as f32);
+        faded(Color::srgba(r, g, b, alpha), left)
+    }
+
+    /// A component of one colour, on `$node`.
+    macro_rules! one_colour_fixture {
+        ($($component:ident on $node:ty, required: $required:expr;)+) => {$(
+            impl Fixture for $component {
+                type Node = $node;
+                const REQUIRED: bool = $required;
+
+                fn of(colour: Color, left: f32) -> Self {
+                    $component(faded(colour, left))
+                }
+            }
+        )+};
+    }
+
+    one_colour_fixture! {
+        BackgroundColor on Node, required: true;
+        TextColor on Text, required: true;
+        OuterColor on Node, required: false;
+        StrikethroughColor on Text, required: false;
+        UnderlineColor on Text, required: false;
+    }
+
+    impl Fixture for BorderColor {
         type Node = Node;
+        const REQUIRED: bool = true;
 
-        fn of(colour: Color) -> Self {
-            BackgroundColor(colour)
-        }
-
-        fn colour(&self) -> Color {
-            self.0
+        fn of(colour: Color, left: f32) -> Self {
+            BorderColor {
+                top: nth(colour, 0, left),
+                right: nth(colour, 1, left),
+                bottom: nth(colour, 2, left),
+                left: nth(colour, 3, left),
+            }
         }
     }
 
-    impl Fixture for TextColor {
+    impl Fixture for TextShadow {
         type Node = Text;
+        const REQUIRED: bool = false;
 
-        fn of(colour: Color) -> Self {
-            TextColor(colour)
+        fn of(colour: Color, left: f32) -> Self {
+            TextShadow {
+                offset: Vec2::new(3.0, -2.0),
+                color: faded(colour, left),
+            }
         }
 
-        fn colour(&self) -> Color {
-            self.0
+        fn reshaped(colour: Color, left: f32) -> Self {
+            TextShadow {
+                offset: Vec2::new(-1.0, 5.0),
+                ..Self::of(colour, left)
+            }
         }
     }
 
-    /// The colour `entity`'s `C` is drawn in.
-    fn shown<C: Fixture>(app: &App, entity: Entity) -> Color {
-        app.world().get::<C>(entity).unwrap().colour()
+    /// A shadow in `colour`, with `left` of its alpha, `at` a distance.
+    fn shadow(colour: Color, at: f32) -> ShadowStyle {
+        ShadowStyle {
+            color: colour,
+            x_offset: Val::Px(at),
+            y_offset: Val::Px(-2.0 * at),
+            spread_radius: Val::Px(at / 2.0),
+            blur_radius: Val::Percent(at),
+        }
     }
 
-    /// A node of `C` painted `colour`, under `parent` if given.
+    impl Fixture for BoxShadow {
+        type Node = Node;
+        const REQUIRED: bool = false;
+
+        fn of(colour: Color, left: f32) -> Self {
+            BoxShadow(vec![
+                shadow(nth(colour, 0, left), 2.0),
+                shadow(nth(colour, 1, left), 6.0),
+            ])
+        }
+
+        fn reshaped(colour: Color, left: f32) -> Self {
+            BoxShadow(vec![
+                shadow(nth(colour, 0, left), 3.0),
+                shadow(nth(colour, 1, left), 6.0),
+                shadow(nth(colour, 2, left), 9.0),
+            ])
+        }
+    }
+
+    impl Fixture for BackgroundGradient {
+        type Node = Node;
+        const REQUIRED: bool = false;
+
+        fn of(colour: Color, left: f32) -> Self {
+            let stop = |n, at| ColorStop::percent(nth(colour, n, left), at);
+            BackgroundGradient(vec![
+                Gradient::Linear(LinearGradient::new(
+                    0.7,
+                    vec![stop(0, 0.0), stop(1, 40.0), stop(2, 100.0)],
+                )),
+                Gradient::Radial(RadialGradient::new(
+                    UiPosition::TOP_LEFT,
+                    RadialGradientShape::Circle(Val::Px(30.0)),
+                    vec![stop(3, 10.0), stop(4, 90.0)],
+                )),
+            ])
+        }
+
+        fn reshaped(colour: Color, left: f32) -> Self {
+            let stop = |n, at| ColorStop::percent(nth(colour, n, left), at);
+            BackgroundGradient(vec![Gradient::Linear(LinearGradient::new(
+                1.2,
+                vec![stop(0, 20.0), stop(1, 60.0)],
+            ))])
+        }
+    }
+
+    impl Fixture for BorderGradient {
+        type Node = Node;
+        const REQUIRED: bool = false;
+
+        fn of(colour: Color, left: f32) -> Self {
+            let stop = |n, at| AngularColorStop::new(nth(colour, n, left), at);
+            BorderGradient(vec![Gradient::Conic(
+                ConicGradient::new(
+                    UiPosition::CENTER,
+                    vec![stop(0, 0.0), stop(1, 2.0), stop(2, 4.0)],
+                )
+                .with_start(0.3),
+            )])
+        }
+
+        fn reshaped(colour: Color, left: f32) -> Self {
+            let stop = |n, at| ColorStop::percent(nth(colour, n, left), at);
+            BorderGradient(vec![Gradient::Linear(LinearGradient::new(
+                0.2,
+                vec![stop(0, 0.0), stop(1, 50.0), stop(2, 100.0)],
+            ))])
+        }
+    }
+
+    /// What `entity`'s `C` is drawn as.
+    fn shown<C: Fixture>(app: &App, entity: Entity) -> C {
+        app.world().get::<C>(entity).unwrap().clone()
+    }
+
+    /// A node of `C` painted in colours made from `colour`, under `parent`
+    /// if given.
     fn painted<C: Fixture>(app: &mut App, colour: Color, parent: Option<Entity>) -> Entity {
         let mut node = app
             .world_mut()
-            .spawn((C::Node::default(), Paint(C::of(colour))));
+            .spawn((C::Node::default(), Paint(C::of(colour, 1.0))));
         if let Some(parent) = parent {
             node.insert(ChildOf(parent));
         }
         node.id()
     }
 
-    /// A node of `C` in a raw `colour`, under `parent` if given.
+    /// A node of `C` in raw colours made from `colour`, under `parent` if
+    /// given.
     fn raw<C: Fixture>(app: &mut App, colour: Color, parent: Option<Entity>) -> Entity {
-        let mut node = app.world_mut().spawn((C::Node::default(), C::of(colour)));
+        let mut node = app
+            .world_mut()
+            .spawn((C::Node::default(), C::of(colour, 1.0)));
         if let Some(parent) = parent {
             node.insert(ChildOf(parent));
         }
         node.id()
+    }
+
+    /// A paint brings its colour component, through Bevy's requirement on
+    /// the paint's type parameter, and is drawn into it whole: on an entity
+    /// that has no other that requires it, as a UI node does.
+    ///
+    /// Wrong answers: the requirement left out of a generic component's
+    /// registration, so the paint is never drawn (ruled out by an entity
+    /// with the paint alone); and the paint's colours drawn into the
+    /// component as its default is shaped, so a paint of shadows or stops
+    /// is drawn into none, and a shadow's offset is the default's (ruled
+    /// out by the component exactly the paint).
+    #[test]
+    fn a_paint_brings_its_colour() {
+        each_fixture!(brings_its_colour);
+    }
+
+    fn brings_its_colour<C: Fixture>() {
+        let name = ShortName::of::<C>();
+        let mut app = app();
+        let alone = app.world_mut().spawn(Paint(C::of(RED, 1.0))).id();
+        app.update();
+        assert_eq!(shown::<C>(&app, alone), C::of(RED, 1.0), "{name}");
+    }
+
+    /// A painted node is drawn in its paint, fades from it, each colour
+    /// by the fade's share of its alpha, and is drawn in its paint again
+    /// once the fade is taken away.
+    ///
+    /// Wrong answers: a derivation that runs only when the paint changes,
+    /// which leaves the node undimmed under the fade and dimmed once it is
+    /// taken away (ruled out by both: the frame the fade is taken away
+    /// has no paint change); the fade dimming the painted component too,
+    /// from what the derivation drew, so dimmed twice (ruled out by each
+    /// colour exactly the root's share of the paint's); and one colour of
+    /// the component dimmed by another's alpha, or drawn in another's
+    /// place (ruled out by colours unlike in hue and alpha).
+    #[test]
+    fn a_painted_node_fades_from_its_paint_and_comes_back() {
+        each_fixture!(fades_and_comes_back);
+    }
+
+    fn fades_and_comes_back<C: Fixture>() {
+        let name = ShortName::of::<C>();
+        let mut app = app();
+        let root = root(&mut app);
+        let node = painted::<C>(&mut app, RED, Some(root));
+        app.update();
+        assert_eq!(shown::<C>(&app, node), C::of(RED, 1.0), "{name}: drawn");
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(1.0, AfterFade::Stay));
+        ui_testkit::frames(&mut app, 5);
+        let left = drawn(&app, root).alpha();
+        assert!(0.0 < left && left < 1.0, "fading: {left}");
+        assert_eq!(
+            shown::<C>(&app, node),
+            C::of(RED, left),
+            "{name}: as the root"
+        );
+        ui_testkit::frames(&mut app, 10);
+        assert_eq!(shown::<C>(&app, node), C::of(RED, 0.0), "{name}: faded out");
+        app.world_mut().entity_mut(root).remove::<FadeOut>();
+        app.update();
+        assert_eq!(shown::<C>(&app, node), C::of(RED, 1.0), "{name}: back");
+    }
+
+    /// A paint written under a fade fades from the new paint, shaped as
+    /// the new paint is.
+    ///
+    /// Wrong answers: the paint the node had as the fade began dimmed on
+    /// (ruled out by the new paint's hue and alpha); and the new paint's
+    /// colours drawn into the shape the node had, so a shadow more is
+    /// left out and an offset is the old one (ruled out by the new
+    /// paint's shadows, stops and offsets).
+    #[test]
+    fn a_paint_written_under_a_fade_fades_from_the_new_value() {
+        each_fixture!(written_under_a_fade);
+    }
+
+    fn written_under_a_fade<C: Fixture>() {
+        let name = ShortName::of::<C>();
+        let mut app = app();
+        let root = root(&mut app);
+        let node = painted::<C>(&mut app, RED, Some(root));
+        app.update();
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(1.0, AfterFade::Stay));
+        ui_testkit::frames(&mut app, 3);
+        app.world_mut()
+            .entity_mut(node)
+            .insert(Paint(C::reshaped(GREEN, 1.0)));
+        app.update();
+        let left = drawn(&app, root).alpha();
+        assert!(0.0 < left && left < 1.0, "fading: {left}");
+        assert_eq!(shown::<C>(&app, node), C::reshaped(GREEN, left), "{name}");
+    }
+
+    /// A node with a raw `C` and no paint fades from what it has, as it
+    /// did before paints, beside a painted one: the fade leaves out only
+    /// the painted node's.
+    ///
+    /// Wrong answers: the fade leaving `C` out on every node once a paint
+    /// of it is anywhere, or on a node beside a painted one (ruled out by
+    /// the raw node dimmed beside the painted, and back); and the fade
+    /// dimming a painted node's `C` as well (ruled out by the painted node
+    /// dimmed once).
+    #[test]
+    fn a_raw_coloured_node_still_fades_beside_a_painted_one() {
+        each_fixture!(raw_beside_painted);
+    }
+
+    fn raw_beside_painted<C: Fixture>() {
+        let name = ShortName::of::<C>();
+        let mut app = app();
+        let root = root(&mut app);
+        let painted = painted::<C>(&mut app, RED, Some(root));
+        let raw = raw::<C>(&mut app, BLUE, Some(root));
+        app.update();
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(1.0, AfterFade::Stay));
+        ui_testkit::frames(&mut app, 4);
+        let left = drawn(&app, root).alpha();
+        assert!(0.0 < left && left < 1.0, "fading: {left}");
+        assert_eq!(shown::<C>(&app, raw), C::of(BLUE, left), "{name}: raw");
+        assert_eq!(
+            shown::<C>(&app, painted),
+            C::of(RED, left),
+            "{name}: painted"
+        );
+        app.world_mut().entity_mut(root).remove::<FadeOut>();
+        app.update();
+        assert_eq!(shown::<C>(&app, raw), C::of(BLUE, 1.0), "{name}: raw, back");
+        assert_eq!(
+            shown::<C>(&app, painted),
+            C::of(RED, 1.0),
+            "{name}: painted, back"
+        );
+    }
+
+    /// A paint is reflected, as every component of the kit's: an
+    /// inspector or a scene sees what a node is painted, not only what it
+    /// is drawn in.
+    ///
+    /// Wrong answer: a paintable component whose paint is not registered
+    /// (ruled out for each).
+    #[test]
+    fn a_paint_is_reflected() {
+        each_fixture!(reflected);
+    }
+
+    fn reflected<C: Fixture>() {
+        let app = app();
+        let registry = app.world().resource::<AppTypeRegistry>().read();
+        let paint = registry
+            .get(std::any::TypeId::of::<Paint<C>>())
+            .unwrap_or_else(|| panic!("{}: registered", ShortName::of::<C>()));
+        assert!(paint.data::<ReflectComponent>().is_some());
     }
 
     /// A white root with no paint, whose alpha tells how far its fade has
@@ -1038,8 +1285,7 @@ pub(crate) mod tests {
     /// in the first).
     #[test]
     fn a_write_to_a_painted_colour_is_undone_in_its_frame() {
-        write_undone::<BackgroundColor>();
-        write_undone::<TextColor>();
+        each_fixture!(write_undone);
     }
 
     fn write_undone<C: Fixture>() {
@@ -1052,15 +1298,16 @@ pub(crate) mod tests {
         let painted = painted::<C>(&mut app, RED, None);
         let raw = raw::<C>(&mut app, BLUE, None);
         assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        assert_eq!(shown::<C>(&app, painted), RED, "{name}");
+        assert_eq!(shown::<C>(&app, painted), C::of(RED, 1.0), "{name}");
 
         app.insert_resource(Overwrite {
             update: Some(GREEN),
             last: None,
+            ..default()
         });
         let first = warnings.in_a_frame(&mut app);
-        assert_eq!(shown::<C>(&app, painted), RED, "{name}: undone");
-        assert_eq!(shown::<C>(&app, raw), GREEN, "{name}: kept");
+        assert_eq!(shown::<C>(&app, painted), C::of(RED, 1.0), "{name}: undone");
+        assert_eq!(shown::<C>(&app, raw), C::of(GREEN, 1.0), "{name}: kept");
         #[cfg(debug_assertions)]
         {
             assert_eq!(first.len(), 1, "{first:?}");
@@ -1073,11 +1320,61 @@ pub(crate) mod tests {
         app.insert_resource(Overwrite {
             update: None,
             last: Some(BLUE),
+            ..default()
         });
         let again = warnings.in_a_frame(&mut app);
-        assert_eq!(shown::<C>(&app, painted), RED, "{name}: undone in Last");
-        assert_eq!(shown::<C>(&app, raw), BLUE, "{name}: kept, from Last");
+        assert_eq!(
+            shown::<C>(&app, painted),
+            C::of(RED, 1.0),
+            "{name}: undone in Last"
+        );
+        assert_eq!(
+            shown::<C>(&app, raw),
+            C::of(BLUE, 1.0),
+            "{name}: kept, from Last"
+        );
         assert_eq!(again, Vec::<String>::new(), "{name}: once");
+    }
+
+    /// A game's write to what of a painted component is not a colour (a
+    /// shadow's offset, a shadow more, a stop's place, a gradient of
+    /// another kind), its colours as the paint's, is undone in its frame,
+    /// and a debug build warns of it, as of a write to a colour: the paint
+    /// is drawn whole. Run for each component that has more than colours.
+    ///
+    /// Wrong answer: the paint's colours drawn into the component in
+    /// place, and the rest of it left as it was written, so a write that
+    /// changes no colour stands, and one that moves the colours is drawn
+    /// in the paint's colours where they land (ruled out by the paint
+    /// drawn whole in the frame, and the warning).
+    #[test]
+    fn a_write_to_the_rest_of_a_painted_component_is_undone_in_its_frame() {
+        each_fixture!(rest_undone);
+    }
+
+    fn rest_undone<C: Fixture>() {
+        if C::reshaped(RED, 1.0) == C::of(RED, 1.0) {
+            // Colours and nothing else.
+            return;
+        }
+        let name = ShortName::of::<C>();
+        let mut app = app();
+        app.init_resource::<Overwrite>()
+            .add_systems(Update, overwrite_each::<C, false>);
+        let warnings = Warnings::listen(&mut app);
+        let painted = painted::<C>(&mut app, RED, None);
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        app.insert_resource(Overwrite {
+            update: Some(RED),
+            last: None,
+            reshaped: true,
+        });
+        let found = warnings.in_a_frame(&mut app);
+        assert_eq!(shown::<C>(&app, painted), C::of(RED, 1.0), "{name}: undone");
+        #[cfg(debug_assertions)]
+        assert_eq!(found.len(), 1, "{name}: {found:?}");
+        #[cfg(not(debug_assertions))]
+        assert_eq!(found, Vec::<String>::new());
     }
 
     /// A clone of a faded painted node copies its paint, and draws its own
@@ -1090,8 +1387,7 @@ pub(crate) mod tests {
     /// (ruled out by the copy beside the node drawn as the node).
     #[test]
     fn a_clone_copies_the_paint_and_draws_its_own_colour() {
-        clone_copies_the_paint::<BackgroundColor>();
-        clone_copies_the_paint::<TextColor>();
+        each_fixture!(clone_copies_the_paint);
     }
 
     fn clone_copies_the_paint<C: Fixture>() {
@@ -1112,13 +1408,17 @@ pub(crate) mod tests {
             });
         let beside = app.world_mut().entity_mut(node).clone_and_spawn();
         app.update();
-        let paint = app.world().get::<Paint<C>>(alone).map(|p| p.0.colour());
-        assert_eq!(paint, Some(RED), "{name}: the paint");
-        assert_eq!(shown::<C>(&app, alone), RED, "{name}: alone, in full");
+        let paint = app.world().get::<Paint<C>>(alone).map(|p| p.0.clone());
+        assert_eq!(paint, Some(C::of(RED, 1.0)), "{name}: the paint");
+        assert_eq!(
+            shown::<C>(&app, alone),
+            C::of(RED, 1.0),
+            "{name}: alone, in full"
+        );
         let left = drawn(&app, root).alpha();
         assert!(0.0 < left && left < 1.0, "fading: {left}");
-        assert_eq!(shown::<C>(&app, node), faded(RED, left), "{name}: the node");
-        assert_eq!(shown::<C>(&app, beside), faded(RED, left), "{name}: beside");
+        assert_eq!(shown::<C>(&app, node), C::of(RED, left), "{name}: the node");
+        assert_eq!(shown::<C>(&app, beside), C::of(RED, left), "{name}: beside");
     }
 
     /// A clone of a faded painted node that denies the paint copies the
@@ -1129,8 +1429,7 @@ pub(crate) mod tests {
     /// back by the fade's record (ruled out by the dimmed colour kept).
     #[test]
     fn a_clone_that_denies_the_paint_copies_its_colour_as_drawn() {
-        clone_denies_the_paint::<BackgroundColor>();
-        clone_denies_the_paint::<TextColor>();
+        each_fixture!(clone_denies_the_paint);
     }
 
     fn clone_denies_the_paint<C: Fixture>() {
@@ -1153,25 +1452,25 @@ pub(crate) mod tests {
         assert!(!app.world().entity(copy).contains::<Paint<C>>(), "{name}");
         assert_eq!(
             shown::<C>(&app, copy),
-            faded(GREEN, left),
+            C::of(GREEN, left),
             "{name}: as drawn"
         );
         ui_testkit::frames(&mut app, 2);
-        assert_eq!(shown::<C>(&app, copy), faded(GREEN, left), "{name}: kept");
+        assert_eq!(shown::<C>(&app, copy), C::of(GREEN, left), "{name}: kept");
     }
 
     /// `Paint<C>` requires `C`, so a clone that denies `C` denies its paint
     /// too, as Bevy's `deny` does what requires what it denies: the copy
-    /// has neither. (Bevy's `Node` requires `BackgroundColor`, and `Text`
-    /// requires `TextColor`, so the copy is neither of those either.)
+    /// has neither. (Bevy's `Node` requires `BackgroundColor` and
+    /// `BorderColor`, and `Text` requires `TextColor`, so a copy that
+    /// denies one of those is no `Node` or `Text` either.)
     ///
     /// Wrong answer: the paint bringing its colour by a hook, so the copy
     /// has the paint and is drawn in it again (ruled out by no paint on
     /// the copy, which has the rest of the node: its name).
     #[test]
     fn a_clone_that_denies_the_colour_copies_no_paint() {
-        clone_denies_the_colour::<BackgroundColor>();
-        clone_denies_the_colour::<TextColor>();
+        each_fixture!(clone_denies_the_colour);
     }
 
     fn clone_denies_the_colour<C: Fixture>() {
@@ -1193,7 +1492,11 @@ pub(crate) mod tests {
         assert_eq!(copy.get::<Name>().map(Name::as_str), Some("painted"));
         assert!(!copy.contains::<Paint<C>>(), "{name}: no paint");
         assert!(!copy.contains::<C>(), "{name}: no colour");
-        assert!(!copy.contains::<C::Node>(), "{name}: not what requires it");
+        assert_eq!(
+            copy.contains::<C::Node>(),
+            !C::REQUIRED,
+            "{name}: not what requires it"
+        );
     }
 
     /// A clone onto a node under `InsertMode::Keep` leaves it what it has:
@@ -1206,8 +1509,7 @@ pub(crate) mod tests {
     /// warning).
     #[test]
     fn a_keep_clone_leaves_a_node_its_own_colours_paint_and_draws_the_one_it_gives() {
-        keep_clone::<BackgroundColor>();
-        keep_clone::<TextColor>();
+        each_fixture!(keep_clone);
     }
 
     fn keep_clone<C: Fixture>() {
@@ -1226,8 +1528,16 @@ pub(crate) mod tests {
             Vec::<String>::new(),
             "{name}"
         );
-        assert_eq!(shown::<C>(&app, painted), BLUE, "{name}: its own paint");
-        assert_eq!(shown::<C>(&app, raw), GREEN, "{name}: the paint given");
+        assert_eq!(
+            shown::<C>(&app, painted),
+            C::of(BLUE, 1.0),
+            "{name}: its own paint"
+        );
+        assert_eq!(
+            shown::<C>(&app, raw),
+            C::of(GREEN, 1.0),
+            "{name}: the paint given"
+        );
     }
 
     /// Taking a paint away under a fade leaves the node its paint, as a
@@ -1242,8 +1552,7 @@ pub(crate) mod tests {
     /// defect, which the ADR rejects.
     #[test]
     fn a_paint_taken_away_under_a_fade_fades_once_and_comes_back_in_full() {
-        paint_taken_away::<BackgroundColor>();
-        paint_taken_away::<TextColor>();
+        each_fixture!(paint_taken_away);
     }
 
     fn paint_taken_away<C: Fixture>() {
@@ -1263,18 +1572,26 @@ pub(crate) mod tests {
         assert!(0.0 < left && left < 1.0, "fading: {left}");
         assert_eq!(
             shown::<C>(&app, node),
-            faded(RED, left),
+            C::of(RED, left),
             "{name}: dimmed once"
         );
         assert_eq!(
             shown::<C>(&app, kept),
-            faded(GREEN, left),
+            C::of(GREEN, left),
             "{name}: the control"
         );
         app.world_mut().entity_mut(root).remove::<FadeOut>();
         app.update();
-        assert_eq!(shown::<C>(&app, node), RED, "{name}: back in full");
-        assert_eq!(shown::<C>(&app, kept), GREEN, "{name}: the control, back");
+        assert_eq!(
+            shown::<C>(&app, node),
+            C::of(RED, 1.0),
+            "{name}: back in full"
+        );
+        assert_eq!(
+            shown::<C>(&app, kept),
+            C::of(GREEN, 1.0),
+            "{name}: the control, back"
+        );
     }
 
     /// Taking a paint away marks the colour as written only if handing
@@ -1374,6 +1691,7 @@ pub(crate) mod tests {
         app.insert_resource(Overwrite {
             update: Some(GREEN),
             last: None,
+            ..default()
         });
         let found = warnings.in_a_frame(&mut app);
         assert_eq!(drawn(&app, node), RED, "undone");
@@ -1399,6 +1717,7 @@ pub(crate) mod tests {
         app.insert_resource(Overwrite {
             update: None,
             last: Some(GREEN),
+            ..default()
         });
         assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
         assert_eq!(drawn(&app, node), GREEN, "drawn for a frame");
@@ -1479,6 +1798,7 @@ pub(crate) mod tests {
         let write = Overwrite {
             update: Some(GREEN),
             last: None,
+            ..default()
         };
         let count = |app: &mut App| {
             app.insert_resource(write);
@@ -1497,19 +1817,6 @@ pub(crate) mod tests {
         app.world_mut().entity_mut(node).insert(paint(RED));
         app.update();
         assert_eq!(count(&mut app), expected, "painted again");
-    }
-
-    /// A paint is reflected, as every component of the kit's: an
-    /// inspector or a scene sees what a node is painted, not only what it
-    /// is drawn in.
-    #[test]
-    fn a_paint_is_reflected() {
-        let app = app();
-        let registry = app.world().resource::<AppTypeRegistry>().read();
-        let paint = registry
-            .get(std::any::TypeId::of::<Paint<BackgroundColor>>())
-            .expect("registered");
-        assert!(paint.data::<ReflectComponent>().is_some());
     }
 
     /// An app that lays its nodes out, with fades and focus rings.

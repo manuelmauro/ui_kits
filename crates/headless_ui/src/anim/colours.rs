@@ -506,29 +506,38 @@ impl Canvas for ImageRedrawItem<'_, '_> {
 pub(crate) struct Painted {
     background: Option<&'static mut BackgroundColor>,
     /// Whether the kit draws the background, from its paint: the fade
-    /// leaves it out (see [`crate::used`]).
+    /// leaves it out (see [`crate::used`]), and so each component the kit
+    /// draws, beside its own.
     background_owner: Owner<BackgroundColor>,
     outer: Option<&'static mut OuterColor>,
+    outer_owner: Owner<OuterColor>,
     border: Option<&'static mut BorderColor>,
+    border_owner: Owner<BorderColor>,
     outline: Option<&'static mut Outline>,
     /// Whether the kit draws the outline, from its paint or the ring, or
-    /// on an indicator with neither: the fade leaves it out too.
+    /// on an indicator with neither.
     outline_owner: Owner<Outline>,
     background_gradient: Option<&'static mut BackgroundGradient>,
+    background_gradient_owner: Owner<BackgroundGradient>,
     border_gradient: Option<&'static mut BorderGradient>,
+    border_gradient_owner: Owner<BorderGradient>,
     shadow: Option<&'static mut BoxShadow>,
+    shadow_owner: Owner<BoxShadow>,
     image: Option<ImageRedraw>,
     text: Option<&'static mut TextColor>,
-    /// Whether the kit draws the text's colour, from its paint: the fade
-    /// leaves it out.
+    /// Whether the kit draws the text's colour, from its paint or its
+    /// widget's ink.
     text_owner: Owner<TextColor>,
     /// A text's glyphs as laid out, marked to draw it again with its
     /// background (below).
     layout: Option<&'static mut TextLayoutInfo>,
     text_shadow: Option<&'static mut TextShadow>,
+    text_shadow_owner: Owner<TextShadow>,
     text_background: Option<&'static mut TextBackgroundColor>,
     strikethrough: Option<&'static mut StrikethroughColor>,
+    strikethrough_owner: Owner<StrikethroughColor>,
     underline: Option<&'static mut UnderlineColor>,
+    underline_owner: Owner<UnderlineColor>,
     cursor: Option<&'static mut TextCursorStyle>,
     inline_image: Option<&'static mut InlineImage>,
 }
@@ -552,17 +561,26 @@ impl PaintedItem<'_, '_> {
             self.background_owner.owned(),
         ));
         debug_assert_eq!(brush.component, BACKGROUND, "the background's number");
-        brush.component(self.outer.as_mut());
+        brush.component(unpainted(&mut self.outer, self.outer_owner.owned()));
         debug_assert_eq!(brush.component, OUTER, "the outer colour's number");
-        brush.component(self.border.as_mut());
+        brush.component(unpainted(&mut self.border, self.border_owner.owned()));
         brush.component(unpainted(&mut self.outline, self.outline_owner.owned()));
-        brush.component(self.background_gradient.as_mut());
-        brush.component(self.border_gradient.as_mut());
-        brush.component(self.shadow.as_mut());
+        brush.component(unpainted(
+            &mut self.background_gradient,
+            self.background_gradient_owner.owned(),
+        ));
+        brush.component(unpainted(
+            &mut self.border_gradient,
+            self.border_gradient_owner.owned(),
+        ));
+        brush.component(unpainted(&mut self.shadow, self.shadow_owner.owned()));
         brush.component(self.image.as_mut());
         brush.component(unpainted(&mut self.text, self.text_owner.owned()));
         debug_assert_eq!(brush.component, TEXT, "the text's number");
-        brush.component(self.text_shadow.as_mut());
+        brush.component(unpainted(
+            &mut self.text_shadow,
+            self.text_shadow_owner.owned(),
+        ));
         if brush.component(self.text_background.as_mut()) {
             // Bevy 0.20 draws a text again for a change to its
             // `TextColor` or its `TextLayoutInfo`, but for one to its
@@ -579,9 +597,12 @@ impl PaintedItem<'_, '_> {
             }
         }
         debug_assert_eq!(brush.component, TEXT_BACKGROUND, "its number");
-        brush.component(self.strikethrough.as_mut());
+        brush.component(unpainted(
+            &mut self.strikethrough,
+            self.strikethrough_owner.owned(),
+        ));
         debug_assert_eq!(brush.component, STRIKETHROUGH, "its number");
-        brush.component(self.underline.as_mut());
+        brush.component(unpainted(&mut self.underline, self.underline_owner.owned()));
         debug_assert_eq!(brush.component, UNDERLINE, "its number");
         brush.component(self.cursor.as_mut());
         brush.component(self.inline_image.as_mut());
