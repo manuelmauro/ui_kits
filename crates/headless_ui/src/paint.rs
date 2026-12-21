@@ -303,17 +303,20 @@ pub(crate) fn uninked(
 /// Paintable: `BackgroundColor`, `OuterColor`, `BorderColor`, `Outline`,
 /// `BackgroundGradient`, `BorderGradient`, `BoxShadow`, `TextColor`,
 /// `TextShadow`, `TextBackgroundColor`, `StrikethroughColor` and
-/// `UnderlineColor`, each a paint of the component itself; and a
-/// [`TextCursorStyle`], as [`TextCursor`], which Bevy doesn't reflect.
-/// The image tint and `InlineImage` are not yet: the fade dims them as it
-/// finds them.
+/// `UnderlineColor`, each a paint of the component itself; an
+/// [`ImageNode`]'s tint, as [`ImageTint`], the rest of the image being
+/// the game's; and a [`TextCursorStyle`], as [`TextCursor`], which Bevy
+/// doesn't reflect. `InlineImage` is not yet: the fade dims it as it finds
+/// it.
 ///
 /// It requires `C`, so a node given a paint has its colour component, and
 /// a clone that denies `C` denies the paint too, as Bevy's `deny` by
 /// default denies what requires what it denies (a clone made
 /// `without_required_by_components` copies the paint, which draws the
 /// copy). A clone that denies the paint but copies `C` copies the colour
-/// as it was drawn, dimmed or not, as a colour of the copy's own.
+/// as it was drawn, dimmed or not, as a colour of the copy's own. A tint
+/// brings no image: an image is more than its tint, and an entity isn't
+/// made a UI node by its paint.
 ///
 /// - **Write the paint, not `C`.** A write to `C` on a painted node, to
 ///   a colour of it or to anything else of it the paint draws, is
@@ -324,6 +327,10 @@ pub(crate) fn uninked(
 ///   on each node while it has its paint. A `C` the node had before its
 ///   paint came, or given along with it, is the paint's to draw over, and
 ///   nothing is said of it.
+/// - **A tint is the image's colour alone.** The image, its crop, its
+///   flip and how it is sized are the game's, written as it likes; only a
+///   write to the tint itself is undone and warned of. An image taken
+///   away is not given back: there is no image to give.
 /// - **Taking the paint away** leaves the node its paint, undimmed, as a
 ///   `C` of its own from then on: under a fade, the fade dims its colours
 ///   from there, and puts them back in full.
@@ -378,6 +385,22 @@ pub trait Paintable:
     + Typed
     + sealed::Paints
 {
+}
+
+/// The tint of an [`ImageNode`], as a node is painted in it:
+/// `Paint(ImageTint(colour))`. The kit draws it into the image's
+/// `color`, dimmed under a fade, without laying the screen out (as
+/// [`ImageRedraw`] does); the image itself, its crop, its flip and how it
+/// is sized are the game's. A paint of it brings no image.
+#[derive(Clone, Copy, Debug, PartialEq, Reflect)]
+#[reflect(Clone, Default, PartialEq, Debug)]
+pub struct ImageTint(pub Color);
+
+impl Default for ImageTint {
+    /// White, as Bevy tints an image by default: the image as it is.
+    fn default() -> Self {
+        ImageTint(Color::WHITE)
+    }
 }
 
 /// How an editable text's cursor and selection are drawn, as a node is
@@ -485,6 +508,14 @@ pub(crate) mod sealed {
                 }
             }
         )+};
+    }
+
+    /// A tint brings no image: an image is more than its tint, and an
+    /// entity is not made a UI node by its paint.
+    impl Paints for super::ImageTint {
+        type Target = ImageNode;
+
+        fn bring(_: &mut RequiredComponentsRegistrator) {}
     }
 
     /// A text cursor's paint brings Bevy's own style, which it mirrors.

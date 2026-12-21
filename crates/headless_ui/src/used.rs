@@ -35,25 +35,27 @@
 use std::marker::PhantomData;
 
 #[cfg(debug_assertions)]
-use bevy::ecs::entity::EntityHashSet;
+use bevy::ecs::entity::{EntityHashMap, EntityHashSet};
 use bevy::{
     ecs::{
         bundle::Bundle,
         change_detection::Tick,
         component::Components,
-        query::{IterQueryData, QueryData, QueryItem, ReadOnlyQueryData},
+        query::{IterQueryData, QueryData, QueryFilter, QueryItem, ReadOnlyQueryData},
         system::SystemChangeTick,
     },
     prelude::*,
     text::{StrikethroughColor, TextCursorStyle, TextLayoutInfo, UnderlineColor},
+    ui::widget::ImageNodeSize,
 };
 
 use crate::anim::{Faded, Fades};
 use crate::focus::{FocusIndicator, FocusRing, FocusWithinIndicator, Ringed};
 use crate::paint::{
-    Inked, Paint, Paintable, TextCursor,
+    ImageTint, Inked, Paint, Paintable, TextCursor,
     sealed::{Colours, Paints, dim},
 };
+use crate::redraw::{ImageRedraw, ImageRedrawItem};
 use crate::schedule::UiPhase;
 
 /// The components the kit derives, each paintable and drawn from its
@@ -129,6 +131,7 @@ macro_rules! drawn_whole {
     ($paint:ty) => {
         impl UsedValue for $paint {
             type Used = &'static mut Self;
+            type Written = Changed<Self>;
 
             fn found(used: &Mut<'_, Self>) -> Found {
                 Found::Changed(used.last_changed())
@@ -156,7 +159,7 @@ derived!(
     bare: BackgroundColor, OuterColor, BorderColor, BackgroundGradient, BorderGradient, BoxShadow,
         TextShadow, StrikethroughColor, UnderlineColor;
     covered: Outline, TextColor;
-    own: TextBackgroundColor, TextCursor
+    own: TextBackgroundColor, TextCursor, ImageTint
 );
 
 /// How a paint is drawn into its node: the used value, as the derivation
@@ -168,9 +171,14 @@ derived!(
 pub(crate) trait UsedValue: Paintable {
     /// What the derivation writes a node's used value through.
     type Used: IterQueryData + 'static;
+    /// The nodes whose used value someone else may have written since the
+    /// derivation last ran: those whose component it is drawn into, or
+    /// what Bevy draws it again by, changed.
+    type Written: QueryFilter + 'static;
 
-    /// What a write by someone else to the used value would show
-    /// ([`Found`]).
+    /// What a write by someone else to the used value would show: when it
+    /// was last marked as changed, or, of a part whose component the game
+    /// writes too, the part as it is ([`Found`]).
     fn found(used: &QueryItem<'_, '_, Self::Used>) -> Found;
 
     /// Draws `source` into `used`, each colour with `left` of its alpha,
@@ -201,6 +209,8 @@ impl UsedValue for TextBackgroundColor {
         &'static mut TextBackgroundColor,
         Option<&'static mut TextLayoutInfo>,
     );
+    // Bevy writes the layout as it lays the text out.
+    type Written = Changed<TextBackgroundColor>;
 
     fn found((background, _): &QueryItem<'_, '_, Self::Used>) -> Found {
         Found::Changed(background.last_changed())
@@ -230,6 +240,7 @@ impl UsedValue for TextBackgroundColor {
 /// which it mirrors, and marked there, which Bevy draws it again by.
 impl UsedValue for TextCursor {
     type Used = &'static mut TextCursorStyle;
+    type Written = Changed<TextCursorStyle>;
 
     fn found(style: &Mut<'_, TextCursorStyle>) -> Found {
         Found::Changed(style.last_changed())
@@ -251,6 +262,35 @@ impl UsedValue for TextCursor {
     }
 }
 
+/// An image's tint is drawn through [`ImageRedraw`], past the image's
+/// change detection, which would have Bevy measure and lay it out again,
+/// and marked on its `ImageNodeSize`, which Bevy draws it again by. The
+/// rest of the image is the game's, so a write to it is told from one to
+/// the tint by the tint ([`Found::Tint`]), and an image taken away is not
+/// given back.
+impl UsedValue for ImageTint {
+    type Used = ImageRedraw;
+    // A tint written through `ImageRedraw` marks the size alone.
+    type Written = Or<(Changed<ImageNode>, Changed<ImageNodeSize>)>;
+
+    fn found(image: &ImageRedrawItem) -> Found {
+        Found::Tint(image.color)
+    }
+
+    fn draw(image: &mut ImageRedrawItem, source: &Self, left: f32) -> bool {
+        let to = dim(source.0, left);
+        if image.color == to {
+            return false;
+        }
+        image.tint(to);
+        true
+    }
+
+    fn given(_: &Self, _: f32) -> Option<ImageNode> {
+        None
+    }
+}
+
 /// What a write by someone else to a node's used value would show, for
 /// [`Drawn::written`].
 #[derive(Clone, Copy, Debug)]
@@ -259,6 +299,11 @@ pub(crate) enum Found {
     /// write to the paint's if it is someone else's: the paint is all of
     /// it.
     Changed(Tick),
+    /// The colour of a part of a component that the game writes the rest
+    /// of (an image's tint), which is someone else's if it is not what the
+    /// kit last drew: the component's tick says only that some of it was
+    /// written, by the game or by Bevy as its texture loads.
+    Tint(#[cfg_attr(not(debug_assertions), expect(dead_code, reason = "read for warnings"))] Color),
 }
 
 /// How the kit draws a paintable component, and on which nodes: from the
@@ -473,7 +518,8 @@ enum Writer {
 /// nodes a debug build has warned of. So a `C` changed since one of them
 /// last drew, not by another, and not as the node came to be drawn by
 /// the kit, was written by someone else ([`Drawn::written`]): that is what
-/// the derivation warns of.
+/// the derivation warns of. Of a part of a component the game writes the
+/// rest of, a debug build keeps what it last drew on each node instead.
 #[derive(Resource)]
 struct Drawn<C> {
     /// The tick each [`Writer`] last drew at.
@@ -481,6 +527,10 @@ struct Drawn<C> {
     /// The nodes warned of, each until it is no longer the kit's to draw.
     #[cfg(debug_assertions)]
     warned: EntityHashSet,
+    /// The tint last drawn on each node, of a paint that is a tint
+    /// ([`Found::Tint`]), until it is no longer the kit's to draw.
+    #[cfg(debug_assertions)]
+    tints: EntityHashMap<Color>,
     of: PhantomData<fn() -> C>,
 }
 
@@ -490,6 +540,8 @@ impl<C> Default for Drawn<C> {
             stamps: [None; 2],
             #[cfg(debug_assertions)]
             warned: EntityHashSet::default(),
+            #[cfg(debug_assertions)]
+            tints: EntityHashMap::default(),
             of: PhantomData,
         }
     }
@@ -506,7 +558,7 @@ impl<C: Derived> Drawn<C> {
         self.stamps[by as usize] = Some(now);
     }
 
-    /// Whether a `C`, as `found`, on a node `owner` says the kit
+    /// Whether `entity`'s `C`, as `found`, on a node `owner` says the kit
     /// draws, was written by someone else since `by` last drew.
     ///
     /// Last changed at a tick: after that, and after the kit came to draw
@@ -514,7 +566,17 @@ impl<C: Derived> Drawn<C> {
     /// not by another of the kit's writers, at its stamp; and not brought
     /// by what makes the kit draw it. What the node had before is the
     /// kit's to draw over.
-    fn written(&self, by: Writer, found: Found, owner: &OwnerItem<C>, now: Tick) -> bool {
+    ///
+    /// A tint: other than the kit last drew it there. The image's tick
+    /// can't say, as the game writes the rest of the image; one the kit
+    /// has drawn nothing on yet is the kit's to draw over.
+    fn written(
+        &self,
+        by: Writer,
+        found: Found,
+        (entity, owner): (Entity, &OwnerItem<C>),
+        now: Tick,
+    ) -> bool {
         match found {
             Found::Changed(at) => {
                 let since = latest(now, [self.stamp(by), owner.came(now)]);
@@ -522,7 +584,33 @@ impl<C: Derived> Drawn<C> {
                     && !self.stamps.contains(&Some(at))
                     && !owner.brought(at)
             }
+            #[cfg(debug_assertions)]
+            Found::Tint(tint) => self.tints.get(&entity).is_some_and(|&last| last != tint),
+            #[cfg(not(debug_assertions))]
+            Found::Tint(_) => {
+                let _ = entity;
+                false
+            }
         }
+    }
+
+    /// Notes what the kit drew on `entity`, as `found`, if it is a tint.
+    fn saw(&mut self, entity: Entity, found: Found) {
+        #[cfg(debug_assertions)]
+        if let Found::Tint(tint) = found {
+            self.tints.insert(entity, tint);
+        }
+        #[cfg(not(debug_assertions))]
+        let _ = (entity, found);
+    }
+
+    /// Forgets the tint last drawn on `entity`, whose image went: the kit
+    /// draws over the tint of one that comes.
+    fn unsee(&mut self, entity: Entity) {
+        #[cfg(debug_assertions)]
+        self.tints.remove(&entity);
+        #[cfg(not(debug_assertions))]
+        let _ = entity;
     }
 
     /// Warns of a write by someone else to `entity`'s `C`, which the kit
@@ -532,12 +620,12 @@ impl<C: Derived> Drawn<C> {
     fn warn(&mut self, entity: Entity, owner: &OwnerItem<C>) {
         #[cfg(debug_assertions)]
         if self.warned.insert(entity) {
-            let name = ShortName::of::<C>();
+            let (name, paint) = (ShortName::of::<C::Target>(), ShortName::of::<C>());
             match C::COVERED.filter(|_| owner.covered.is_some()) {
                 Some(instead) => warn!("{entity}: its {name} was written, but {instead}"),
                 None => warn!(
                     "{entity}: its {name} was written, but the kit draws it \
-                     from its Paint<{name}>: write that instead"
+                     from its Paint<{paint}>: write that instead"
                 ),
             }
         }
@@ -545,12 +633,12 @@ impl<C: Derived> Drawn<C> {
         let _ = (entity, owner);
     }
 
-    /// Forgets `entity`, which may be warned of again.
+    /// Forgets `entity`, which may be warned of again, and what was drawn
+    /// on it.
     fn forget(&mut self, entity: Entity) {
         #[cfg(debug_assertions)]
         self.warned.remove(&entity);
-        #[cfg(not(debug_assertions))]
-        let _ = entity;
+        self.unsee(entity);
     }
 }
 
@@ -587,7 +675,7 @@ type Repainted<'w, 's, C> = ParamSet<
                 Or<(
                     With<Faded>,
                     Changed<Paint<C>>,
-                    Changed<<C as Paints>::Target>,
+                    <C as UsedValue>::Written,
                     Changed<<C as Derived>::Covered>,
                 )>,
             ),
@@ -651,8 +739,10 @@ fn derive_colours<C: Derived>(
         }
     }
     // Taken away by someone else: given back as it is drawn, before it
-    // is drawn.
+    // is drawn. A part of another isn't: the rest of it was the game's,
+    // and one that comes is drawn over.
     for entity in taken.read() {
+        drawn.unsee(entity);
         let Ok((owner, faded)) = taken_from.get(entity) else {
             continue;
         };
@@ -685,14 +775,16 @@ fn draw<C: Derived>(
     let left = if faded { fades.left(entity) } else { None };
     // What someone else's write would show is read before the draw,
     // which moves it.
+    #[cfg(debug_assertions)]
     let found = C::found(&used);
     let changed = C::draw(&mut used, source, left.unwrap_or(1.0));
     #[cfg(debug_assertions)]
-    if changed && drawn.written(Writer::Colours, found, &owner, now) {
+    if changed && drawn.written(Writer::Colours, found, (entity, &owner), now) {
         drawn.warn(entity, &owner);
     }
+    drawn.saw(entity, C::found(&used));
     #[cfg(not(debug_assertions))]
-    let _ = (found, changed, now, drawn);
+    let _ = (changed, now);
 }
 
 /// Leaves a node whose paint is taken away its paint, undimmed, as its
@@ -884,7 +976,7 @@ impl Lay<'_> {
         let written = outline
             .as_ref()
             .map(|o| Found::Changed(o.last_changed()))
-            .is_some_and(|found| drawn.written(Writer::Layout, found, &owner, self.now));
+            .is_some_and(|found| drawn.written(Writer::Layout, found, (entity, &owner), self.now));
         match (geometry, outline) {
             (Some((width, offset)), Some(mut outline)) => {
                 if (outline.width, outline.offset) == (width, offset) {
@@ -1187,6 +1279,60 @@ pub(crate) mod tests {
 
         fn of(colour: Color, left: f32) -> Self {
             TextBackgroundColor(faded(colour, left))
+        }
+
+        fn reshaped(_: Color, _: f32) -> Option<Self> {
+            None
+        }
+    }
+
+    /// An image of the game's, cropped and flipped, which a paint of its
+    /// tint must leave so.
+    fn image(tint: Color) -> ImageNode {
+        ImageNode {
+            color: tint,
+            rect: Some(Rect::new(1.0, 2.0, 30.0, 20.0)),
+            flip_x: true,
+            ..default()
+        }
+    }
+
+    /// A tint, drawn into an image's colour, marked on its size, and
+    /// neither bringing nor giving back an image.
+    impl Fixture for ImageTint {
+        type Node = Node;
+        const REQUIRED: bool = false;
+        const WHOLE: bool = false;
+
+        fn node() -> impl Bundle {
+            image(Color::WHITE)
+        }
+
+        fn raw(value: Self) -> impl Bundle {
+            image(value.0)
+        }
+
+        fn shown(entity: EntityRef) -> Self {
+            let image = entity.get::<ImageNode>().unwrap();
+            assert_eq!(
+                image.rect,
+                Some(Rect::new(1.0, 2.0, 30.0, 20.0)),
+                "its crop"
+            );
+            assert!(image.flip_x, "its flip");
+            ImageTint(image.color)
+        }
+
+        fn write(target: &mut ImageNode, value: Self) {
+            target.color = value.0;
+        }
+
+        fn redrawn_at(entity: EntityRef) -> Tick {
+            entity.get_ref::<ImageNodeSize>().unwrap().last_changed()
+        }
+
+        fn of(colour: Color, left: f32) -> Self {
+            ImageTint(faded(colour, left))
         }
 
         fn reshaped(_: Color, _: f32) -> Option<Self> {
@@ -2859,6 +3005,129 @@ pub(crate) mod tests {
         assert_eq!(glyphs(&app, text), GREEN, "back");
         assert_eq!(glyphs(&app, span), BLUE, "back");
         assert_eq!(glyphs(&app, raw), RED, "the raw span, back");
+    }
+
+    /// A painted image's tint is drawn without marking the image as
+    /// changed, which would lay it out again, and marked on its size,
+    /// which Bevy draws it again by: dimmed once under a fade, and back in
+    /// full after. The rest of the image is the game's: its crop, written
+    /// in place in every frame of the fade, stands, and is warned of
+    /// nowhere, while a write to its tint is undone in its frame and
+    /// warned of once. A raw image beside it fades as before.
+    ///
+    /// Wrong answers: the tint drawn as a write to the `ImageNode` (ruled
+    /// out by its tick moving only with the game's writes); the fade
+    /// dimming it too (ruled out by exactly the root's share); a write to
+    /// the image taken for one to its tint, as its tick would say, so the
+    /// game's crop under a fade, whose tint the kit draws anew each frame,
+    /// is warned of (ruled out by no warning over the fade); and the tint
+    /// written by the game, which the image's tick says no more of than
+    /// the crop does, left unwarned (ruled out by the one warning).
+    #[test]
+    fn a_painted_tint_is_drawn_without_laying_its_image_out() {
+        let mut app = app();
+        let warnings = Warnings::listen(&mut app);
+        let root = root(&mut app);
+        let painted = app
+            .world_mut()
+            .spawn((image(Color::WHITE), Paint(ImageTint(RED)), ChildOf(root)))
+            .id();
+        let raw = app.world_mut().spawn((image(BLUE), ChildOf(root))).id();
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        let ticks = |app: &App| {
+            let image = app.world().entity(painted);
+            [
+                image.get_ref::<ImageNode>().unwrap().last_changed(),
+                image.get_ref::<ImageNodeSize>().unwrap().last_changed(),
+            ]
+        };
+        let tint = |app: &App, e: Entity| app.world().get::<ImageNode>(e).unwrap().color;
+        assert_eq!(tint(&app, painted), RED, "drawn");
+        let [laid, _] = ticks(&app);
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(1.0, AfterFade::Stay));
+        let mut warned = Vec::new();
+        for frame in 0..4 {
+            let [_, size] = ticks(&app);
+            warned.extend(warnings.in_a_frame(&mut app));
+            let [now, redrawn] = ticks(&app);
+            assert_eq!(now, laid, "not laid out, frame {frame}");
+            assert_ne!(redrawn, size, "drawn again, frame {frame}");
+        }
+        let left = drawn(&app, root).alpha();
+        assert!(0.0 < left && left < 1.0, "fading: {left}");
+        assert_eq!(tint(&app, painted), faded(RED, left), "dimmed once");
+        assert_eq!(tint(&app, raw), faded(BLUE, left), "the raw one");
+        // The game's crop, in place, in every frame of the fade.
+        let crop = Rect::new(0.0, 0.0, 8.0, 8.0);
+        for _ in 0..3 {
+            app.world_mut().get_mut::<ImageNode>(painted).unwrap().rect = Some(crop);
+            warned.extend(warnings.in_a_frame(&mut app));
+        }
+        assert_eq!(warned, Vec::<String>::new(), "no write over the tint");
+        let left = drawn(&app, root).alpha();
+        assert_eq!(tint(&app, painted), faded(RED, left), "dimmed still");
+        let shown = app.world().get::<ImageNode>(painted).unwrap();
+        assert_eq!(shown.rect, Some(crop), "the game's crop");
+        // The game's tint, twice.
+        for _ in 0..2 {
+            app.world_mut().get_mut::<ImageNode>(painted).unwrap().color = GREEN;
+            warned.extend(warnings.in_a_frame(&mut app));
+            let left = drawn(&app, root).alpha();
+            assert_eq!(tint(&app, painted), faded(RED, left), "undone");
+        }
+        #[cfg(debug_assertions)]
+        {
+            assert_eq!(warned.len(), 1, "{warned:?}");
+            assert!(warned[0].contains(&format!("{painted}")), "{warned:?}");
+            assert!(warned[0].contains("Paint<ImageTint>"), "{warned:?}");
+        }
+        #[cfg(not(debug_assertions))]
+        assert_eq!(warned, Vec::<String>::new());
+        app.world_mut().entity_mut(root).remove::<FadeOut>();
+        app.update();
+        assert_eq!(tint(&app, painted), RED, "back in full");
+        assert_eq!(tint(&app, raw), BLUE, "the raw one, back");
+    }
+
+    /// A tint written through [`ImageRedraw`] on a painted image, which
+    /// moves no tick of the image's, is undone in its frame all the same,
+    /// off a fade, and a debug build warns of it: `ImageRedraw` is the
+    /// game's to use too.
+    ///
+    /// Wrong answer: the derivation going over a painted image only for a
+    /// change to its `ImageNode`, so a tint `ImageRedraw` wrote stands
+    /// until the paint or a fade next draws it (ruled out by the paint's
+    /// red in the frame of the write).
+    #[test]
+    fn a_tint_written_through_image_redraw_over_a_paint_is_undone_in_its_frame() {
+        let mut app = app();
+        let warnings = Warnings::listen(&mut app);
+        let painted = app
+            .world_mut()
+            .spawn((image(Color::WHITE), Paint(ImageTint(RED))))
+            .id();
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        app.add_systems(
+            Update,
+            move |mut images: Query<ImageRedraw>, mut once: Local<bool>| {
+                if !*once {
+                    *once = true;
+                    images.get_mut(painted).unwrap().tint(GREEN);
+                }
+            },
+        );
+        let warned = warnings.in_a_frame(&mut app);
+        assert_eq!(
+            app.world().get::<ImageNode>(painted).unwrap().color,
+            RED,
+            "undone"
+        );
+        #[cfg(debug_assertions)]
+        assert_eq!(warned.len(), 1, "{warned:?}");
+        #[cfg(not(debug_assertions))]
+        assert_eq!(warned, Vec::<String>::new());
     }
 
     /// A text's painted background is drawn again, by a mark on the text's

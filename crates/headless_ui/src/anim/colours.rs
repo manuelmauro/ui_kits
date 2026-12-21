@@ -15,7 +15,7 @@ use bevy::{
 use crate::{
     hold::{Gone, Kind, Record, Thing},
     paint::{
-        TextCursor,
+        ImageTint, TextCursor,
         sealed::{Colours, dim},
     },
     redraw::{ImageRedraw, ImageRedrawItem},
@@ -527,6 +527,8 @@ pub(crate) struct Painted {
     shadow: Option<&'static mut BoxShadow>,
     shadow_owner: Owner<BoxShadow>,
     image: Option<ImageRedraw>,
+    /// Whether the kit draws the image's tint, from its paint.
+    image_owner: Owner<ImageTint>,
     text: Option<&'static mut TextColor>,
     /// Whether the kit draws the text's colour, from its paint or its
     /// widget's ink.
@@ -565,6 +567,20 @@ fn unpainted<'a, 'w, C: Derived>(
     }
 }
 
+/// An image, unless `owner` says the kit draws its tint, which the fade
+/// leaves out, as [`unpainted`] does a component.
+#[inline(always)]
+fn untinted<'a, 'w, 's>(
+    image: &'a mut Option<ImageRedrawItem<'w, 's>>,
+    owner: &OwnerItem<'_, '_, ImageTint>,
+) -> Option<&'a mut ImageRedrawItem<'w, 's>> {
+    let kit_draws = owner.owned();
+    match image {
+        Some(image) if !kit_draws => Some(image),
+        _ => None,
+    }
+}
+
 impl PaintedItem<'_, '_> {
     /// Goes over each component, always in this order, which numbers them.
     #[inline(always)]
@@ -584,7 +600,7 @@ impl PaintedItem<'_, '_> {
             &self.border_gradient_owner,
         ));
         brush.component(unpainted(&mut self.shadow, &self.shadow_owner));
-        brush.component(self.image.as_mut());
+        brush.component(untinted(&mut self.image, &self.image_owner));
         brush.component(unpainted(&mut self.text, &self.text_owner));
         debug_assert_eq!(brush.component, TEXT, "the text's number");
         brush.component(unpainted(&mut self.text_shadow, &self.text_shadow_owner));
