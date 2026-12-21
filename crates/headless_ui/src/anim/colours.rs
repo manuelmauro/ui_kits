@@ -16,7 +16,7 @@ use crate::{
     hold::{Gone, Kind, Record, Thing},
     paint::sealed::{Colours, dim},
     redraw::{ImageRedraw, ImageRedrawItem},
-    used::Owner,
+    used::{Derived, Owner, OwnerItem},
 };
 
 /// Each colour a node under a fade draws, as it would be without the fade,
@@ -500,14 +500,14 @@ impl Canvas for ImageRedrawItem<'_, '_> {
 
 /// Every component whose colours Bevy's UI draws. A component listed here,
 /// and painted in [`PaintedItem::paint`], with its [`Colours`], is faded,
-/// and put back, like every other.
+/// and put back, like every other. Each `_owner` says whether the kit
+/// draws the component beside it (see [`crate::used`]): the fade leaves
+/// those out.
 #[derive(QueryData)]
 #[query_data(mutable)]
 pub(crate) struct Painted {
     background: Option<&'static mut BackgroundColor>,
-    /// Whether the kit draws the background, from its paint: the fade
-    /// leaves it out (see [`crate::used`]), and so each component the kit
-    /// draws, beside its own.
+    /// Whether the kit draws the background, from its paint.
     background_owner: Owner<BackgroundColor>,
     outer: Option<&'static mut OuterColor>,
     outer_owner: Owner<OuterColor>,
@@ -542,45 +542,39 @@ pub(crate) struct Painted {
     inline_image: Option<&'static mut InlineImage>,
 }
 
-/// `component`, unless the kit draws it from its paint, which the fade
-/// leaves out: it takes its number all the same.
+/// `component`, unless `owner`, of the same component, says the kit
+/// draws it, which the fade leaves out: it takes its number all the same.
 #[inline(always)]
-fn unpainted<'a, 'w, T>(
-    component: &'a mut Option<Mut<'w, T>>,
-    kit_draws: bool,
-) -> Option<&'a mut Mut<'w, T>> {
-    component.as_mut().filter(|_| !kit_draws)
+fn unpainted<'a, 'w, C: Derived>(
+    component: &'a mut Option<Mut<'w, C>>,
+    owner: &OwnerItem<'_, '_, C>,
+) -> Option<&'a mut Mut<'w, C>> {
+    component.as_mut().filter(|_| !owner.owned())
 }
 
 impl PaintedItem<'_, '_> {
     /// Goes over each component, always in this order, which numbers them.
     #[inline(always)]
     fn paint(&mut self, brush: &mut Brush) {
-        brush.component(unpainted(
-            &mut self.background,
-            self.background_owner.owned(),
-        ));
+        brush.component(unpainted(&mut self.background, &self.background_owner));
         debug_assert_eq!(brush.component, BACKGROUND, "the background's number");
-        brush.component(unpainted(&mut self.outer, self.outer_owner.owned()));
+        brush.component(unpainted(&mut self.outer, &self.outer_owner));
         debug_assert_eq!(brush.component, OUTER, "the outer colour's number");
-        brush.component(unpainted(&mut self.border, self.border_owner.owned()));
-        brush.component(unpainted(&mut self.outline, self.outline_owner.owned()));
+        brush.component(unpainted(&mut self.border, &self.border_owner));
+        brush.component(unpainted(&mut self.outline, &self.outline_owner));
         brush.component(unpainted(
             &mut self.background_gradient,
-            self.background_gradient_owner.owned(),
+            &self.background_gradient_owner,
         ));
         brush.component(unpainted(
             &mut self.border_gradient,
-            self.border_gradient_owner.owned(),
+            &self.border_gradient_owner,
         ));
-        brush.component(unpainted(&mut self.shadow, self.shadow_owner.owned()));
+        brush.component(unpainted(&mut self.shadow, &self.shadow_owner));
         brush.component(self.image.as_mut());
-        brush.component(unpainted(&mut self.text, self.text_owner.owned()));
+        brush.component(unpainted(&mut self.text, &self.text_owner));
         debug_assert_eq!(brush.component, TEXT, "the text's number");
-        brush.component(unpainted(
-            &mut self.text_shadow,
-            self.text_shadow_owner.owned(),
-        ));
+        brush.component(unpainted(&mut self.text_shadow, &self.text_shadow_owner));
         if brush.component(self.text_background.as_mut()) {
             // Bevy 0.20 draws a text again for a change to its
             // `TextColor` or its `TextLayoutInfo`, but for one to its
@@ -599,10 +593,10 @@ impl PaintedItem<'_, '_> {
         debug_assert_eq!(brush.component, TEXT_BACKGROUND, "its number");
         brush.component(unpainted(
             &mut self.strikethrough,
-            self.strikethrough_owner.owned(),
+            &self.strikethrough_owner,
         ));
         debug_assert_eq!(brush.component, STRIKETHROUGH, "its number");
-        brush.component(unpainted(&mut self.underline, self.underline_owner.owned()));
+        brush.component(unpainted(&mut self.underline, &self.underline_owner));
         debug_assert_eq!(brush.component, UNDERLINE, "its number");
         brush.component(self.cursor.as_mut());
         brush.component(self.inline_image.as_mut());
