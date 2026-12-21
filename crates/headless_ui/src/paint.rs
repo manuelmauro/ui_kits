@@ -306,8 +306,8 @@ pub(crate) fn uninked(
 /// `UnderlineColor`, each a paint of the component itself; an
 /// [`ImageNode`]'s tint, as [`ImageTint`], the rest of the image being
 /// the game's; and a [`TextCursorStyle`], as [`TextCursor`], which Bevy
-/// doesn't reflect. `InlineImage` is not yet: the fade dims it as it finds
-/// it.
+/// doesn't reflect; and an [`InlineImage`]'s tint, as
+/// [`InlineImageTint`].
 ///
 /// It requires `C`, so a node given a paint has its colour component, and
 /// a clone that denies `C` denies the paint too, as Bevy's `deny` by
@@ -400,6 +400,22 @@ impl Default for ImageTint {
     /// White, as Bevy tints an image by default: the image as it is.
     fn default() -> Self {
         ImageTint(Color::WHITE)
+    }
+}
+
+/// The tint of an [`InlineImage`], as a node is painted in it:
+/// `Paint(InlineImageTint(colour))`. The kit draws it into the image's
+/// `color`, dimmed under a fade; the image, its size and its flip are the
+/// game's, which Bevy reads before layout, so a size written there is laid
+/// out in its frame. A paint of it brings no image.
+#[derive(Clone, Copy, Debug, PartialEq, Reflect)]
+#[reflect(Clone, Default, PartialEq, Debug)]
+pub struct InlineImageTint(pub Color);
+
+impl Default for InlineImageTint {
+    /// White, as Bevy tints an inline image by default.
+    fn default() -> Self {
+        InlineImageTint(Color::WHITE)
     }
 }
 
@@ -514,6 +530,13 @@ pub(crate) mod sealed {
     /// entity is not made a UI node by its paint.
     impl Paints for super::ImageTint {
         type Target = ImageNode;
+
+        fn bring(_: &mut RequiredComponentsRegistrator) {}
+    }
+
+    /// Nor does an inline image's.
+    impl Paints for super::InlineImageTint {
+        type Target = InlineImage;
 
         fn bring(_: &mut RequiredComponentsRegistrator) {}
     }

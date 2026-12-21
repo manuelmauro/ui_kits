@@ -52,7 +52,7 @@ use bevy::{
 use crate::anim::{Faded, Fades};
 use crate::focus::{FocusIndicator, FocusRing, FocusWithinIndicator, Ringed};
 use crate::paint::{
-    ImageTint, Inked, Paint, Paintable, TextCursor,
+    ImageTint, Inked, InlineImageTint, Paint, Paintable, TextCursor,
     sealed::{Colours, Paints, dim},
 };
 use crate::redraw::{ImageRedraw, ImageRedrawItem};
@@ -159,7 +159,7 @@ derived!(
     bare: BackgroundColor, OuterColor, BorderColor, BackgroundGradient, BorderGradient, BoxShadow,
         TextShadow, StrikethroughColor, UnderlineColor;
     covered: Outline, TextColor;
-    own: TextBackgroundColor, TextCursor, ImageTint
+    own: TextBackgroundColor, TextCursor, ImageTint, InlineImageTint
 );
 
 /// How a paint is drawn into its node: the used value, as the derivation
@@ -287,6 +287,36 @@ impl UsedValue for ImageTint {
     }
 
     fn given(_: &Self, _: f32) -> Option<ImageNode> {
+        None
+    }
+}
+
+/// An inline image's tint is drawn into its colour, and marked on it,
+/// which Bevy draws an inline image again by: the mark has Bevy measure it
+/// again before the next layout, which finds the size it had. Its image,
+/// size and flip are the game's, which Bevy reads before layout
+/// (`update_inline_image_boxes`, in `UiSystems::Content`), so the paint is
+/// the tint alone: drawn in `FinalPaint`, a size of the paint's would be
+/// laid out a frame late. A write to it is told by the tint, as an
+/// image's is ([`Found::Tint`]), and one taken away is not given back.
+impl UsedValue for InlineImageTint {
+    type Used = &'static mut InlineImage;
+    type Written = Changed<InlineImage>;
+
+    fn found(image: &Mut<'_, InlineImage>) -> Found {
+        Found::Tint(image.color)
+    }
+
+    fn draw(image: &mut Mut<'_, InlineImage>, source: &Self, left: f32) -> bool {
+        let to = dim(source.0, left);
+        if image.color == to {
+            return false;
+        }
+        image.color = to;
+        true
+    }
+
+    fn given(_: &Self, _: f32) -> Option<InlineImage> {
         None
     }
 }
@@ -1333,6 +1363,57 @@ pub(crate) mod tests {
 
         fn of(colour: Color, left: f32) -> Self {
             ImageTint(faded(colour, left))
+        }
+
+        fn reshaped(_: Color, _: f32) -> Option<Self> {
+            None
+        }
+    }
+
+    /// An inline image of the game's, sized and flipped, which a paint of
+    /// its tint must leave so.
+    fn inline(tint: Color) -> InlineImage {
+        InlineImage {
+            color: tint,
+            width: Some(12.0),
+            height: Some(7.0),
+            flip_y: true,
+            ..default()
+        }
+    }
+
+    /// An inline image's tint, drawn into its colour, and neither bringing
+    /// nor giving back an image.
+    impl Fixture for InlineImageTint {
+        type Node = bevy::text::InlineBox;
+        const REQUIRED: bool = false;
+        const WHOLE: bool = false;
+
+        fn node() -> impl Bundle {
+            inline(Color::WHITE)
+        }
+
+        fn raw(value: Self) -> impl Bundle {
+            inline(value.0)
+        }
+
+        fn shown(entity: EntityRef) -> Self {
+            let image = entity.get::<InlineImage>().unwrap();
+            assert_eq!((image.width, image.height), (Some(12.0), Some(7.0)));
+            assert!(image.flip_y, "its flip");
+            InlineImageTint(image.color)
+        }
+
+        fn write(target: &mut InlineImage, value: Self) {
+            target.color = value.0;
+        }
+
+        fn redrawn_at(entity: EntityRef) -> Tick {
+            entity.get_ref::<InlineImage>().unwrap().last_changed()
+        }
+
+        fn of(colour: Color, left: f32) -> Self {
+            InlineImageTint(faded(colour, left))
         }
 
         fn reshaped(_: Color, _: f32) -> Option<Self> {
@@ -3089,6 +3170,68 @@ pub(crate) mod tests {
         app.update();
         assert_eq!(tint(&app, painted), RED, "back in full");
         assert_eq!(tint(&app, raw), BLUE, "the raw one, back");
+    }
+
+    /// A painted inline image's size, written by the game in place, is
+    /// laid out in its frame, as Bevy reads it before layout, while the
+    /// kit draws its tint, dimmed once under a fade, and warns of nothing.
+    ///
+    /// Wrong answers: the image painted whole, its size drawn with its
+    /// tint in `FinalPaint`, after layout read it, which would lay a new
+    /// size out a frame late, or undo the game's (ruled out by the box at
+    /// the new size in the frame of the write, and kept); and a write to
+    /// the image taken for one to its tint, as its tick would say, so the
+    /// game's size under a fade is warned of (ruled out by no warning).
+    #[test]
+    fn an_inline_images_size_beside_a_painted_tint_is_laid_out_in_its_frame() {
+        let mut app = ui_testkit::layout_app(400, 400, AnimPlugin);
+        let warnings = Warnings::listen(&mut app);
+        let texture = app
+            .world_mut()
+            .resource_mut::<Assets<Image>>()
+            .add(Image::default());
+        let root = app
+            .world_mut()
+            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .id();
+        let text = app.world_mut().spawn((Text::new("x"), ChildOf(root))).id();
+        let image = app
+            .world_mut()
+            .spawn((
+                InlineImage {
+                    image: texture,
+                    ..inline(Color::WHITE)
+                },
+                Paint(InlineImageTint(RED)),
+                ChildOf(text),
+            ))
+            .id();
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        let size = |app: &App| {
+            app.world()
+                .get::<bevy::text::InlineBox>(image)
+                .unwrap()
+                .size
+        };
+        let tint = |app: &App| app.world().get::<InlineImage>(image).unwrap().color;
+        assert_eq!(size(&app), Vec2::new(12.0, 7.0), "laid out");
+        assert_eq!(tint(&app), RED, "drawn");
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(1.0, AfterFade::Stay));
+        ui_testkit::frames(&mut app, 3);
+        let mut warned = Vec::new();
+        for width in [20.0, 26.0] {
+            app.world_mut().get_mut::<InlineImage>(image).unwrap().width = Some(width);
+            warned.extend(warnings.in_a_frame(&mut app));
+            assert_eq!(size(&app), Vec2::new(width, 7.0), "laid out in its frame");
+            let left = drawn(&app, root).alpha();
+            assert!(0.0 < left && left < 1.0, "fading: {left}");
+            assert_eq!(tint(&app), faded(RED, left), "dimmed once");
+        }
+        assert_eq!(warned, Vec::<String>::new());
+        let shown = app.world().get::<InlineImage>(image).unwrap();
+        assert_eq!(shown.width, Some(26.0), "the game's");
     }
 
     /// A tint written through [`ImageRedraw`] on a painted image, which
