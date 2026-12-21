@@ -3358,6 +3358,67 @@ pub(crate) mod tests {
         assert_eq!(tint(&app), BLUE, "the paint's");
     }
 
+    /// A text cursor's paint is drawn into Bevy's `TextCursorStyle` field
+    /// for field, each colour where Bevy reads it: the generic tests read
+    /// what is drawn back through the same mirror, which would undo a
+    /// swap. Its default is Bevy's, and a style read into a paint keeps
+    /// each field in its place too.
+    ///
+    /// Wrong answers: two colours swapped in the mirror's conversions,
+    /// both ways, so the round trip hides it and Bevy draws the selection
+    /// in the unfocused one's colour (ruled out by each field of the style
+    /// itself, all unlike); and a default of the kit's own (ruled out by
+    /// Bevy's, field for field).
+    #[test]
+    fn a_text_cursors_paint_is_drawn_into_bevys_style_field_for_field() {
+        let mut app = app();
+        let paint = TextCursor {
+            color: RED,
+            selection_color: GREEN,
+            unfocused_selection_color: BLUE,
+            selected_text_color: Some(Color::BLACK),
+            selection_radius: 0.25,
+        };
+        let node = app.world_mut().spawn((Node::default(), Paint(paint))).id();
+        app.update();
+        let fields = |s: &TextCursorStyle| {
+            (
+                s.color,
+                s.selection_color,
+                s.unfocused_selection_color,
+                s.selected_text_color,
+                s.selection_radius,
+            )
+        };
+        let style = app.world().get::<TextCursorStyle>(node).unwrap();
+        let painted = (RED, GREEN, BLUE, Some(Color::BLACK), 0.25);
+        assert_eq!(fields(style), painted, "drawn");
+        let read = TextCursor::from(*style);
+        assert_eq!(
+            (
+                read.color,
+                read.selection_color,
+                read.unfocused_selection_color,
+                read.selected_text_color,
+                read.selection_radius,
+            ),
+            painted,
+            "read back"
+        );
+        let ours = TextCursor::default();
+        assert_eq!(
+            (
+                ours.color,
+                ours.selection_color,
+                ours.unfocused_selection_color,
+                ours.selected_text_color,
+                ours.selection_radius,
+            ),
+            fields(&TextCursorStyle::default()),
+            "Bevy's default"
+        );
+    }
+
     /// A text's painted background is drawn again, by a mark on the text's
     /// layout, in each frame a fade dims it, and as the fade goes: its
     /// glyphs, clear and raw, are left as they are, unmarked, and nothing
