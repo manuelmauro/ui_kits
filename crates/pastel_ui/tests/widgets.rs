@@ -687,11 +687,16 @@ fn sheet(app: &App, widget: Entity, painted: bool) -> [Color; 4] {
 /// on, dimmed once by the fade's share, and in full once the fade is
 /// taken away.
 ///
-/// Wrong answers: a skin that writes the colour components themselves, a
-/// raw colour the fade dims only while it tracks raw colours, and a
-/// pattern's ink written through `ImageRedraw` (ruled out by the paints,
-/// each drawn); and a paint dimmed twice, or not at all (ruled out by the
-/// fade's share exactly).
+/// The look eased to differs from the first in all four, so each paint
+/// moves on in each frame.
+///
+/// Wrong answers: a skin that writes any one of the colour components
+/// itself, a raw colour the fade dims only while it tracks raw colours,
+/// or a pattern's ink written through `ImageRedraw`, its paint left as it
+/// was and drawn over the write (ruled out by each paint moving on in
+/// every frame, apart: the others moving would hide one that stands);
+/// and a paint dimmed twice, or not at all (ruled out by the fade's share
+/// exactly).
 #[test]
 fn a_skin_paints_its_sheet_and_its_ink_and_the_kit_draws_them() {
     let mut app = app();
@@ -705,12 +710,21 @@ fn a_skin_paints_its_sheet_and_its_ink_and_the_kit_draws_them() {
     app.world_mut()
         .entity_mut(faded)
         .insert(FadeOut::new(1.0, AfterFade::Stay));
-    *app.world_mut().get_mut::<Skin>(widget).unwrap() = skin::BUTTON;
+    // Its fill, frame, shadow and ink each differ from the forward look's.
+    *app.world_mut().get_mut::<Skin>(widget).unwrap() = Skin {
+        idle: skin::DISABLED,
+        ..skin::BUTTON_FORWARD
+    };
     for _ in 0..3 {
         let before = sheet(&app, widget, true);
         app.update();
         let painted = sheet(&app, widget, true);
-        assert_ne!(painted, before, "easing");
+        for (part, (now, was)) in ["fill", "frame", "shadow", "ink"]
+            .iter()
+            .zip(painted.iter().zip(before))
+        {
+            assert_ne!(*now, was, "{part} easing");
+        }
         let left = app.world().get::<BackgroundColor>(faded).unwrap().0.alpha();
         assert!(0.0 < left && left < 1.0, "fading: {left}");
         let once = painted.map(|c| c.with_alpha(c.alpha() * left));
