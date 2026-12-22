@@ -7,12 +7,14 @@
 use bevy::{
     input::touch::TouchPhase,
     prelude::*,
-    text::{StrikethroughColor, UnderlineColor},
+    text::{StrikethroughColor, TextCursorStyle, UnderlineColor},
+    ui::widget::InlineImage,
 };
 use headless_ui::{
+    focus::{FocusIndicator, FocusWithinIndicator},
     headless::Dropdown,
     overscroll::EdgeGlow,
-    paint::{ImageTint, Inked, Paint},
+    paint::{ImageTint, Inked, InlineImageTint, Paint, TextCursor},
     scroll::Scroll,
 };
 use neon_ui::{
@@ -43,18 +45,19 @@ fn pastel() -> App {
     app
 }
 
-/// Every entity that has `C` other than as Bevy brings it (its default),
-/// and neither a paint of it nor what the kit covers it with, if
-/// `covered` says.
-fn raw<C: Component + Default + PartialEq>(
+/// Every entity whose `C` is coloured, as `coloured` says, and that has
+/// neither a paint of it nor what the kit draws it by instead, as
+/// `painted` says.
+fn raw<C: Component>(
     app: &mut App,
+    coloured: impl Fn(&C) -> bool,
     painted: impl Fn(EntityRef) -> bool,
 ) -> Vec<Entity> {
     let world = app.world_mut();
     let mut nodes = world.query::<(Entity, &C)>();
     let found: Vec<Entity> = nodes
         .iter(world)
-        .filter(|(_, c)| **c != C::default())
+        .filter(|(_, c)| coloured(c))
         .map(|(e, _)| e)
         .collect();
     found
@@ -63,16 +66,50 @@ fn raw<C: Component + Default + PartialEq>(
         .collect()
 }
 
-/// The colour components a kit's node is drawn in that are drawn raw,
-/// by name: the kit draws none of them from a paint.
-fn drawn_raw(app: &mut App) -> Vec<(&'static str, Entity)> {
-    fn has<T: Component>(e: EntityRef) -> bool {
-        e.contains::<T>()
+/// Whether `c` is other than as Bevy brings it, its default.
+fn not_default<C: Default + PartialEq>(c: &C) -> bool {
+    *c != C::default()
+}
+
+fn has<T: Component>(e: EntityRef) -> bool {
+    e.contains::<T>()
+}
+
+/// `entity`, and what it is: its name, or the components on it that are
+/// not Bevy's (a kit's markers).
+fn named(app: &App, entity: Entity) -> String {
+    let world = app.world();
+    if let Some(name) = world.get::<Name>(entity) {
+        return format!("{entity} {name}");
     }
+    let kits: Vec<String> = world
+        .entity(entity)
+        .archetype()
+        .components()
+        .iter()
+        .filter_map(|&id| world.components().get_name(id))
+        .filter(|name| !name.to_string().starts_with("bevy"))
+        .map(|name| name.shortname().to_string())
+        .collect();
+    format!("{entity} {kits:?}")
+}
+
+/// The colour components a kit's node is drawn in that are drawn raw, by
+/// name and node: the kit draws none of them from a paint. Each that the
+/// kit derives (`used::derived!`), by what it is drawn into: an image's
+/// tint as its `ImageNode`, an inline image's as its `InlineImage`, a
+/// cursor's as its `TextCursorStyle`.
+///
+/// A colour is seen only if it is not as Bevy brings it (each
+/// component's default, white for a text and an image's tint, which a
+/// node's requirements give it), so a raw colour that is its default,
+/// such as a white text, goes unseen here; written over a paint, it is
+/// warned of all the same.
+fn drawn_raw(app: &mut App) -> Vec<(&'static str, String)> {
     let mut found = Vec::new();
     macro_rules! bare {
         ($($c:ty),+) => {$(
-            for e in raw::<$c>(app, has::<Paint<$c>>) {
+            for e in raw::<$c>(app, not_default, has::<Paint<$c>>) {
                 found.push((stringify!($c), e));
             }
         )+};
@@ -88,31 +125,39 @@ fn drawn_raw(app: &mut App) -> Vec<(&'static str, Entity)> {
         StrikethroughColor,
         UnderlineColor
     );
-    for e in raw::<BorderColor>(app, |e| {
+    for e in raw::<BorderColor>(app, not_default, |e| {
         has::<Paint<BorderColor>>(e) || has::<Inked<BorderColor>>(e)
     }) {
         found.push(("BorderColor", e));
     }
-    for e in raw::<TextColor>(app, |e| {
+    for e in raw::<TextColor>(app, not_default, |e| {
         has::<Paint<TextColor>>(e) || has::<Inked<TextColor>>(e)
     }) {
         found.push(("TextColor", e));
     }
-    // An image's tint, which is white as Bevy brings it.
-    let world = app.world_mut();
-    let mut images = world.query::<(Entity, &ImageNode)>();
-    let tinted: Vec<Entity> = images
-        .iter(world)
-        .filter(|(_, image)| image.color != Color::WHITE)
-        .map(|(e, _)| e)
-        .collect();
-    for e in tinted {
-        let e = app.world().entity(e);
-        if !has::<Paint<ImageTint>>(e) && !has::<Inked<ImageTint>>(e) {
-            found.push(("ImageNode", e.id()));
-        }
+    // An indicator's outline is the kit's, drawn from the ring.
+    for e in raw::<Outline>(app, not_default, |e| {
+        has::<Paint<Outline>>(e) || has::<FocusIndicator>(e) || has::<FocusWithinIndicator>(e)
+    }) {
+        found.push(("Outline", e));
+    }
+    for e in raw::<TextCursorStyle>(app, not_default, has::<Paint<TextCursor>>) {
+        found.push(("TextCursorStyle", e));
+    }
+    let tinted = |image: &ImageNode| image.color != Color::WHITE;
+    for e in raw::<ImageNode>(app, tinted, |e| {
+        has::<Paint<ImageTint>>(e) || has::<Inked<ImageTint>>(e)
+    }) {
+        found.push(("ImageNode", e));
+    }
+    let tinted = |image: &InlineImage| image.color != Color::WHITE;
+    for e in raw::<InlineImage>(app, tinted, has::<Paint<InlineImageTint>>) {
+        found.push(("InlineImage", e));
     }
     found
+        .into_iter()
+        .map(|(component, e)| (component, named(app, e)))
+        .collect()
 }
 
 /// Pulls the gallery past its top and lets go, its edge still lit, and
