@@ -13,9 +13,13 @@
 //! game gives text of its own inside a widget [`OwnTextColor`] and a
 //! paint of its own.
 //!
-//! An icon takes its colour through [`ImageRedraw`], which draws it again
-//! without laying the screen out, and a mark its `BorderColor`, both as
-//! Bevy's components.
+//! So are icons and marks: an icon is tinted in the widget's text ink,
+//! given as [`InkedTint`], and a mark's border drawn in its mark ink,
+//! given as [`InkedBorder`], each a cover over the part's own
+//! [`Paint<ImageTint>`](Paint) or [`Paint<BorderColor>`](Paint), taken
+//! back as the part leaves the widget, is put under [`OwnTextColor`] or
+//! stops being an icon or a mark. The kit draws the tint without laying
+//! the screen out, as [`ImageRedraw`](crate::redraw::ImageRedraw) does.
 //!
 //! A node is given a colour the kit works out how to draw, dimmed under a
 //! fade, as a [`Paint`] of the colour component.
@@ -32,8 +36,6 @@ use bevy::{
     reflect::{GetTypeRegistration, Typed},
     text::TextCursorStyle,
 };
-
-use crate::redraw::ImageRedraw;
 
 /// The colours a widget paints what is inside it with.
 #[derive(Clone, Copy, Debug, PartialEq, Reflect)]
@@ -96,14 +98,42 @@ impl Inked {
     }
 }
 
+/// The tint an [`InkIcon`] takes from the widget it is in, its text ink:
+/// the icon is tinted in it, dimmed under a fade, over its
+/// [`Paint<ImageTint>`](Paint), which it leaves as it is.
+///
+/// The kit gives it and takes it back as [`Inked`] is given to text, and,
+/// taken back, leaves an icon with no paint the ink, undimmed, as a tint
+/// of its own. It is the kit's: a game reads it, and doesn't write it. A
+/// copy doesn't copy it.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Reflect)]
+#[component(clone_behavior = Ignore)]
+#[reflect(Component, Clone, PartialEq, Debug)]
+pub struct InkedTint(pub(crate) Color);
+
+/// The border an [`InkMark`] takes from the widget it is in, its mark
+/// ink, each side alike: drawn in it, dimmed under a fade, over its
+/// [`Paint<BorderColor>`](Paint), which it leaves as it is.
+///
+/// The kit gives it and takes it back as [`Inked`] is given to text, and,
+/// taken back, leaves a mark with no paint the ink, undimmed, as a border
+/// of its own. It is the kit's: a game reads it, and doesn't write it. A
+/// copy doesn't copy it.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Reflect)]
+#[component(clone_behavior = Ignore)]
+#[reflect(Component, Clone, PartialEq, Debug)]
+pub struct InkedBorder(pub(crate) Color);
+
 /// Tints an image inside a painted widget in its text colour: a white
-/// glyph drawn as an icon takes the colour its label would.
+/// glyph drawn as an icon takes the colour its label would, as its
+/// [`InkedTint`]. Taken away, the icon keeps its own tint again.
 #[derive(Component, Clone, Copy, Default, Reflect)]
 #[reflect(Component, Clone, Default)]
 pub struct InkIcon;
 
 /// Draws the border of a node inside a painted widget in its mark colour:
-/// a mark made of edges, such as a chevron, lights with its widget.
+/// a mark made of edges, such as a chevron, lights with its widget, as
+/// its [`InkedBorder`]. Taken away, the mark keeps its own border again.
 #[derive(Component, Clone, Copy, Default, Reflect)]
 #[reflect(Component, Clone, Default)]
 pub struct InkMark;
@@ -115,18 +145,18 @@ type PaintStop = Or<(With<ContentInk>, With<OwnTextColor>)>;
 type TextOrSpan = Or<(With<Text>, With<TextSpan>)>;
 
 /// Paints the content of widgets: gives each text and span its
-/// [`Inked`], written only if it changes, and given to a text that has
+/// [`Inked`], each [`InkIcon`] its [`InkedTint`] and each [`InkMark`] its
+/// [`InkedBorder`], written only if it changes, and given to one that has
 /// none by a command (which lands before the frame's
 /// [`UiPhase::FinalPaint`](crate::schedule::UiPhase::FinalPaint) draws it
 /// when the painter runs in `Update` or `PostUpdate`, as the kits' looks
-/// do, in [`UiPhase::Looks`](crate::schedule::UiPhase::Looks)); an icon's
-/// tint and a mark's border, as Bevy's components.
+/// do, in [`UiPhase::Looks`](crate::schedule::UiPhase::Looks)).
 #[derive(SystemParam)]
 pub struct ContentPainter<'w, 's> {
     children: Query<'w, 's, &'static Children>,
     texts: Query<'w, 's, Option<&'static mut Inked>, TextOrSpan>,
-    icons: Query<'w, 's, ImageRedraw, With<InkIcon>>,
-    marks: Query<'w, 's, &'static mut BorderColor, (With<InkMark>, Without<ContentInk>)>,
+    icons: Query<'w, 's, Option<&'static mut InkedTint>, With<InkIcon>>,
+    marks: Query<'w, 's, Option<&'static mut InkedBorder>, (With<InkMark>, Without<ContentInk>)>,
     /// Where painting stops: nested widgets paint their own content.
     stops: Query<'w, 's, (), PaintStop>,
     stack: Local<'s, Vec<Entity>>,
@@ -147,7 +177,7 @@ impl ContentPainter<'_, '_> {
     /// Settles `part` and what is under it, down to nested widgets and
     /// [`OwnTextColor`]: colours it with `ink`, as
     /// [`ContentPainter::paint`] would, or with none, takes the ink back
-    /// off its text. `part` itself is settled whatever it is.
+    /// off. `part` itself is settled whatever it is.
     fn settle(&mut self, part: Entity, ink: Option<Ink>) {
         let mut stack = std::mem::take(&mut *self.stack);
         stack.clear();
@@ -167,22 +197,29 @@ impl ContentPainter<'_, '_> {
         }
     }
 
-    /// Colours one entity with `ink`, or takes the ink back off its text.
+    /// Colours one entity with `ink`, or takes the ink back off it.
     fn colour(&mut self, entity: Entity, ink: Option<Ink>) {
         let Some(ink) = ink else {
-            if let Ok(Some(_)) = self.texts.get(entity) {
-                self.commands.entity(entity).try_remove::<Inked>();
+            let mut entity = self.commands.entity(entity);
+            if let Ok(Some(_)) = self.texts.get(entity.id()) {
+                entity.try_remove::<Inked>();
+            }
+            if let Ok(Some(_)) = self.icons.get(entity.id()) {
+                entity.try_remove::<InkedTint>();
+            }
+            if let Ok(Some(_)) = self.marks.get(entity.id()) {
+                entity.try_remove::<InkedBorder>();
             }
             return;
         };
         if let Ok(inked) = self.texts.get_mut(entity) {
             give(&mut self.commands, entity, inked, Inked(ink.text));
         }
-        if let Ok(mut icon) = self.icons.get_mut(entity) {
-            icon.tint(ink.text);
+        if let Ok(tint) = self.icons.get_mut(entity) {
+            give(&mut self.commands, entity, tint, InkedTint(ink.text));
         }
-        if let Ok(mut mark) = self.marks.get_mut(entity) {
-            *mark = BorderColor::all(ink.mark);
+        if let Ok(border) = self.marks.get_mut(entity) {
+            give(&mut self.commands, entity, border, InkedBorder(ink.mark));
         }
     }
 }
@@ -204,6 +241,17 @@ fn give<T: Component<Mutability = Mutable> + PartialEq>(
             commands.entity(entity).try_insert(value);
         }
     }
+}
+
+/// Takes the ink back off an icon that is no longer an [`InkIcon`]: the
+/// painter no longer reaches it.
+pub(crate) fn no_longer_an_icon(remove: On<Remove<InkIcon>>, mut commands: Commands) {
+    commands.entity(remove.entity).try_remove::<InkedTint>();
+}
+
+/// Takes the ink back off a mark that is no longer an [`InkMark`].
+pub(crate) fn no_longer_a_mark(remove: On<Remove<InkMark>>, mut commands: Commands) {
+    commands.entity(remove.entity).try_remove::<InkedBorder>();
 }
 
 type Newcomers = Or<(
@@ -271,21 +319,6 @@ pub(crate) fn paint_newcomers(
     }
 }
 
-/// Leaves a text whose [`Inked`] is taken back, and that has no paint,
-/// the ink, undimmed, as a raw colour of its own: under a fade, the fade
-/// dims it from there, and puts it back in full. One with a paint is
-/// drawn from it again, or, if the paint goes in the same removal, left
-/// the paint's colour.
-pub(crate) fn uninked(
-    remove: On<Remove<Inked>>,
-    mut texts: Query<(&Inked, &mut TextColor), Without<Paint<TextColor>>>,
-) {
-    let Ok((inked, mut colour)) = texts.get_mut(remove.entity) else {
-        return;
-    };
-    colour.set_if_neq(TextColor(inked.0));
-}
-
 /// What a node is drawn in, of the colour component `C`, before a fade
 /// dims it: the specified value, which the game (or a kit's look) writes.
 /// The kit alone writes what the paint is drawn into (its target, below),
@@ -332,7 +365,7 @@ pub(crate) fn uninked(
 ///   is the paint's to draw over, and nothing is said of it.
 /// - **A tint is the image's colour alone.** The image, its crop, its
 ///   flip and how it is sized are the game's, written field by field as
-///   it likes (or through [`ImageRedraw`], which leaves layout alone);
+///   it likes (or through [`ImageRedraw`](crate::redraw::ImageRedraw), which leaves layout alone);
 ///   only a write to the tint itself is undone and warned of. A whole
 ///   image inserted over a painted one writes its tint too, so is warned
 ///   of as such, though drawn in the paint all the same; an image taken
@@ -400,7 +433,7 @@ pub trait Paintable:
 /// The tint of an [`ImageNode`], as a node is painted in it:
 /// `Paint(ImageTint(colour))`. The kit draws it into the image's
 /// `color`, dimmed under a fade, without laying the screen out (as
-/// [`ImageRedraw`] does); the image itself, its crop, its flip and how it
+/// [`ImageRedraw`](crate::redraw::ImageRedraw) does); the image itself, its crop, its flip and how it
 /// is sized are the game's. A paint of it brings no image.
 #[derive(Clone, Copy, Debug, PartialEq, Reflect)]
 #[reflect(Clone, Default, PartialEq, Debug)]
@@ -1026,5 +1059,254 @@ mod tests {
         assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
         assert!(app.world().get::<Inked>(s.boxed_raw).is_none(), "no ink");
         assert_eq!(glyphs(&app, s.boxed_painted), GREEN, "its own paint");
+    }
+
+    /// A widget with an icon and a mark painted the game's own, and a raw
+    /// icon and mark, under `root`; the look not yet drawn.
+    struct Parts {
+        root: Entity,
+        widget: Entity,
+        icon: Entity,
+        raw_icon: Entity,
+        mark: Entity,
+        raw_mark: Entity,
+    }
+
+    fn parts(app: &mut App) -> Parts {
+        let world = app.world_mut();
+        let root = world
+            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .id();
+        let widget = world
+            .spawn((Node::default(), ContentInk::default(), ChildOf(root)))
+            .id();
+        let icon = world
+            .spawn((
+                ImageNode::default(),
+                InkIcon,
+                Paint(ImageTint(GREEN)),
+                ChildOf(widget),
+            ))
+            .id();
+        let raw_icon = world
+            .spawn((ImageNode::default(), InkIcon, ChildOf(widget)))
+            .id();
+        let mark = world
+            .spawn((
+                Node::default(),
+                InkMark,
+                Paint(BorderColor::all(RED)),
+                ChildOf(widget),
+            ))
+            .id();
+        let raw_mark = world
+            .spawn((
+                Node::default(),
+                InkMark,
+                BorderColor::all(BLUE),
+                ChildOf(widget),
+            ))
+            .id();
+        Parts {
+            root,
+            widget,
+            icon,
+            raw_icon,
+            mark,
+            raw_mark,
+        }
+    }
+
+    /// What `icon` is tinted.
+    fn tint(app: &App, icon: Entity) -> Color {
+        app.world().get::<ImageNode>(icon).unwrap().color
+    }
+
+    /// What `mark`'s border is drawn in, each side alike.
+    fn border(app: &App, mark: Entity) -> Color {
+        let border = *app.world().get::<BorderColor>(mark).unwrap();
+        assert_eq!(border, BorderColor::all(border.top), "each side alike");
+        border.top
+    }
+
+    fn part_ink() -> Ink {
+        Ink {
+            text: GOLD,
+            mark: VIOLET,
+        }
+    }
+
+    /// A widget's ink is what its icons are tinted and its marks' borders
+    /// drawn in, as the ink comes and under a fade, dimmed once: raw parts
+    /// and parts with a paint of their own alike. The ink covers the paint
+    /// and leaves it as it is; moved out of the widget, a painted part is
+    /// drawn from its paint again, and a raw one is left the ink, undimmed,
+    /// as its own, which the fade dims once and puts back in full. The
+    /// kit's writes warn of nothing.
+    ///
+    /// Wrong answers: the painter writing the used tint and border, which
+    /// the derivation undoes on a painted part and warns of (ruled out by
+    /// the ink drawn on the painted icon and mark, with no warning); the
+    /// painter writing the game's paint over (ruled out by the paints kept,
+    /// and drawn as the parts leave); a part that leaves keeping the ink
+    /// (ruled out by the painted ones in their paints); and a raw part left
+    /// its colour as last drawn, dimmed, which the fade dims again and
+    /// puts back dimmed (ruled out by the ink exactly the root's share,
+    /// and in full after).
+    #[test]
+    fn a_widgets_ink_covers_its_icons_and_marks_over_their_own_paints() {
+        let (mut app, warnings) = look_app();
+        let p = parts(&mut app);
+        app.insert_resource(Look(part_ink()));
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        for icon in [p.icon, p.raw_icon] {
+            assert_eq!(tint(&app, icon), GOLD, "tinted in the ink");
+        }
+        for mark in [p.mark, p.raw_mark] {
+            assert_eq!(border(&app, mark), VIOLET, "drawn in the ink");
+        }
+        let world = app.world();
+        assert_eq!(world.get::<Paint<ImageTint>>(p.icon).unwrap().0.0, GREEN);
+        assert_eq!(
+            world.get::<Paint<BorderColor>>(p.mark).unwrap().0,
+            BorderColor::all(RED),
+            "its paint kept"
+        );
+
+        app.world_mut()
+            .entity_mut(p.root)
+            .insert(FadeOut::new(1.0, AfterFade::Stay));
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_millis(100),
+        ));
+        for _ in 0..3 {
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        }
+        let left = glyphs_of_root(&app, p.root);
+        for icon in [p.icon, p.raw_icon] {
+            assert_eq!(tint(&app, icon), faded(GOLD, left), "dimmed once");
+        }
+        for mark in [p.mark, p.raw_mark] {
+            assert_eq!(border(&app, mark), faded(VIOLET, left), "dimmed once");
+        }
+
+        let plain = app
+            .world_mut()
+            .spawn((Node::default(), ChildOf(p.root)))
+            .id();
+        for part in [p.icon, p.raw_icon, p.mark, p.raw_mark] {
+            app.world_mut().entity_mut(part).insert(ChildOf(plain));
+        }
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        let left = glyphs_of_root(&app, p.root);
+        assert_eq!(tint(&app, p.icon), faded(GREEN, left), "its own paint");
+        assert_eq!(border(&app, p.mark), faded(RED, left), "its own paint");
+        assert_eq!(
+            tint(&app, p.raw_icon),
+            faded(GOLD, left),
+            "the ink, its own"
+        );
+        assert_eq!(
+            border(&app, p.raw_mark),
+            faded(VIOLET, left),
+            "the ink, its own"
+        );
+        app.world_mut().entity_mut(p.root).remove::<FadeOut>();
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        assert_eq!(tint(&app, p.icon), GREEN);
+        assert_eq!(border(&app, p.mark), RED);
+        assert_eq!(tint(&app, p.raw_icon), GOLD, "back in full");
+        assert_eq!(border(&app, p.raw_mark), VIOLET, "back in full");
+        let _ = p.widget;
+    }
+
+    /// An icon or a mark that stops being one, its `InkIcon` or `InkMark`
+    /// taken away, takes the ink back off in that frame, as one that leaves
+    /// its widget does: drawn from its paint, and nothing warned of. One
+    /// under `OwnTextColor` is never inked.
+    ///
+    /// Wrong answers: the cover left on a part the painter no longer
+    /// reaches, so it keeps the ink for good (ruled out by the paints drawn
+    /// in that frame); and `OwnTextColor` stopping the text but not the
+    /// parts (ruled out by the kept ones in their paints from the first
+    /// frame).
+    #[test]
+    fn a_part_that_stops_being_an_icon_or_a_mark_takes_the_ink_back_off() {
+        let (mut app, warnings) = look_app();
+        let p = parts(&mut app);
+        let kept = app
+            .world_mut()
+            .spawn((Node::default(), OwnTextColor, ChildOf(p.widget)))
+            .id();
+        let kept_icon = app
+            .world_mut()
+            .spawn((
+                ImageNode::default(),
+                InkIcon,
+                Paint(ImageTint(BLUE)),
+                ChildOf(kept),
+            ))
+            .id();
+        let kept_mark = app
+            .world_mut()
+            .spawn((
+                Node::default(),
+                InkMark,
+                Paint(BorderColor::all(GREEN)),
+                ChildOf(kept),
+            ))
+            .id();
+        app.insert_resource(Look(part_ink()));
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        assert_eq!(tint(&app, kept_icon), BLUE, "kept");
+        assert_eq!(border(&app, kept_mark), GREEN, "kept");
+        assert_eq!(tint(&app, p.icon), GOLD);
+        app.world_mut().entity_mut(p.icon).remove::<InkIcon>();
+        app.world_mut().entity_mut(p.mark).remove::<InkMark>();
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        assert_eq!(tint(&app, p.icon), GREEN, "its own paint");
+        assert_eq!(border(&app, p.mark), RED, "its own paint");
+        assert!(app.world().get::<InkedTint>(p.icon).is_none(), "no ink");
+        assert!(app.world().get::<InkedBorder>(p.mark).is_none(), "no ink");
+    }
+
+    /// A game's write to an inked icon's tint or an inked mark's border is
+    /// undone in its frame, and a debug build warns of each once, saying
+    /// what to write instead: `OwnTextColor`, and a paint of its own. A
+    /// paint alone would be covered by the ink.
+    ///
+    /// Wrong answer: the advice for any painted node, to write its paint
+    /// (ruled out by the warnings naming `OwnTextColor`).
+    #[test]
+    fn a_write_to_an_inked_parts_colour_says_to_keep_its_own() {
+        let (mut app, warnings) = look_app();
+        let p = parts(&mut app);
+        app.insert_resource(Look(part_ink()));
+        app.update();
+        app.world_mut()
+            .get_mut::<ImageNode>(p.raw_icon)
+            .unwrap()
+            .color = RED;
+        *app.world_mut().get_mut::<BorderColor>(p.raw_mark).unwrap() = BorderColor::all(RED);
+        let warned = warnings.in_a_frame(&mut app);
+        assert_eq!(tint(&app, p.raw_icon), GOLD, "undone");
+        assert_eq!(border(&app, p.raw_mark), VIOLET, "undone");
+        #[cfg(debug_assertions)]
+        {
+            assert_eq!(warned.len(), 2, "{warned:?}");
+            for (part, paint) in [
+                (p.raw_icon, "Paint<ImageTint>"),
+                (p.raw_mark, "Paint<BorderColor>"),
+            ] {
+                let said = warned
+                    .iter()
+                    .find(|w| w.contains(&format!("{part}:")))
+                    .unwrap_or_else(|| panic!("{part} warned of: {warned:?}"));
+                assert!(said.contains("OwnTextColor"), "{said}");
+                assert!(said.contains(paint), "{said}");
+            }
+        }
+        #[cfg(not(debug_assertions))]
+        assert_eq!(warned, Vec::<String>::new());
     }
 }

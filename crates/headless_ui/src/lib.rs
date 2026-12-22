@@ -96,6 +96,8 @@ impl Plugin for HeadlessUiPlugin {
             .register_type::<paint::ContentInk>()
             .register_type::<paint::OwnTextColor>()
             .register_type::<paint::Inked>()
+            .register_type::<paint::InkedTint>()
+            .register_type::<paint::InkedBorder>()
             .register_type::<paint::InkIcon>()
             .register_type::<paint::InkMark>()
             .register_type::<a11y::Names>()
@@ -115,7 +117,8 @@ impl Plugin for HeadlessUiPlugin {
                 hold::hold_back::<bevy::picking::cursor::EntityCursor>.in_set(UiPhase::Ready),
             )
             .add_observer(interaction::lock_put_on)
-            .add_observer(paint::uninked)
+            .add_observer(paint::no_longer_an_icon)
+            .add_observer(paint::no_longer_a_mark)
             .add_observer(interaction::lock_taken_off)
             .add_systems(
                 Update,
