@@ -23,7 +23,7 @@ use neon_ui::{
     theme::Tint as NeonTint,
 };
 use pastel_ui::{containers::PastelModal, controls::PastelCheckbox};
-use ui_testkit::{frames, layout_app, load_faces, one, rect, showing, touch};
+use ui_testkit::{Warnings, frames, layout_app, load_faces, one, rect, showing, touch};
 
 /// Frames for a screen to be in place: a chart draws its parts a frame after
 /// it is laid out.
@@ -154,16 +154,27 @@ fn restyle(app: &mut App) {
     frames(app, IN_PLACE);
 }
 
+/// A screen in `kit`, its window `height` dp tall, listened to before
+/// `scene` is spawned on it, so that every write its kit warns of is heard.
+fn listened(height: u32, kit: fn(u32) -> App, scene: impl Scene) -> (App, Warnings) {
+    let mut app = kit(height);
+    let warnings = Warnings::listen(&mut app);
+    (showing(app, scene, IN_PLACE), warnings)
+}
+
 /// Every colour a kit draws on its screens is drawn from a paint, as each
 /// widget spawns, as it restyles (a checkbox checked, a bar and dots
 /// moved), as a dropdown opens and an edge glows, and on a game's node
 /// coloured through the kit's `tinted`: so the fade dims each from its
 /// paint, and a raw colour on a screen is the game's own.
 ///
-/// Wrong answer: any one of the kits' writers left writing a raw colour
+/// Wrong answers: any one of the kits' writers left writing a raw colour
 /// (a skin's frame or glow, a pattern layer's ink, a checkbox's box, a
-/// bar's fill, a chart's line, a static node's `themed` colour), each of
-/// which is listed by name and node.
+/// bar's fill, a chart's line, a static node's `themed` colour): on a
+/// node with no paint of it, listed by name and node; on one whose paint
+/// came with it (a skin's, or a `themed` node's), undone in its frame and
+/// so never seen, but warned of, in a debug build, and every warning is
+/// heard.
 #[test]
 fn every_colour_a_kit_draws_on_a_screen_is_a_paint() {
     let neon_extras = bsn! {
@@ -178,37 +189,46 @@ fn every_colour_a_kit_draws_on_a_screen_is_a_paint() {
     let pastel_extras = bsn! {
         Node Children [ @PastelModal ]
     };
-    let mut screens = [
-        (
-            "neon tea party",
-            showing(neon(900), screens::neon::tea_party(), IN_PLACE),
-        ),
-        (
-            "neon gallery",
-            showing(neon(500), screens::neon::gallery(), IN_PLACE),
-        ),
-        (
-            "neon list",
-            showing(neon(900), screens::neon::list(3), IN_PLACE),
-        ),
-        ("neon extras", showing(neon(900), neon_extras, IN_PLACE)),
-        (
-            "pastel tea party",
-            showing(pastel(), screens::pastel::tea_party(), IN_PLACE),
-        ),
-        (
-            "pastel list",
-            showing(pastel(), screens::pastel::list(3), IN_PLACE),
-        ),
-        ("pastel extras", showing(pastel(), pastel_extras, IN_PLACE)),
-    ];
-    for (name, app) in &mut screens {
-        assert_eq!(drawn_raw(app), Vec::new(), "{name}, as it spawns");
-        if *name == "neon gallery" {
-            light_the_edge_and_open_the_dropdown(app);
-            assert_eq!(drawn_raw(app), Vec::new(), "{name}, open and lit");
-        }
-        restyle(app);
-        assert_eq!(drawn_raw(app), Vec::new(), "{name}, restyled");
+    let pastel = |_| pastel();
+    check(
+        "neon tea party",
+        listened(900, neon, screens::neon::tea_party()),
+    );
+    check(
+        "neon gallery",
+        listened(500, neon, screens::neon::gallery()),
+    );
+    check("neon list", listened(900, neon, screens::neon::list(3)));
+    check("neon extras", listened(900, neon, neon_extras));
+    check(
+        "pastel tea party",
+        listened(900, pastel, screens::pastel::tea_party()),
+    );
+    check(
+        "pastel list",
+        listened(900, pastel, screens::pastel::list(3)),
+    );
+    check("pastel extras", listened(900, pastel, pastel_extras));
+}
+
+/// Checks the screen `name` as it spawned, restyled, and, for the
+/// gallery, opened and lit, and that it warned of no write over what the
+/// kit draws all the while (each such warning says what `was written,
+/// but` what to write instead; Bevy's own, of a modal with nothing to
+/// focus, is not the kit's).
+fn check(name: &str, (mut app, warnings): (App, Warnings)) {
+    let app = &mut app;
+    assert_eq!(drawn_raw(app), Vec::new(), "{name}, as it spawns");
+    if name == "neon gallery" {
+        light_the_edge_and_open_the_dropdown(app);
+        assert_eq!(drawn_raw(app), Vec::new(), "{name}, open and lit");
     }
+    restyle(app);
+    assert_eq!(drawn_raw(app), Vec::new(), "{name}, restyled");
+    let written: Vec<String> = warnings
+        .heard()
+        .into_iter()
+        .filter(|w| w.contains(" was written, but "))
+        .collect();
+    assert_eq!(written, Vec::<String>::new(), "{name}");
 }
