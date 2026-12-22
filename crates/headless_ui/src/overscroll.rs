@@ -22,6 +22,7 @@
 //! size away. The kit's areas are not lit that way: a scroll moves what
 //! is in it, and a page swipe turns the pager in it.
 
+use crate::paint::Paint;
 use crate::schedule::{NextFrame, UiPhase};
 use bevy::{
     ecs::entity::{ComponentCloneCtx, SourceComponent},
@@ -215,7 +216,9 @@ impl Plugin for OverscrollPlugin {
 
 /// A glow drawn over an edge of its parent, an [`Overscroll`] area: over
 /// the area's content, kept still as it scrolls, and letting the pointer
-/// through to what is under it. It is made and taken away with its edge's
+/// through to what is under it. Its light is its
+/// [`Paint<BackgroundGradient>`](Paint), which the kit draws, dimmed by the
+/// fades around its area. It is made and taken away with its edge's
 /// light; something walking an area's children for its own leaves these
 /// out (`Without<EdgeGlow>`).
 #[derive(Component, Clone, Copy, Debug, PartialEq, Reflect)]
@@ -243,7 +246,7 @@ fn glow_edges(
     mut next: NextFrame,
     color: Res<OverscrollGlow>,
     mut areas: Query<(Entity, &mut Overscroll, Option<&Children>)>,
-    mut glows: Query<(&EdgeGlow, &mut BackgroundGradient)>,
+    mut glows: Query<(&EdgeGlow, &mut Paint<BackgroundGradient>)>,
     content: Query<(), (With<Node>, Without<EdgeGlow>)>,
     placed: Query<(Entity, Option<&ChildOf>), With<EdgeGlow>>,
     mut commands: Commands,
@@ -268,7 +271,7 @@ fn glow_edges(
             let glow = if holds { overscroll.glow(edge) } else { 0.0 };
             if glow > 0.0 && !drawn[edge.index()] {
                 drawn[edge.index()] = true;
-                fill.set_if_neq(glow_gradient(edge, color.0, glow));
+                fill.set_if_neq(Paint(glow_gradient(edge, color.0, glow)));
             } else {
                 // Gone already if its area went in the same frame.
                 commands.entity(child).try_despawn();
@@ -280,7 +283,7 @@ fn glow_edges(
                 let lit = (
                     EdgeGlow(edge),
                     glow_node(edge),
-                    glow_gradient(edge, color.0, glow),
+                    Paint(glow_gradient(edge, color.0, glow)),
                 );
                 // The area may be gone by the time the glow would be made.
                 commands
@@ -498,6 +501,73 @@ mod tests {
                 stops.to_vec(),
             );
             assert_eq!(glow_gradient(edge, color, 0.5), light.into(), "{edge:?}");
+        }
+    }
+
+    /// A glow is a paint the kit draws: its gradient is drawn from its
+    /// `Paint<BackgroundGradient>`, which is the light as the edge is lit,
+    /// so under a fade around its area it is dimmed once, by the fade's
+    /// share, as the light changes and as it holds. Nothing is warned of.
+    ///
+    /// Wrong answer: the glow written as a raw gradient, which the fade
+    /// dims only for as long as it tracks raw colours, and which is the
+    /// game's to write over (ruled out by the paint, the light undimmed,
+    /// and the gradient drawn from it).
+    #[test]
+    fn a_glow_is_drawn_from_its_paint_dimmed_once_under_a_fade() {
+        let mut app = ui_testkit::layout_app(400, 800, crate::HeadlessUiPlugin);
+        let warnings = crate::used::tests::Warnings::listen(&mut app);
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_millis(50),
+        ));
+        let color = Color::srgb(0.2, 0.4, 0.6);
+        app.insert_resource(OverscrollGlow(color));
+        let root = app
+            .world_mut()
+            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .id();
+        let area = app
+            .world_mut()
+            .spawn((
+                Node {
+                    width: px(300),
+                    height: px(200),
+                    ..default()
+                },
+                Overscroll::default(),
+                children![Node::default()],
+                ChildOf(root),
+            ))
+            .id();
+        ui_testkit::frames(&mut app, 2);
+        app.world_mut()
+            .entity_mut(root)
+            .insert(crate::anim::FadeOut::new(1.0, crate::anim::AfterFade::Stay));
+        for pull in [40.0, 80.0, 80.0] {
+            app.world_mut()
+                .get_mut::<Overscroll>(area)
+                .unwrap()
+                .set(Edge::Bottom, pull);
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            let glow = ui_testkit::one::<EdgeGlow>(&mut app);
+            let lit = app
+                .world()
+                .get::<Overscroll>(area)
+                .unwrap()
+                .glow(Edge::Bottom);
+            let light = glow_gradient(Edge::Bottom, color, lit);
+            let world = app.world();
+            let paint = world.get::<Paint<BackgroundGradient>>(glow);
+            assert_eq!(paint.map(|p| &p.0), Some(&light), "the light, as a paint");
+            let left = world.get::<BackgroundColor>(root).unwrap().0.alpha();
+            assert!(0.0 < left && left < 1.0, "fading: {left}");
+            let alphas = |g: &BackgroundGradient| match &g.0[..] {
+                [Gradient::Radial(r)] => r.stops.iter().map(|s| s.color.alpha()).collect(),
+                _ => Vec::new(),
+            };
+            let drawn = alphas(world.get::<BackgroundGradient>(glow).unwrap());
+            let once: Vec<f32> = alphas(&light).iter().map(|a| a * left).collect();
+            assert_eq!(drawn, once, "dimmed once");
         }
     }
 }
