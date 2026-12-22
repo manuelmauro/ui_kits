@@ -27,7 +27,8 @@
 //!   `PostUpdate`, as the fade does, since Bevy reads colours only to
 //!   draw them. It goes over the nodes it draws that are under a fade,
 //!   every frame; those whose paint, `C` or cover changed or came (a
-//!   text's [`Inked`], the cover each text has of its own); those no
+//!   widget's ink, which covers each text, icon and mark in it apart,
+//!   each with an [`Inked`] of its own); those no
 //!   longer covered; and every covered node as what covers them all
 //!   changes (the focus ring). A node no fade covers any more is still marked
 //!   as faded as it goes, before the fade lets go of it, so it is drawn
@@ -61,15 +62,29 @@ use crate::schedule::UiPhase;
 
 /// The components the kit derives, each paintable and drawn from its
 /// paint: a component is made paintable here, by naming it, which
-/// registers its derivation with it. One nothing covers is `bare`, and
-/// drawn from its paint alone; one that is `covered` says how in its own
-/// [`Derived`]. Both are drawn as themselves, into a component that is
-/// the paint's own type (`drawn_as_itself!`); one nothing covers that
-/// is drawn its `own` way (marking what else Bevy draws it by, or into
-/// another component, or a part of one) says what it is drawn into in
-/// its own [`Paints`], and how in its own [`UsedValue`].
+/// registers its derivation with it. Each is named on two counts.
+///
+/// - How it is drawn: as `itself`, into a component that is the paint's
+///   own type (`drawn_as_itself!`); or its `own` way, marking what else
+///   Bevy draws it by, or into another component or a part of one, which
+///   it says in its own [`Paints`] and [`UsedValue`].
+/// - What covers its paint: nothing, for a `bare` one, drawn from its
+///   paint alone; or something the kit shows, for a `covered` one, which
+///   says what in its own [`Derived`]. An outline is covered, by the
+///   ring, and `laid_out` as well, so has tests of its own: every other
+///   component runs the tests that hold for each ([`tests::Fixture`]).
 macro_rules! derived {
-    (bare: $($bare:ty),+; covered: $($covered:ty),+; own: $($own:ty),* $(,)?) => {
+    (
+        itself: {
+            bare: $($bare:ty),+;
+            covered: $($covered:ty),+;
+            laid_out: $laid_out:ty;
+        }
+        own: {
+            bare: $($own_bare:ty),+;
+            covered: $($own_covered:ty),+;
+        }
+    ) => {
         $(
             impl Paintable for $bare {}
             uncovered!($bare);
@@ -79,24 +94,33 @@ macro_rules! derived {
             impl Paintable for $covered {}
             drawn_as_itself!($covered);
         )+
+        impl Paintable for $laid_out {}
+        drawn_as_itself!($laid_out);
         $(
-            impl Paintable for $own {}
-            uncovered!($own);
-        )*
+            impl Paintable for $own_bare {}
+            uncovered!($own_bare);
+        )+
+        $(
+            impl Paintable for $own_covered {}
+        )+
 
-        /// Hands each component nothing covers to `visit`, for the tests
+        /// Hands each component but the outline to `visit`, for the tests
         /// that hold for every paintable component: one named here
         /// without a [`tests::Fixture`] doesn't compile.
         #[cfg(test)]
-        fn each_uncovered(visit: &mut impl tests::VisitFixture) {
+        fn each_drawn(visit: &mut impl tests::VisitFixture) {
             $(visit.visit::<$bare>();)+
-            $(visit.visit::<$own>();)*
+            $(visit.visit::<$covered>();)+
+            $(visit.visit::<$own_bare>();)+
+            $(visit.visit::<$own_covered>();)+
         }
 
         fn derive_each(app: &mut App) {
             $(paintable::<$bare>(app);)+
             $(paintable::<$covered>(app);)+
-            $(paintable::<$own>(app);)*
+            paintable::<$laid_out>(app);
+            $(paintable::<$own_bare>(app);)+
+            $(paintable::<$own_covered>(app);)+
         }
     };
 }
@@ -113,6 +137,7 @@ macro_rules! uncovered {
 
             const COVERED: Option<&'static str> = None;
             const REST: Rest = Rest::Drawn;
+            const LEAVES_ITS_COVER: bool = false;
 
             fn cover(_: &Bare, covered: &Uncovered) -> Self {
                 match *covered {}
@@ -167,10 +192,16 @@ macro_rules! drawn_as_itself {
 }
 
 derived!(
-    bare: BackgroundColor, OuterColor, BorderColor, BackgroundGradient, BorderGradient, BoxShadow,
-        TextShadow, StrikethroughColor, UnderlineColor;
-    covered: Outline, TextColor;
-    own: TextBackgroundColor, TextCursor, ImageTint, InlineImageTint
+    itself: {
+        bare: BackgroundColor, OuterColor, BackgroundGradient, BorderGradient, BoxShadow,
+            TextShadow, StrikethroughColor, UnderlineColor;
+        covered: TextColor, BorderColor;
+        laid_out: Outline;
+    }
+    own: {
+        bare: TextBackgroundColor, TextCursor, InlineImageTint;
+        covered: ImageTint;
+    }
 );
 
 /// How a paint is drawn into its node: the used value, as the derivation
@@ -403,6 +434,11 @@ pub(crate) trait Derived: UsedValue {
     /// question, apart from the fade's `Shape` (in `anim/colours.rs`),
     /// which goes with the fade's colour work in slice 4.
     const REST: Rest;
+    /// Whether a node no longer covered, with no paint, is left what
+    /// covered it, undimmed, as a colour of its own (a widget's ink, which
+    /// the game writes from then on), or left to the derivation (the
+    /// ring, on an indicator the kit still draws).
+    const LEAVES_ITS_COVER: bool;
 
     /// What covers the paint of a node, `covered`.
     fn cover(cover: &Self::Cover, covered: &Self::Covered) -> Self;
@@ -450,6 +486,7 @@ impl Derived for Outline {
     const COVERED: Option<&'static str> = None;
     // Its width and offset are laid out before layout.
     const REST: Rest = Rest::LaidOut;
+    const LEAVES_ITS_COVER: bool = false;
 
     fn cover(ring: &FocusRing, _: &Ringed) -> Self {
         ring.outline()
@@ -463,10 +500,10 @@ impl Derived for Outline {
 }
 
 /// A text is the ink of the widget it is in while it has one
-/// ([`Inked`]), over its paint or none: the ink is the widget's for as long
+/// ([`Inked<TextColor>`](Inked)), over its paint or none: the ink is the widget's for as long
 /// as the text is in it, so a paint the game writes there would not show.
 impl Derived for TextColor {
-    type Covered = Inked;
+    type Covered = Inked<TextColor>;
     type Cover = Bare;
     type Marks = ();
     type Marked = ();
@@ -476,9 +513,60 @@ impl Derived for TextColor {
          and a Paint<TextColor> of its own",
     );
     const REST: Rest = Rest::Drawn;
+    const LEAVES_ITS_COVER: bool = true;
 
-    fn cover(_: &Bare, inked: &Inked) -> Self {
-        TextColor(inked.0)
+    fn cover(_: &Bare, inked: &Inked<TextColor>) -> Self {
+        TextColor(inked.colour())
+    }
+
+    fn marked(_: &QueryItem<'_, '_, ()>) -> impl Iterator<Item = Tick> {
+        std::iter::empty()
+    }
+}
+
+/// A mark ([`InkMark`](crate::paint::InkMark)) is drawn in the mark ink
+/// of the widget it is in while it has one ([`Inked<BorderColor>`](Inked)), each side
+/// alike, over its paint or none, as a text is in its text ink.
+impl Derived for BorderColor {
+    type Covered = Inked<BorderColor>;
+    type Cover = Bare;
+    type Marks = ();
+    type Marked = ();
+
+    const COVERED: Option<&'static str> = Some(
+        "it is an InkMark, which takes the ink of the widget it is in: give it \
+         OwnTextColor, or take its InkMark away, and a Paint<BorderColor> of its own",
+    );
+    const REST: Rest = Rest::Drawn;
+    const LEAVES_ITS_COVER: bool = true;
+
+    fn cover(_: &Bare, inked: &Inked<BorderColor>) -> Self {
+        BorderColor::all(inked.colour())
+    }
+
+    fn marked(_: &QueryItem<'_, '_, ()>) -> impl Iterator<Item = Tick> {
+        std::iter::empty()
+    }
+}
+
+/// An icon ([`InkIcon`](crate::paint::InkIcon)) is tinted in the text ink
+/// of the widget it is in while it has one ([`Inked<ImageTint>`](Inked)), over its paint
+/// or none, as a text is drawn in it.
+impl Derived for ImageTint {
+    type Covered = Inked<ImageTint>;
+    type Cover = Bare;
+    type Marks = ();
+    type Marked = ();
+
+    const COVERED: Option<&'static str> = Some(
+        "it is an InkIcon, which takes the ink of the widget it is in: give it \
+         OwnTextColor, or take its InkIcon away, and a Paint<ImageTint> of its own",
+    );
+    const REST: Rest = Rest::Drawn;
+    const LEAVES_ITS_COVER: bool = true;
+
+    fn cover(_: &Bare, inked: &Inked<ImageTint>) -> Self {
+        ImageTint(inked.colour())
     }
 
     fn marked(_: &QueryItem<'_, '_, ()>) -> impl Iterator<Item = Tick> {
@@ -575,6 +663,9 @@ fn paintable<C: Derived>(app: &mut App) {
         .init_resource::<Drawn<C>>()
         .add_observer(unpaint::<C>)
         .add_systems(Last, derive_colours::<C>.in_set(Derive));
+    if C::LEAVES_ITS_COVER {
+        app.add_observer(uncover::<C>);
+    }
 }
 
 /// The kit's systems that write a `C` it owns, each of which stamps the
@@ -601,10 +692,10 @@ enum Writer {
 struct Drawn<C> {
     /// The tick each [`Writer`] last drew at.
     stamps: [Option<Tick>; 2],
-    /// The nodes warned of, each until it is no longer the kit's to draw.
+    /// The nodes warned of, each until its paint or its cover goes.
     warned: EntityHashSet,
     /// The tint last drawn on each node, of a paint that is a tint
-    /// ([`Found::Tint`]), until it is no longer the kit's to draw.
+    /// ([`Found::Tint`]), until its paint, its cover or its image goes.
     tints: EntityHashMap<Color>,
     of: PhantomData<fn() -> C>,
 }
@@ -674,14 +765,16 @@ impl<C: Derived> Drawn<C> {
         }
     }
 
-    /// Forgets the tint last drawn on `entity`, whose image went: the kit
-    /// draws over the tint of one that comes.
+    /// Forgets the tint last drawn on `entity`, whose image went, or which
+    /// is forgotten whole ([`Drawn::forget`]): the kit draws over the tint
+    /// of an image that comes, or of the node when it draws it again.
     fn unsee(&mut self, entity: Entity) {
         self.tints.remove(&entity);
     }
 
     /// Warns of a write by someone else to `entity`'s `C`, which the kit
-    /// undoes, in a debug build: once, while the kit draws it. What to
+    /// undoes, in a debug build: once, until its paint or its cover goes
+    /// ([`Drawn::forget`]). What to
     /// write instead is its paint, unless `owner` says it is covered and
     /// the cover says otherwise ([`Derived::COVERED`]).
     fn warn(&mut self, entity: Entity, owner: &OwnerItem<C>) {
@@ -812,7 +905,13 @@ fn derive_colours<C: Derived>(
     }
     // Those whose cover went or changed, which changed nothing of theirs.
     again.clear();
-    again.extend(uncovered.read());
+    // A node uncovered is forgotten, as one unpainted is: it was left the
+    // cover as its own, or is drawn from its paint now, and is warned of
+    // again, and drawn over, if it is covered again.
+    for entity in uncovered.read() {
+        drawn.forget(entity);
+        again.push(entity);
+    }
     if cover.is_changed() {
         again.extend(&covered);
     }
@@ -874,6 +973,28 @@ fn unpaint<C: Derived>(
         return;
     };
     C::draw(&mut used, &paint.0, 1.0);
+}
+
+/// The nodes with no paint of `C`, with what covers them and their used
+/// value.
+type Unpainted<'w, 's, C> =
+    Query<'w, 's, (&'static <C as Derived>::Covered, <C as UsedValue>::Used), Without<Paint<C>>>;
+
+/// Leaves a node whose cover is taken back, and that has no paint, what
+/// covered it, undimmed, as a colour of its own, where the cover says so
+/// ([`Derived::LEAVES_ITS_COVER`]): under a fade, the fade dims it from
+/// there, and puts it back in full. One with a paint is drawn from it
+/// again, or, if the paint goes in the same removal, left the paint's
+/// colour.
+fn uncover<C: Derived>(
+    remove: On<Remove<C::Covered>>,
+    mut nodes: Unpainted<C>,
+    cover: Res<C::Cover>,
+) {
+    let Ok((covered, mut used)) = nodes.get_mut(remove.entity) else {
+        return;
+    };
+    C::draw(&mut used, &C::cover(&cover, covered), 1.0);
 }
 
 /// Draws `source` into `used`, each colour with `left` of its alpha,
@@ -1078,14 +1199,7 @@ impl Lay<'_> {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::cell::RefCell;
-
     use bevy::{
-        ecs::schedule::{ScheduleLabel, SingleThreadedExecutor},
-        log::{
-            tracing::{self, Event, Subscriber, field::Visit},
-            tracing_subscriber::{Layer, layer::Context, layer::SubscriberExt, registry::Registry},
-        },
         text::{StrikethroughColor, UnderlineColor},
         time::TimeUpdateStrategy,
         ui::{
@@ -1094,6 +1208,7 @@ pub(crate) mod tests {
         },
     };
     use std::time::Duration;
+    pub(crate) use ui_testkit::Warnings;
 
     use super::*;
     use crate::{
@@ -1182,10 +1297,9 @@ pub(crate) mod tests {
     }
 
     /// Runs the generic test `$test` for every component the kit draws
-    /// from a paint, each a [`Fixture`]: those nothing covers (bare and
-    /// own) as `derived!` names them, so none can be left out, and the
-    /// text's colour. The outline,
-    /// laid out as well as drawn, has tests of its own.
+    /// from a paint, each a [`Fixture`]: every one `derived!` names, so
+    /// none can be left out, but the outline, laid out as well as drawn,
+    /// which has tests of its own.
     macro_rules! each_fixture {
         ($test:ident) => {{
             struct Each;
@@ -1194,8 +1308,7 @@ pub(crate) mod tests {
                     $test::<C>();
                 }
             }
-            each_uncovered(&mut Each);
-            $test::<TextColor>();
+            each_drawn(&mut Each);
         }};
     }
 
@@ -1858,69 +1971,6 @@ pub(crate) mod tests {
         app.world_mut()
             .spawn((Node::default(), BackgroundColor(Color::WHITE)))
             .id()
-    }
-
-    /// The messages logged at the warning level on this thread, while it
-    /// listens: made by [`Warnings::listen`], which runs the app's frames
-    /// on it.
-    #[derive(Clone, Copy)]
-    pub(crate) struct Warnings(());
-
-    std::thread_local! {
-        static HEARD: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
-    }
-
-    /// Hears every thread's warnings, for the one that logs each to keep
-    /// if it listens: one subscriber for the whole run, so that what a
-    /// callsite is listened for, which tracing keeps for every thread, is
-    /// never worked out without it.
-    struct Listener;
-
-    impl<S: Subscriber> Layer<S> for Listener {
-        fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
-            struct Message<'a>(&'a mut String);
-            impl Visit for Message<'_> {
-                fn record_debug(&mut self, _: &tracing::field::Field, value: &dyn std::fmt::Debug) {
-                    self.0.push_str(&format!("{value:?}"));
-                }
-            }
-            if *event.metadata().level() == tracing::Level::WARN {
-                HEARD.with_borrow_mut(|heard| {
-                    if let Some(heard) = heard {
-                        let mut message = String::new();
-                        event.record(&mut Message(&mut message));
-                        heard.push(message);
-                    }
-                });
-            }
-        }
-    }
-
-    impl Warnings {
-        /// Listens to `app`, whose `Update`, `PostUpdate` and `Last` it
-        /// runs on this thread from now on: a system run on another would
-        /// warn unheard.
-        pub(crate) fn listen(app: &mut App) -> Self {
-            for label in [Update.intern(), PostUpdate.intern(), Last.intern()] {
-                app.edit_schedule(label, |schedule| {
-                    schedule.set_executor(SingleThreadedExecutor::new());
-                });
-            }
-            Warnings(())
-        }
-
-        /// Runs a frame, and gives what it warned of on this thread.
-        pub(crate) fn in_a_frame(&self, app: &mut App) -> Vec<String> {
-            static LISTENING: std::sync::Once = std::sync::Once::new();
-            LISTENING.call_once(|| {
-                let subscriber = Registry::default().with(Listener);
-                tracing::subscriber::set_global_default(subscriber)
-                    .expect("no other subscriber in the tests");
-            });
-            HEARD.set(Some(Vec::new()));
-            app.update();
-            HEARD.take().unwrap_or_default()
-        }
     }
 
     /// A game's write to a painted node's `C`, from `Update` or from

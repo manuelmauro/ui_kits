@@ -267,7 +267,8 @@ pixels wide (`skin::GLOW_RADIUS`) with no spread, and `SkinEasing`
 eases colours and glows alike at 24 per second unless the game inserts
 its own. A game's own scenes take the palette's colours with
 `theme::themed` and `theme::tinted`, which work them out as the scene
-spawns.
+spawns, as a paint of the colour component the kit draws (dimmed under a
+fade): `theme::tinted(Tint::EDGE, BorderColor::all)`.
 
 Set the palette before spawning: widgets read it as they spawn. Skins,
 focus rings, bars, meters, dots and charts follow a later change; other

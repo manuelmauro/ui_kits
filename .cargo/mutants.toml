@@ -25,11 +25,11 @@ minimum_test_timeout = 90
 # - `stop_fade` only drops the private `Fading` left on a node whose
 #   `FadeOut` was taken away: `fade` reads it only beside a `FadeOut`, and a
 #   new `FadeOut` starts a fresh one, so leaving it changes nothing shown.
-# - `TextColor` has no marks, so its `Derived::marked` already is
-#   `std::iter::empty()`.
+# - `TextColor`, `BorderColor` and `ImageTint` have no marks, so each
+#   `Derived::marked` already is `std::iter::empty()`.
 exclude_re = [
   'safe_area\.rs:.*(platform::(measure|store)|set_android_safe_area)',
   'replace Format::integer -> Self with Default::default\(\)',
   'replace stop_fade with \(\)',
-  'replace <impl Derived for TextColor>::marked -> impl Iterator<Item = Tick> with ::std::iter::empty\(\)',
+  'replace <impl Derived for (TextColor|BorderColor|ImageTint)>::marked -> impl Iterator<Item = Tick> with ::std::iter::empty\(\)',
 ]

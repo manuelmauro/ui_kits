@@ -171,7 +171,6 @@ fn chevron() -> impl Scene {
     bsn! {
         DropdownChevron
         SkinStripe
-        BorderColor
         Node {
             width: px(8),
             height: px(8),

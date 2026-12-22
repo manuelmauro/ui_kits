@@ -1,6 +1,7 @@
 //! [`NeonBar`]: a track filled to a value, with a glow.
 
 use bevy::prelude::*;
+use headless_ui::paint::Paint;
 
 use crate::theme::{Palette, Tint, tinted};
 
@@ -50,14 +51,22 @@ impl Default for NeonBarProps {
 impl NeonBar {
     fn scene(props: NeonBarProps) -> impl Scene {
         let track = tinted(Tint::TRACK, BackgroundColor);
+        let fill = Paint(BackgroundColor(Color::NONE));
+        let glow = Paint(BoxShadow::new(
+            Color::NONE,
+            px(0),
+            px(0),
+            px(0),
+            props.glow_radius,
+        ));
         // The bar's colours come with its first update.
         bsn! {
             Node { width: percent(100), height: px(6) }
             @{track}
             Children [
                 Node { width: percent(0), height: percent(100) }
-                BackgroundColor(Color::NONE)
-                BoxShadow::new(Color::NONE, px(0), px(0), px(0), {props.glow_radius})
+                fill
+                glow
                 BarFill
             ]
         }
@@ -74,13 +83,14 @@ type BarFills<'w, 's> = Query<
     's,
     (
         &'static mut Node,
-        &'static mut BackgroundColor,
-        &'static mut BoxShadow,
+        &'static mut Paint<BackgroundColor>,
+        &'static mut Paint<BoxShadow>,
     ),
     With<BarFill>,
 >;
 
-/// Fills each new or changed bar to its value, in its colours.
+/// Fills each new or changed bar to its value, in its colours, as the
+/// fill's paints.
 pub(super) fn update_bars(
     bars: Query<(Entity, Ref<NeonBar>)>,
     children: Query<&Children>,
@@ -96,8 +106,8 @@ pub(super) fn update_bars(
                 // Not a number, it is empty.
                 let value = if bar.value.is_nan() { 0.0 } else { bar.value };
                 node.width = percent(value.clamp(0.0, 1.0) * 100.0);
-                color.0 = bar.color.resolve(&palette);
-                if let Some(style) = shadow.0.first_mut() {
+                color.0.0 = bar.color.resolve(&palette);
+                if let Some(style) = shadow.0.0.first_mut() {
                     style.color = bar.glow.resolve(&palette);
                 }
             }

@@ -6,6 +6,7 @@ use bevy::{ecs::template::template, prelude::*};
 #[cfg(test)]
 use headless_ui::color::{composite, contrast};
 pub use headless_ui::color::{rgb, rgba};
+use headless_ui::paint::{Paint, Paintable};
 
 /// The colours of [`Palette::NEON`], by name: violet chrome, mint under the
 /// pointer, magenta forward.
@@ -310,19 +311,22 @@ impl From<Role> for Tint {
     }
 }
 
-/// A component worked out from the game's [`Palette`] as the scene spawns.
+/// A colour component worked out from the game's [`Palette`] as the
+/// scene spawns, as its [`Paint`]: the kit draws it, dimmed under a fade.
+/// It doesn't follow a later change of the palette.
 ///
 /// ```ignore
 /// bsn! { Node @{theme::themed(|p| BackgroundColor(p.surface))} }
 /// ```
-pub fn themed<C: Component>(
+pub fn themed<C: Paintable>(
     component: impl Fn(&Palette) -> C + Clone + Send + Sync + 'static,
 ) -> impl Scene {
-    template(move |context| Ok(component(Palette::of(context.entity.world()))))
+    template(move |context| Ok(Paint(component(Palette::of(context.entity.world())))))
 }
 
-/// The colour of a tint, as a component, worked out as the scene spawns.
-pub fn tinted<C: Component>(
+/// The colour of a tint, as a colour component's [`Paint`], worked out as
+/// the scene spawns: `tinted(Tint::EDGE, BorderColor::all)`.
+pub fn tinted<C: Paintable>(
     tint: impl Into<Tint>,
     component: impl Fn(Color) -> C + Clone + Send + Sync + 'static,
 ) -> impl Scene {

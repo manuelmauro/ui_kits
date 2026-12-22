@@ -25,7 +25,7 @@ pub struct Look {
     pub edge: Tint,
     /// Text anywhere inside the widget, except under
     /// [`OwnTextColor`](super::OwnTextColor) or another skinned widget:
-    /// given to each text as its [`Inked`](crate::paint::Inked), which the
+    /// given to each text as its [`Inked<TextColor>`](crate::paint::Inked), which the
     /// kit draws over the text's own paint.
     pub text: Tint,
     /// Marks inside the widget ([`SkinMark`](super::SkinMark)): a check, a

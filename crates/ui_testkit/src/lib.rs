@@ -4,18 +4,25 @@
 //!
 //! Development only. No kit depends on it outside its tests.
 
-use std::{collections::BTreeMap, time::Duration};
+use std::{cell::RefCell, collections::BTreeMap, time::Duration};
 
 use bevy::{
     app::Plugins,
     asset::LoadState,
     camera::{CameraPlugin, NormalizedRenderTarget, RenderTargetInfo},
-    ecs::query::QueryFilter,
+    ecs::{
+        query::QueryFilter,
+        schedule::{ScheduleLabel, SingleThreadedExecutor},
+    },
     input::{
         InputPlugin,
         touch::{TouchInput, TouchPhase},
     },
     input_focus::InputFocusPlugin,
+    log::{
+        tracing::{self, Event, Subscriber, field::Visit},
+        tracing_subscriber::{Layer, layer::Context, layer::SubscriberExt, registry::Registry},
+    },
     picking::{
         backend::HitData,
         events::{PointerCancel, PointerDrag, PointerDragEnd, PointerState},
@@ -446,6 +453,78 @@ pub fn touch(app: &mut App, phase: TouchPhase, at: Vec2) {
     };
     app.world_mut().write_message(touch);
     app.world_mut().write_message(WindowEvent::from(touch));
+}
+
+/// The messages logged at the warning level on this thread, while it
+/// listens: made by [`Warnings::listen`], which runs the app's frames on
+/// it. What the kits warn of (a write over what they draw, in a debug
+/// build) is heard this way.
+#[derive(Clone, Copy)]
+pub struct Warnings(());
+
+std::thread_local! {
+    static HEARD: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
+}
+
+/// Hears every thread's warnings, for the one that logs each to keep if it
+/// listens: one subscriber for the whole run, so that what a callsite is
+/// listened for, which tracing keeps for every thread, is never worked out
+/// without it.
+struct Listener;
+
+impl<S: Subscriber> Layer<S> for Listener {
+    fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
+        struct Message<'a>(&'a mut String);
+        impl Visit for Message<'_> {
+            fn record_debug(&mut self, _: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                self.0.push_str(&format!("{value:?}"));
+            }
+        }
+        if *event.metadata().level() == tracing::Level::WARN {
+            HEARD.with_borrow_mut(|heard| {
+                if let Some(heard) = heard {
+                    let mut message = String::new();
+                    event.record(&mut Message(&mut message));
+                    heard.push(message);
+                }
+            });
+        }
+    }
+}
+
+impl Warnings {
+    /// Listens to `app`, whose `Update`, `PostUpdate` and `Last` it runs
+    /// on this thread from now on: a system run on another would warn
+    /// unheard. What is heard from then on is kept for
+    /// [`Warnings::heard`].
+    pub fn listen(app: &mut App) -> Self {
+        static LISTENING: std::sync::Once = std::sync::Once::new();
+        LISTENING.call_once(|| {
+            let subscriber = Registry::default().with(Listener);
+            tracing::subscriber::set_global_default(subscriber)
+                .expect("no other subscriber in the tests");
+        });
+        for label in [Update.intern(), PostUpdate.intern(), Last.intern()] {
+            app.edit_schedule(label, |schedule| {
+                schedule.set_executor(SingleThreadedExecutor::new());
+            });
+        }
+        HEARD.set(Some(Vec::new()));
+        Warnings(())
+    }
+
+    /// What was warned of on this thread since it listened, or since this
+    /// or [`Warnings::in_a_frame`] last gave it.
+    pub fn heard(&self) -> Vec<String> {
+        HEARD.replace(Some(Vec::new())).unwrap_or_default()
+    }
+
+    /// Runs a frame, and gives what it warned of on this thread.
+    pub fn in_a_frame(&self, app: &mut App) -> Vec<String> {
+        self.heard();
+        app.update();
+        self.heard()
+    }
 }
 
 #[cfg(test)]

@@ -25,10 +25,7 @@ use bevy::{
     prelude::*,
     text::{FontSource, FontWeight, LetterSpacing},
 };
-use headless_ui::{
-    paint::Paint,
-    tokens::{FONT_LG, FONT_XS, tracking},
-};
+use headless_ui::tokens::{FONT_LG, FONT_XS, tracking};
 
 use super::{Tint, tinted};
 
@@ -189,7 +186,7 @@ fn styled_text(
 ) -> impl Scene {
     let font = font(face, size);
     // Painted as it spawns, so the kit draws it from its first frame.
-    let color = tinted(color, |c| Paint(TextColor(c)));
+    let color = tinted(color, TextColor);
     bsn! {
         Text(content)
         @{font}

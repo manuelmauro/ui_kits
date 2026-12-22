@@ -22,7 +22,9 @@ use bevy::{
     picking::Pickable,
     prelude::*,
 };
-use headless_ui::{a11y::HiddenFromScreenReaders, redraw::ImageRedraw, schedule::UiPhase};
+use headless_ui::{
+    a11y::HiddenFromScreenReaders, paint::ImageTint, redraw::ImageRedraw, schedule::UiPhase,
+};
 
 use wgpu_types::{Extent3d, TextureDimension, TextureFormat};
 
@@ -264,15 +266,9 @@ impl Default for PatternLayer {
 /// cut with the corners of the inside of that border ([`round_layers`]).
 /// Put it first among the children, so it lies under the rest.
 pub fn pattern_layer(fill: PatternFill) -> impl Scene {
-    let image = tinted(fill.ink, move |ink| ImageNode {
-        image: fill.pattern.handle(),
-        color: ink,
-        // Its node gives it its size; the part of the texture it shows is
-        // fitted to that size once it is laid out, before it is first
-        // drawn.
-        image_mode: NodeImageMode::Stretch,
-        ..default()
-    });
+    let image = fill.pattern.handle();
+    // The ink is the layer's paint, which the kit tints the image in.
+    let ink = tinted(fill.ink, ImageTint);
     bsn! {
         PatternLayer { scale: {fill.scale} }
         Node {
@@ -282,7 +278,11 @@ pub fn pattern_layer(fill: PatternFill) -> impl Scene {
             top: px(0),
             bottom: px(0),
         }
-        @{image}
+        // Its node gives it its size; the part of the texture it shows is
+        // fitted to that size once it is laid out, before it is first
+        // drawn.
+        ImageNode { image: {image}, image_mode: NodeImageMode::Stretch }
+        @{ink}
         Pickable::IGNORE
     }
 }

@@ -51,7 +51,10 @@ navigation, with no focus, and hidden from screen readers, as HTML's
 **Ink.** The colours a widget paints its content with: `text`, for text
 and `InkIcon`s, and `mark`, for `InkMark`s. The kits re-export these as
 `skin::SkinIcon`, and `skin::SkinStripe` in neon or `skin::SkinMark` in
-pastel. A widget's current ink is its `ContentInk`.
+pastel. A widget's current ink is its `ContentInk`, and each part in it
+is given it as a cover over its own paint, an `Inked<C>` of the colour it
+is drawn in: `Inked<TextColor>` on text, `Inked<ImageTint>` on an icon,
+`Inked<BorderColor>` on a mark.
 
 **Look.** One of a skin's four appearances (idle, hover, press,
 disabled), made of tints and numbers.

@@ -18,7 +18,7 @@ use bevy::{
     picking::Pickable,
     prelude::*,
 };
-use headless_ui::a11y::HiddenFromScreenReaders;
+use headless_ui::{a11y::HiddenFromScreenReaders, paint::ImageTint};
 use wgpu_types::{Extent3d, TextureDimension, TextureFormat};
 
 use crate::theme::{Tint, tinted};
@@ -267,12 +267,8 @@ impl Swash {
 /// it.
 pub fn swash(swash: Swash, ink: impl Into<Tint>) -> impl Scene {
     let size = swash.size_dp();
-    let image = tinted(ink, move |color| ImageNode {
-        image: swash.handle(),
-        color,
-        image_mode: NodeImageMode::Stretch,
-        ..default()
-    });
+    let image = swash.handle();
+    let ink = tinted(ink, ImageTint);
     bsn! {
         Node {
             width: px(size.x),
@@ -280,7 +276,8 @@ pub fn swash(swash: Swash, ink: impl Into<Tint>) -> impl Scene {
             aspect_ratio: {Some(size.x / size.y)},
             flex_shrink: 1.,
         }
-        @{image}
+        ImageNode { image: {image}, image_mode: NodeImageMode::Stretch }
+        @{ink}
         Pickable::IGNORE
         HiddenFromScreenReaders
     }

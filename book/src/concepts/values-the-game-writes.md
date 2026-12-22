@@ -77,7 +77,7 @@ Colours work differently, in two ways.
 
 **On kit widgets, the look decides.** A skinned widget's fill, frame and
 glow come from its `Skin`. The text inside it comes from its
-`ContentInk`, which the kit gives each text as its `Inked` (from slice 3
+`ContentInk`, which the kit gives each text as its `Inked<TextColor>` (from slice 3
 on, below). If you write `BackgroundColor` on a skinned
 button, the skin's colour wins: restyle a kit widget by giving it a
 different `Skin`. To keep a different colour on text inside a widget,
@@ -107,7 +107,7 @@ exactly what the fade left it as.
 
 > **Accepted, landing in slices.** The ADR's
 > [slice list](https://github.com/manuelmauro/ui_kits/blob/main/docs/adr/the-kit-owns-the-used-layer.md#migration-in-vertical-slices)
-> says which slices have landed. Until the last colour slice (slice 4),
+> says which slices have landed. Until the last colour slice (slice 4d),
 > the fade keeps dimming the colours a node has without a `Paint<C>`, so
 > a game that colours its nodes with Bevy's own colour components sees no
 > change. Each change below names the slice it comes in, and what this
@@ -137,7 +137,9 @@ Slice by slice:
   that covers painted backgrounds.
 - **Taking a `Paint<C>` away** leaves the node the paint's colours,
   undimmed, as its own. Under a fade, the fade dims them from there and
-  puts them back in full.
+  puts them back in full. To take the colour off too, remove both at
+  once, `remove::<(Paint<BackgroundGradient>, BackgroundGradient)>()`:
+  the paint alone would leave the gradient drawn.
 - **From slice 2 on, you give a node an outline with
   `Paint<Outline>`.** The kit lays it out from the paint's width and
   offset before layout, and draws its colour in `FinalPaint`, dimmed
@@ -154,7 +156,7 @@ Slice by slice:
   text helpers (`theme::text` and the rest) spawn text with its paint
   already on.
 - **Who owns text inside a kit widget.** The widget's ink is drawn over
-  the text and spans inside it: the kit gives each one an `Inked`, the
+  the text and spans inside it: the kit gives each one an `Inked<TextColor>`, the
   ink as it is now, and takes it back as the text leaves. It never
   writes your paint: a text's own `Paint<TextColor>` is covered while
   the text is in the widget, and drawn again once it is out. The text
@@ -195,11 +197,23 @@ Slice by slice:
     one it waits, and an image that comes, even one you put in place of
     another, is drawn in it. An image you take away is not given back.
 
-  The kits' own writers move to paints after that, in slice 4c.
-- **In slice 4, the breaking one,** you colour nodes a fade may reach
+- **From slice 4c on, the kits write paints, not colours.** Every
+  colour a kit draws is a paint the kit derives: its skins' fills,
+  frames, glows, shadows and pattern inks, its checkboxes, bars, dots
+  and charts, the overscroll glow, and every node it spawns in a palette
+  colour. The kits' `themed` and `tinted` helpers produce a paint of the
+  colour component you give them: `tinted(Tint::EDGE, BorderColor::all)`
+  is a `Paint<BorderColor>`, so a node of yours coloured through them is
+  painted too. An `InkIcon` and an `InkMark` take the widget's ink as a
+  text does, as a cover over their own paint (`Inked<ImageTint>` over a
+  `Paint<ImageTint>`, `Inked<BorderColor>` over a `Paint<BorderColor>`,
+  as a text's `Inked<TextColor>` is over its `Paint<TextColor>`), taken
+  back as they leave the widget, are put under `OwnTextColor`, or lose
+  their `InkIcon` or `InkMark`. A raw tint or border written on one is
+  replaced, with a warning saying to give it `OwnTextColor` and a paint.
+- **In slice 4d, the breaking one,** you colour nodes a fade may reach
   through `Paint<C>`, such as `Paint<BackgroundColor>`, and not through
-  Bevy's colour components. The kits' `themed` and `tinted` helpers
-  produce paints from then on. A node under a fade that is coloured only
+  Bevy's colour components. A node under a fade that is coloured only
   with raw Bevy components stops fading, and a debug build warns once
   per such node.
 

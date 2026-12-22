@@ -34,10 +34,16 @@ use crate::theme::RADIUS_CONTROL;
 /// [`InteractionDisabled`](bevy::ui::InteractionDisabled), and the corners
 /// it is cut with. Widgets ease between the looks.
 ///
-/// The text inside it is drawn in the look's text colour, over any paint
-/// of its own (see [`Look::text`]): to keep text of your own there, mark
-/// it [`OwnTextColor`] and give it a
-/// [`Paint<TextColor>`](crate::paint::Paint) of its own.
+/// The skin writes the widget's fill, its frame and its shadow as its
+/// [`Paint`](crate::paint::Paint)s of `BackgroundColor`, `BorderColor`
+/// and `BoxShadow`, and its pattern's ink as its layer's
+/// `Paint<ImageTint>`, which the kit draws: a write to one of those
+/// components is undone in its frame. A write to a paint itself isn't told
+/// from the skin's, and the skin writes over it the next time the look
+/// eases. The text, [`SkinIcon`]s and [`SkinMark`]s inside it are drawn in
+/// the look's ink (see [`Look::text`]), over any paint of their own: to
+/// keep one of your own there, mark it [`OwnTextColor`] and give it a
+/// paint of its own.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Reflect)]
 #[reflect(Component, Clone, Default)]
 #[require(SkinState)]
