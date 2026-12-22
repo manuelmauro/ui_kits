@@ -1196,14 +1196,7 @@ impl Lay<'_> {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::cell::RefCell;
-
     use bevy::{
-        ecs::schedule::{ScheduleLabel, SingleThreadedExecutor},
-        log::{
-            tracing::{self, Event, Subscriber, field::Visit},
-            tracing_subscriber::{Layer, layer::Context, layer::SubscriberExt, registry::Registry},
-        },
         text::{StrikethroughColor, UnderlineColor},
         time::TimeUpdateStrategy,
         ui::{
@@ -1212,6 +1205,7 @@ pub(crate) mod tests {
         },
     };
     use std::time::Duration;
+    pub(crate) use ui_testkit::Warnings;
 
     use super::*;
     use crate::{
@@ -1974,69 +1968,6 @@ pub(crate) mod tests {
         app.world_mut()
             .spawn((Node::default(), BackgroundColor(Color::WHITE)))
             .id()
-    }
-
-    /// The messages logged at the warning level on this thread, while it
-    /// listens: made by [`Warnings::listen`], which runs the app's frames
-    /// on it.
-    #[derive(Clone, Copy)]
-    pub(crate) struct Warnings(());
-
-    std::thread_local! {
-        static HEARD: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
-    }
-
-    /// Hears every thread's warnings, for the one that logs each to keep
-    /// if it listens: one subscriber for the whole run, so that what a
-    /// callsite is listened for, which tracing keeps for every thread, is
-    /// never worked out without it.
-    struct Listener;
-
-    impl<S: Subscriber> Layer<S> for Listener {
-        fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
-            struct Message<'a>(&'a mut String);
-            impl Visit for Message<'_> {
-                fn record_debug(&mut self, _: &tracing::field::Field, value: &dyn std::fmt::Debug) {
-                    self.0.push_str(&format!("{value:?}"));
-                }
-            }
-            if *event.metadata().level() == tracing::Level::WARN {
-                HEARD.with_borrow_mut(|heard| {
-                    if let Some(heard) = heard {
-                        let mut message = String::new();
-                        event.record(&mut Message(&mut message));
-                        heard.push(message);
-                    }
-                });
-            }
-        }
-    }
-
-    impl Warnings {
-        /// Listens to `app`, whose `Update`, `PostUpdate` and `Last` it
-        /// runs on this thread from now on: a system run on another would
-        /// warn unheard.
-        pub(crate) fn listen(app: &mut App) -> Self {
-            for label in [Update.intern(), PostUpdate.intern(), Last.intern()] {
-                app.edit_schedule(label, |schedule| {
-                    schedule.set_executor(SingleThreadedExecutor::new());
-                });
-            }
-            Warnings(())
-        }
-
-        /// Runs a frame, and gives what it warned of on this thread.
-        pub(crate) fn in_a_frame(&self, app: &mut App) -> Vec<String> {
-            static LISTENING: std::sync::Once = std::sync::Once::new();
-            LISTENING.call_once(|| {
-                let subscriber = Registry::default().with(Listener);
-                tracing::subscriber::set_global_default(subscriber)
-                    .expect("no other subscriber in the tests");
-            });
-            HEARD.set(Some(Vec::new()));
-            app.update();
-            HEARD.take().unwrap_or_default()
-        }
     }
 
     /// A game's write to a painted node's `C`, from `Update` or from
