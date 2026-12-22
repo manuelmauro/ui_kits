@@ -94,7 +94,7 @@ changes what two phases do, slice by slice:
 
 - From slice 1 on, `FinalPaint` draws a node's `BackgroundColor` from
   its `Paint<BackgroundColor>`, before the fades dim it, and from slice
-  3 on a text's `TextColor` from its widget's ink (`Inked`) or its
+  3 on a text's `TextColor` from its widget's ink (`Inked<TextColor>`) or its
   `Paint<TextColor>`, and from slice 4a on a node's outer and border
   colours, gradients and shadow, and a text's shadow, strikethrough and
   underline, from their paints. From slice 4b on it also draws a text's

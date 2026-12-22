@@ -106,8 +106,10 @@ in pastel). The core's `ContentPainter`
 walks down from the widget and colours each one, stopping at nested
 widgets (they paint their own content) and at `OwnTextColor`, which
 keeps the ink off the node it is on and everything under it: text,
-icons and marks alike. A text is given the ink as its `Inked`, an icon
-as its `InkedTint` and a mark as its `InkedBorder`, which the kit draws
+icons and marks alike. Each part is given the ink as an `Inked<C>` of
+the colour it is drawn in: a text as its `Inked<TextColor>`, an icon as
+its `Inked<ImageTint>` and a mark as its `Inked<BorderColor>`, which the
+kit draws
 over the part's own paint, and takes back as the part leaves (see
 [Values the game writes](values-the-game-writes.md#in-slices-the-kit-owns-the-used-layer)).
 
@@ -125,8 +127,7 @@ them. Then, in each frame, the kit:
    which the kit draws: see
    [Values the game writes](values-the-game-writes.md#in-slices-the-kit-owns-the-used-layer)),
    and its `ContentInk`, and paints the content with that ink in the
-   same system, as each part's cover (`Inked`, `InkedTint`,
-   `InkedBorder`).
+   same system, as each part's cover (its `Inked<C>`).
 
 And it keeps `FocusRing` and `OverscrollGlow` in step with its palette,
 as above. A third kit would follow the same steps. headless_ui's README

@@ -27,8 +27,8 @@
 //!   `PostUpdate`, as the fade does, since Bevy reads colours only to
 //!   draw them. It goes over the nodes it draws that are under a fade,
 //!   every frame; those whose paint, `C` or cover changed or came (a
-//!   widget's ink, which covers each text, icon and mark in it apart:
-//!   [`Inked`], [`InkedTint`], [`InkedBorder`]); those no
+//!   widget's ink, which covers each text, icon and mark in it apart,
+//!   each with an [`Inked`] of its own); those no
 //!   longer covered; and every covered node as what covers them all
 //!   changes (the focus ring). A node no fade covers any more is still marked
 //!   as faded as it goes, before the fade lets go of it, so it is drawn
@@ -54,7 +54,7 @@ use bevy::{
 use crate::anim::{Faded, Fades};
 use crate::focus::{FocusIndicator, FocusRing, FocusWithinIndicator, Ringed};
 use crate::paint::{
-    ImageTint, Inked, InkedBorder, InkedTint, InlineImageTint, Paint, Paintable, TextCursor,
+    ImageTint, Inked, InlineImageTint, Paint, Paintable, TextCursor,
     sealed::{Colours, Paints, dim},
 };
 use crate::redraw::{ImageRedraw, ImageRedrawItem};
@@ -500,10 +500,10 @@ impl Derived for Outline {
 }
 
 /// A text is the ink of the widget it is in while it has one
-/// ([`Inked`]), over its paint or none: the ink is the widget's for as long
+/// ([`Inked<TextColor>`](Inked)), over its paint or none: the ink is the widget's for as long
 /// as the text is in it, so a paint the game writes there would not show.
 impl Derived for TextColor {
-    type Covered = Inked;
+    type Covered = Inked<TextColor>;
     type Cover = Bare;
     type Marks = ();
     type Marked = ();
@@ -515,8 +515,8 @@ impl Derived for TextColor {
     const REST: Rest = Rest::Drawn;
     const LEAVES_ITS_COVER: bool = true;
 
-    fn cover(_: &Bare, inked: &Inked) -> Self {
-        TextColor(inked.0)
+    fn cover(_: &Bare, inked: &Inked<TextColor>) -> Self {
+        TextColor(inked.colour())
     }
 
     fn marked(_: &QueryItem<'_, '_, ()>) -> impl Iterator<Item = Tick> {
@@ -525,10 +525,10 @@ impl Derived for TextColor {
 }
 
 /// A mark ([`InkMark`](crate::paint::InkMark)) is drawn in the mark ink
-/// of the widget it is in while it has one ([`InkedBorder`]), each side
+/// of the widget it is in while it has one ([`Inked<BorderColor>`](Inked)), each side
 /// alike, over its paint or none, as a text is in its text ink.
 impl Derived for BorderColor {
-    type Covered = InkedBorder;
+    type Covered = Inked<BorderColor>;
     type Cover = Bare;
     type Marks = ();
     type Marked = ();
@@ -540,8 +540,8 @@ impl Derived for BorderColor {
     const REST: Rest = Rest::Drawn;
     const LEAVES_ITS_COVER: bool = true;
 
-    fn cover(_: &Bare, inked: &InkedBorder) -> Self {
-        BorderColor::all(inked.0)
+    fn cover(_: &Bare, inked: &Inked<BorderColor>) -> Self {
+        BorderColor::all(inked.colour())
     }
 
     fn marked(_: &QueryItem<'_, '_, ()>) -> impl Iterator<Item = Tick> {
@@ -550,10 +550,10 @@ impl Derived for BorderColor {
 }
 
 /// An icon ([`InkIcon`](crate::paint::InkIcon)) is tinted in the text ink
-/// of the widget it is in while it has one ([`InkedTint`]), over its paint
+/// of the widget it is in while it has one ([`Inked<ImageTint>`](Inked)), over its paint
 /// or none, as a text is drawn in it.
 impl Derived for ImageTint {
-    type Covered = InkedTint;
+    type Covered = Inked<ImageTint>;
     type Cover = Bare;
     type Marks = ();
     type Marked = ();
@@ -565,8 +565,8 @@ impl Derived for ImageTint {
     const REST: Rest = Rest::Drawn;
     const LEAVES_ITS_COVER: bool = true;
 
-    fn cover(_: &Bare, inked: &InkedTint) -> Self {
-        ImageTint(inked.0)
+    fn cover(_: &Bare, inked: &Inked<ImageTint>) -> Self {
+        ImageTint(inked.colour())
     }
 
     fn marked(_: &QueryItem<'_, '_, ()>) -> impl Iterator<Item = Tick> {

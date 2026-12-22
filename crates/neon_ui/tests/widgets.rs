@@ -326,7 +326,12 @@ fn text_deep_in_a_button_follows_its_skin_unless_it_keeps_its_own() {
 
     let check = |app: &App, ink: Color| {
         let world = app.world();
-        assert_eq!(world.get::<Inked>(nested).map(Inked::colour), Some(ink));
+        assert_eq!(
+            world
+                .get::<Inked<TextColor>>(nested)
+                .map(Inked::<TextColor>::colour),
+            Some(ink)
+        );
         assert_eq!(world.get::<TextColor>(nested).unwrap().0, ink);
         for own in own {
             assert_eq!(
@@ -334,11 +339,11 @@ fn text_deep_in_a_button_follows_its_skin_unless_it_keeps_its_own() {
                 Some(&Paint(TextColor(kept)))
             );
             assert_eq!(world.get::<TextColor>(own).unwrap().0, kept);
-            assert!(world.get::<Inked>(own).is_none());
+            assert!(world.get::<Inked<TextColor>>(own).is_none());
         }
         for own_raw in own_raw {
             assert_eq!(world.get::<Paint<TextColor>>(own_raw), None);
-            assert!(world.get::<Inked>(own_raw).is_none());
+            assert!(world.get::<Inked<TextColor>>(own_raw).is_none());
             assert_eq!(world.get::<TextColor>(own_raw).unwrap().0, raw);
         }
     };
@@ -946,7 +951,9 @@ fn what_comes_into_a_settled_skin_is_painted() {
     assert_eq!(world.get::<ImageNode>(icon).unwrap().color, neon::VIOLET);
     assert_eq!(world.get::<BorderColor>(mark).unwrap().top, neon::VIOLET);
     for text in [text, painted] {
-        let inked = world.get::<Inked>(text).map(Inked::colour);
+        let inked = world
+            .get::<Inked<TextColor>>(text)
+            .map(Inked::<TextColor>::colour);
         assert_eq!(inked, Some(neon::VIOLET));
         assert_eq!(world.get::<TextColor>(text).unwrap().0, neon::VIOLET);
     }
@@ -994,7 +1001,12 @@ fn a_span_added_to_a_label_under_a_fade_is_inked_and_dimmed_once_in_its_frame() 
     let left = world.get::<BackgroundColor>(button).unwrap().0.alpha() / fill.alpha();
     assert!(0.0 < left && left < 1.0, "fading: {left}");
     let ink = skin::ROW.idle.text.resolve(&Palette::NEON);
-    assert_eq!(world.get::<Inked>(span).map(Inked::colour), Some(ink));
+    assert_eq!(
+        world
+            .get::<Inked<TextColor>>(span)
+            .map(Inked::<TextColor>::colour),
+        Some(ink)
+    );
     for (text, name) in [(label, "the label"), (span, "the span")] {
         let shown = world.get::<TextColor>(text).unwrap().0;
         assert_eq!(shown.with_alpha(1.0), ink.with_alpha(1.0), "{name}");

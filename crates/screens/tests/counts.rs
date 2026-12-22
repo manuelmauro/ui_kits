@@ -258,9 +258,9 @@ fn a_press_repaints_only_its_button_from_the_frame_it_lands() {
     let lifting = counts(&[("PickingInteraction", 1), ("VisualState", 1)]);
 
     // neon's label takes another ink as the button is pressed, as its
-    // `Inked`, which the kit draws; pastel's keeps its ink, and nothing of
+    // `Inked<TextColor>`, which the kit draws; pastel's keeps its ink, and nothing of
     // it is written.
-    let inked = counts(&[("Inked", 1), ("TextColor", 1)]);
+    let inked = counts(&[("Inked<TextColor>", 1), ("TextColor", 1)]);
     for (name, mut app) in tea_parties(1200) {
         let inside = match name {
             "pastel" => sum(repaint.clone(), &paper),

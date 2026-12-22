@@ -12,7 +12,7 @@ use bevy::{
 use headless_ui::{
     headless::Dropdown,
     overscroll::EdgeGlow,
-    paint::{ImageTint, Inked, InkedBorder, InkedTint, Paint},
+    paint::{ImageTint, Inked, Paint},
     scroll::Scroll,
 };
 use neon_ui::{
@@ -89,11 +89,13 @@ fn drawn_raw(app: &mut App) -> Vec<(&'static str, Entity)> {
         UnderlineColor
     );
     for e in raw::<BorderColor>(app, |e| {
-        has::<Paint<BorderColor>>(e) || has::<InkedBorder>(e)
+        has::<Paint<BorderColor>>(e) || has::<Inked<BorderColor>>(e)
     }) {
         found.push(("BorderColor", e));
     }
-    for e in raw::<TextColor>(app, |e| has::<Paint<TextColor>>(e) || has::<Inked>(e)) {
+    for e in raw::<TextColor>(app, |e| {
+        has::<Paint<TextColor>>(e) || has::<Inked<TextColor>>(e)
+    }) {
         found.push(("TextColor", e));
     }
     // An image's tint, which is white as Bevy brings it.
@@ -106,7 +108,7 @@ fn drawn_raw(app: &mut App) -> Vec<(&'static str, Entity)> {
         .collect();
     for e in tinted {
         let e = app.world().entity(e);
-        if !has::<Paint<ImageTint>>(e) && !has::<InkedTint>(e) {
+        if !has::<Paint<ImageTint>>(e) && !has::<Inked<ImageTint>>(e) {
             found.push(("ImageNode", e.id()));
         }
     }

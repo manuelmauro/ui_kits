@@ -54,7 +54,8 @@ Slice 4c has landed: the kits write paints, not colours. `themed` and
 `tinted` give a colour component's paint, every kit writer of a colour
 component writes a paint, and an `InkIcon`'s tint and an `InkMark`'s
 border are the widget's ink as a cover over the part's own paint
-(`InkedTint`, `InkedBorder`). What it found is written into the slice,
+(`Inked<ImageTint>`, `Inked<BorderColor>`, as a text's is
+`Inked<TextColor>`). What it found is written into the slice,
 into "The rule", "The token contract", "Who owns text inside a kit
 widget" and "How the used value is worked out".
 
@@ -241,7 +242,7 @@ There are three layers, named as in CSS:
 | Layer | Who writes it | What it is |
 |---|---|---|
 | **Specified** | The game | On a kit widget: its `Skin` and props, and the resources `Palette`, `FocusRing`, `SkinEasing` and `OverscrollGlow`. On any node: `Paint<C>` for each colour component `C` it wants drawn |
-| **Computed** | The kit's look systems | `Paint<C>` on the parts the kit draws (a skinned widget's fill, frame and glow, a pattern layer's ink, a checkbox's box, a bar's fill, the overscroll glow, every node a kit spawns in a palette colour), and a cover over the paint of the text, icons and marks under a `ContentInk` widget, from the widget's ink (`Inked`, `InkedTint`, `InkedBorder`), resolved from the palette and eased between looks |
+| **Computed** | The kit's look systems | `Paint<C>` on the parts the kit draws (a skinned widget's fill, frame and glow, a pattern layer's ink, a checkbox's box, a bar's fill, the overscroll glow, every node a kit spawns in a palette colour), and a cover over the paint of the text, icons and marks under a `ContentInk` widget, from the widget's ink (`Inked<C>`, for each part's `C`), resolved from the palette and eased between looks |
 | **Used** | The kit's derivation, and nothing else | Bevy's `C`, worked out from `Paint<C>` and the focus ring, then dimmed by the fade |
 
 `Paint<C>` is one generic component in `headless_ui::paint`, the module
@@ -325,8 +326,8 @@ paint, as it does today.
 - `Outline` on a focus indicator;
 - `Paint<C>` on a part the kit paints: a skinned widget's own node for
   the components its skin draws;
-- a text's `Inked`, an icon's `InkedTint` or a mark's `InkedBorder`,
-  which the kit gives and takes back.
+- a text's, an icon's or a mark's `Inked<C>` (`C` its `TextColor`,
+  `ImageTint` or `BorderColor`), which the kit gives and takes back.
 
 A `Paint<TextColor>` on text inside a widget is not on this list: the
 kit never writes it, and draws the widget's ink over it while the text
@@ -431,15 +432,15 @@ written.
 
 - **The ink is a cover, not a paint.** `ContentPainter` gives each text
   and span under a widget, down to nested widgets and `OwnTextColor`,
-  the widget's ink as `paint::Inked`: written as the ink changes, and
-  inserted by command where the text has none. Since slice 4c an
-  `InkIcon` and an `InkMark` are inked the same way, each with a cover
-  of its own (`paint::InkedTint` over a `Paint<ImageTint>`,
-  `paint::InkedBorder` over a `Paint<BorderColor>`, each side alike), and
+  the widget's ink as `paint::Inked<TextColor>`: written as the ink
+  changes, and inserted by command where the text has none. Since slice
+  4c an `InkIcon` and an `InkMark` are inked the same way, each with a
+  cover of its own (`Inked<ImageTint>` over a `Paint<ImageTint>`,
+  `Inked<BorderColor>` over a `Paint<BorderColor>`, each side alike), and
   taken back the same way, or as the part loses its `InkIcon` or
   `InkMark`. The derivation draws
   `TextColor` from it over the text's `Paint<TextColor>`, if it has one
-  (`impl Derived for TextColor`, covered by `Inked`), as the ring covers
+  (`impl Derived for TextColor`, covered by `Inked<TextColor>`), as the ring covers
   an outline's paint. Only `Text` and `TextSpan` nodes are inked: a node
   that merely carries a `TextColor` (one Bevy's `Propagate` colours from)
   stays the game's.
@@ -500,9 +501,9 @@ For a node `n` and a colour component `C` the kit owns there:
      nested widget between), the widget's ink, which `ContentPainter`
      gives the text in `Looks` as its `Inked`. It covers the text's paint
      without touching it, so the paint is drawn again in the frame the
-     ink is taken back. The same for an `InkIcon`'s tint (`InkedTint`,
-     the text ink) and an `InkMark`'s `BorderColor` (`InkedBorder`, the
-     mark ink).
+     ink is taken back. The same for an `InkIcon`'s tint
+     (`Inked<ImageTint>`, the text ink) and an `InkMark`'s `BorderColor`
+     (`Inked<BorderColor>`, the mark ink).
    - For `Outline` on an indicator that shows its ring (the plain marker
      `Ringed`, put on and taken off in `FocusRings` by
      `update_focus_rings`), the outline is `FocusRing`'s width, offset and
@@ -1387,13 +1388,15 @@ writes raw colours sees.
        Every writer moved with them (the inventory below). A game's own
        node coloured through them is painted too.
      - *Icons and marks are covered.* `BorderColor` and `ImageTint` are
-       covered components, by `paint::InkedBorder` and
-       `paint::InkedTint`, as `TextColor` is by `Inked`: `ContentPainter`
+       covered components, by `paint::Inked<BorderColor>` and
+       `paint::Inked<ImageTint>`, as `TextColor` is by `Inked<TextColor>`
+       (one generic cover since the review, below): `ContentPainter`
        gives each through `give` (written only on a change, inserted by
        command where missing), and takes it back as the part leaves its
        widget or is put under `OwnTextColor` (`paint_newcomers`, as for
        text), and as it loses its `InkIcon` or `InkMark` (an observer of
-       each, `no_longer_an_icon`, `no_longer_a_mark`). A part taken back
+       each, `no_longer::<InkIcon, ImageTint>` and
+       `no_longer::<InkMark, BorderColor>`). A part taken back
        with no paint is left the ink, undimmed, as its own: slice 3's
        `paint::uninked` became `used::uncover::<C>`, registered for each
        component whose cover is an ink (`Derived::LEAVES_ITS_COVER`;
@@ -1428,7 +1431,7 @@ writes raw colours sees.
        | pastel `pattern::pattern_layer` | the image's tint, through `tinted` | an image with no tint and `Paint<ImageTint>` |
        | pastel `calligraphy::swash` | the image's tint, through `tinted` | the same |
        | `headless_ui::overscroll::glow_edges` | the glow's `BackgroundGradient` | `Paint<BackgroundGradient>` |
-       | `ContentPainter` | an `InkIcon`'s tint through `ImageRedraw`; an `InkMark`'s `BorderColor` | `InkedTint`, `InkedBorder` |
+       | `ContentPainter` | an `InkIcon`'s tint through `ImageRedraw`; an `InkMark`'s `BorderColor` | `Inked<ImageTint>`, `Inked<BorderColor>` |
        | neon `Checkboxes::restyle` | the box's `BorderColor`, the mark's `BackgroundColor` | their paints |
        | neon `update_bars`, and `NeonBar`'s scene | the fill's `BackgroundColor` and `BoxShadow` | their paints |
        | neon `update_dots` | each dot's `BackgroundColor` | its paint |
@@ -1477,6 +1480,15 @@ writes raw colours sees.
        layer's `Paint<ImageTint>` beside the `ImageNodeSize` it marked
        already. `a_settled_screen_writes_nothing` and the other counts
        are as they were.
+     - Its review made the three covers one, `paint::Inked<C>` for the
+       `C` it covers (`Inked<TextColor>`, `Inked<ImageTint>`,
+       `Inked<BorderColor>`): as three types, `InkedTint` and
+       `InkedBorder` had already drifted from `Inked` (no `colour()`,
+       though a game reads them). `ContentPainter` gives and takes back
+       each through one `give` and one `take_back`, and one observer,
+       `no_longer::<M, C>`, takes it off a part that loses its marker `M`.
+       Each covered component's `Derived` is still its own, as what it is
+       drawn as and what its warning says differ.
      - What this ADR had wrong or left out. Its list of the kits' other
        writers ("How the kits colour widgets today", and slice 4's
        scope) left out neon's skin frame, glow and gradient, which

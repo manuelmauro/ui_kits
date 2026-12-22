@@ -77,7 +77,7 @@ Colours work differently, in two ways.
 
 **On kit widgets, the look decides.** A skinned widget's fill, frame and
 glow come from its `Skin`. The text inside it comes from its
-`ContentInk`, which the kit gives each text as its `Inked` (from slice 3
+`ContentInk`, which the kit gives each text as its `Inked<TextColor>` (from slice 3
 on, below). If you write `BackgroundColor` on a skinned
 button, the skin's colour wins: restyle a kit widget by giving it a
 different `Skin`. To keep a different colour on text inside a widget,
@@ -154,7 +154,7 @@ Slice by slice:
   text helpers (`theme::text` and the rest) spawn text with its paint
   already on.
 - **Who owns text inside a kit widget.** The widget's ink is drawn over
-  the text and spans inside it: the kit gives each one an `Inked`, the
+  the text and spans inside it: the kit gives each one an `Inked<TextColor>`, the
   ink as it is now, and takes it back as the text leaves. It never
   writes your paint: a text's own `Paint<TextColor>` is covered while
   the text is in the widget, and drawn again once it is out. The text
@@ -203,8 +203,9 @@ Slice by slice:
   colour component you give them: `tinted(Tint::EDGE, BorderColor::all)`
   is a `Paint<BorderColor>`, so a node of yours coloured through them is
   painted too. An `InkIcon` and an `InkMark` take the widget's ink as a
-  text does, as a cover over their own paint (`InkedTint` over a
-  `Paint<ImageTint>`, `InkedBorder` over a `Paint<BorderColor>`), taken
+  text does, as a cover over their own paint (`Inked<ImageTint>` over a
+  `Paint<ImageTint>`, `Inked<BorderColor>` over a `Paint<BorderColor>`,
+  as a text's `Inked<TextColor>` is over its `Paint<TextColor>`), taken
   back as they leave the widget, are put under `OwnTextColor`, or lose
   their `InkIcon` or `InkMark`. A raw tint or border written on one is
   replaced, with a warning saying to give it `OwnTextColor` and a paint.
