@@ -628,6 +628,67 @@ fn a_widget_changed_to_another_pattern_prints_it() {
     assert_eq!(app.world().get::<PatternLayer>(layer).unwrap().scale, 14.0);
 }
 
+/// A layer whose paint the game takes away is the game's to tint, and its
+/// skin still prints it: with a new skin's pattern and scale in the frame
+/// of the change, and with each look's as the widget eases to it.
+///
+/// Wrong answer: the skin's systems reaching only a layer with a paint,
+/// so one without is never printed again (ruled out by the dots, and the
+/// disabled look's gingham, on the layer with none); and one that tints
+/// it all the same (ruled out by the game's tint kept throughout).
+#[test]
+fn a_layer_without_its_paint_is_printed_still() {
+    let mut app = app();
+    let widget = skinned(&mut app, skin::BUTTON_FORWARD, ());
+    frames(&mut app, 2);
+    let layer = app.world().get::<Children>(widget).unwrap()[0];
+    app.world_mut()
+        .entity_mut(layer)
+        .remove::<Paint<ImageTint>>();
+    let game = Color::srgba(0.2, 0.6, 0.3, 0.5);
+    app.world_mut().get_mut::<ImageNode>(layer).unwrap().color = game;
+    let stripes = skin::BUTTON_FORWARD.idle.pattern.unwrap();
+    let dots = PatternFill {
+        pattern: Pattern::Dots,
+        scale: 14.0,
+        ..stripes
+    };
+    let gingham = PatternFill {
+        pattern: Pattern::Gingham,
+        scale: 10.0,
+        ..stripes
+    };
+    let dotted = Skin {
+        idle: skin::Look {
+            pattern: Some(dots),
+            ..skin::BUTTON_FORWARD.idle
+        },
+        disabled: skin::Look {
+            pattern: Some(gingham),
+            ..skin::DISABLED
+        },
+        ..skin::BUTTON_FORWARD
+    };
+    *app.world_mut().get_mut::<Skin>(widget).unwrap() = dotted;
+    app.update();
+    let image = app.world().get::<ImageNode>(layer).unwrap();
+    assert_eq!(image.image, Pattern::Dots.handle(), "the new skin's");
+    assert_eq!(image.color, game, "the game's tint");
+    assert_eq!(app.world().get::<PatternLayer>(layer).unwrap().scale, 14.0);
+    app.world_mut()
+        .entity_mut(widget)
+        .insert(InteractionDisabled);
+    frames(&mut app, 2);
+    let image = app.world().get::<ImageNode>(layer).unwrap();
+    assert_eq!(
+        image.image,
+        Pattern::Gingham.handle(),
+        "the disabled look's"
+    );
+    assert_eq!(image.color, game, "the game's tint");
+    assert_eq!(app.world().get::<PatternLayer>(layer).unwrap().scale, 10.0);
+}
+
 /// A layer printed under a fading node fades with it from the frame it is
 /// printed: on a widget put there, and on one there whose skin is changed
 /// to one that prints.

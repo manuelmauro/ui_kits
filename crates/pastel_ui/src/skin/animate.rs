@@ -135,14 +135,15 @@ type DressQuery<'w> = (
 /// Widgets whose skin was put on or changed, or that have no layer.
 type Undressed = Or<(Changed<Skin>, Without<SkinPattern>)>;
 
-/// The pattern layers skins print on, and their ink.
+/// The pattern layers skins print on, and their ink: a layer whose paint
+/// the game took away is the game's to tint, and printed all the same.
 type Layers<'w, 's> = Query<
     'w,
     's,
     (
         ImageRedraw,
         &'static mut PatternLayer,
-        &'static mut Paint<ImageTint>,
+        Option<&'static mut Paint<ImageTint>>,
     ),
 >;
 
@@ -270,9 +271,11 @@ pub(super) fn animate_skins(
         }
         *transform = shade.transform();
         if let Some(SkinPattern(layer)) = pattern
-            && let Ok((mut image, mut layer, mut ink)) = layers.get_mut(*layer)
+            && let Ok((mut image, mut layer, ink)) = layers.get_mut(*layer)
         {
-            ink.0 = ImageTint(shade.pattern);
+            if let Some(mut ink) = ink {
+                ink.0 = ImageTint(shade.pattern);
+            }
             reprint(&look, &mut image, &mut layer);
         }
         let content = Ink {
