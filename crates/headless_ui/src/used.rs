@@ -692,10 +692,10 @@ enum Writer {
 struct Drawn<C> {
     /// The tick each [`Writer`] last drew at.
     stamps: [Option<Tick>; 2],
-    /// The nodes warned of, each until it is no longer the kit's to draw.
+    /// The nodes warned of, each until its paint or its cover goes.
     warned: EntityHashSet,
     /// The tint last drawn on each node, of a paint that is a tint
-    /// ([`Found::Tint`]), until it is no longer the kit's to draw.
+    /// ([`Found::Tint`]), until its paint, its cover or its image goes.
     tints: EntityHashMap<Color>,
     of: PhantomData<fn() -> C>,
 }
@@ -765,14 +765,16 @@ impl<C: Derived> Drawn<C> {
         }
     }
 
-    /// Forgets the tint last drawn on `entity`, whose image went: the kit
-    /// draws over the tint of one that comes.
+    /// Forgets the tint last drawn on `entity`, whose image went, or which
+    /// is forgotten whole ([`Drawn::forget`]): the kit draws over the tint
+    /// of an image that comes, or of the node when it draws it again.
     fn unsee(&mut self, entity: Entity) {
         self.tints.remove(&entity);
     }
 
     /// Warns of a write by someone else to `entity`'s `C`, which the kit
-    /// undoes, in a debug build: once, while the kit draws it. What to
+    /// undoes, in a debug build: once, until its paint or its cover goes
+    /// ([`Drawn::forget`]). What to
     /// write instead is its paint, unless `owner` says it is covered and
     /// the cover says otherwise ([`Derived::COVERED`]).
     fn warn(&mut self, entity: Entity, owner: &OwnerItem<C>) {
@@ -903,10 +905,11 @@ fn derive_colours<C: Derived>(
     }
     // Those whose cover went or changed, which changed nothing of theirs.
     again.clear();
-    // What was drawn on a node uncovered is forgotten: it was left the
-    // cover as its own, or is drawn from its paint now.
+    // A node uncovered is forgotten, as one unpainted is: it was left the
+    // cover as its own, or is drawn from its paint now, and is warned of
+    // again, and drawn over, if it is covered again.
     for entity in uncovered.read() {
-        drawn.unsee(entity);
+        drawn.forget(entity);
         again.push(entity);
     }
     if cover.is_changed() {

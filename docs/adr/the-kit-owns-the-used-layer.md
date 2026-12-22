@@ -456,7 +456,9 @@ written.
   it lands.
 - **A write the game makes is never undone in silence by the ink.** A
   raw `TextColor` written on an inked text is undone in its frame, as on
-  any node the kit draws, and a debug build warns once. The warning
+  any node the kit draws, and a debug build warns once for each stay in
+  a widget (since 4c's review: a text that leaves and comes back is
+  warned of again, as a node painted again is). The warning
   says what to write instead: `OwnTextColor` and a `Paint<TextColor>`,
   since a paint alone would be covered (`Derived::COVERED`). A paint the
   game writes on an inked text is kept, covered, and drawn the moment the

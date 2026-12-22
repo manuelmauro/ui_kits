@@ -1309,4 +1309,101 @@ mod tests {
         #[cfg(not(debug_assertions))]
         assert_eq!(warned, Vec::<String>::new());
     }
+
+    /// A raw text, icon and mark moved out of their widget, written by the
+    /// game there, and moved back in: the ink is drawn over each again, and
+    /// the write out of the widget was the game's to make, so nothing is
+    /// warned of.
+    ///
+    /// Wrong answer: the derivation keeping the tint it last drew on the
+    /// icon as it leaves, so the game's tint, written where it was the
+    /// game's, is taken for a write over the ink as it comes back (ruled
+    /// out by no warning).
+    #[test]
+    fn a_raw_part_written_out_of_its_widget_and_moved_back_is_warned_of_nothing() {
+        let (mut app, warnings) = look_app();
+        let p = parts(&mut app);
+        let text = app
+            .world_mut()
+            .spawn((Text::new("raw"), TextColor(BLUE), ChildOf(p.widget)))
+            .id();
+        app.insert_resource(Look(part_ink()));
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        let plain = app
+            .world_mut()
+            .spawn((Node::default(), ChildOf(p.root)))
+            .id();
+        let raw = [text, p.raw_icon, p.raw_mark];
+        for part in raw {
+            app.world_mut().entity_mut(part).insert(ChildOf(plain));
+        }
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        write_raw(&mut app, raw, RED);
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        assert_eq!(tint(&app, p.raw_icon), RED, "the game's");
+        for part in raw {
+            app.world_mut().entity_mut(part).insert(ChildOf(p.widget));
+        }
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        assert_eq!(glyphs(&app, text), GOLD, "inked again");
+        assert_eq!(tint(&app, p.raw_icon), GOLD, "inked again");
+        assert_eq!(border(&app, p.raw_mark), VIOLET, "inked again");
+    }
+
+    /// Writes `colour` raw on a text, an icon and a mark, as the game
+    /// would.
+    fn write_raw(app: &mut App, [text, icon, mark]: [Entity; 3], colour: Color) {
+        let world = app.world_mut();
+        world.get_mut::<TextColor>(text).unwrap().0 = colour;
+        world.get_mut::<ImageNode>(icon).unwrap().color = colour;
+        *world.get_mut::<BorderColor>(mark).unwrap() = BorderColor::all(colour);
+    }
+
+    /// A raw text, icon and mark whose write the kit warned of once while
+    /// inked are warned of again once they have left the widget and come
+    /// back: what the warning says to do differs as the part comes and
+    /// goes, and each stay in a widget is warned of once.
+    ///
+    /// Wrong answer: the nodes warned of kept as the ink is taken back, so
+    /// a part warned of once is never warned of again however often it
+    /// comes back (ruled out by a warning for each, the second time in).
+    #[test]
+    fn a_raw_part_warned_of_is_warned_of_again_once_back_in_its_widget() {
+        let (mut app, warnings) = look_app();
+        let p = parts(&mut app);
+        let text = app
+            .world_mut()
+            .spawn((Text::new("raw"), TextColor(BLUE), ChildOf(p.widget)))
+            .id();
+        let raw = [text, p.raw_icon, p.raw_mark];
+        app.insert_resource(Look(part_ink()));
+        app.update();
+        let plain = app
+            .world_mut()
+            .spawn((Node::default(), ChildOf(p.root)))
+            .id();
+        let mut warned = Vec::new();
+        for _ in 0..2 {
+            write_raw(&mut app, raw, RED);
+            warned.push(warnings.in_a_frame(&mut app));
+            for part in raw {
+                app.world_mut().entity_mut(part).insert(ChildOf(plain));
+            }
+            app.update();
+            for part in raw {
+                app.world_mut().entity_mut(part).insert(ChildOf(p.widget));
+            }
+            app.update();
+        }
+        #[cfg(debug_assertions)]
+        for (stay, warned) in warned.iter().enumerate() {
+            assert_eq!(warned.len(), 3, "stay {stay}: {warned:?}");
+            for part in raw {
+                let named = format!("{part}:");
+                assert!(warned.iter().any(|w| w.contains(&named)), "{warned:?}");
+            }
+        }
+        #[cfg(not(debug_assertions))]
+        assert!(warned.iter().all(Vec::is_empty), "{warned:?}");
+    }
 }
