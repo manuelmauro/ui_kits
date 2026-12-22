@@ -14,7 +14,6 @@ use std::marker::PhantomData;
 
 use bevy::{
     asset::{RenderAssetUsages, uuid::Uuid},
-    ecs::template::template,
     image::ImageSampler,
     picking::Pickable,
     prelude::*,
@@ -268,13 +267,7 @@ impl Swash {
 /// it.
 pub fn swash(swash: Swash, ink: impl Into<Tint>) -> impl Scene {
     let size = swash.size_dp();
-    let image = template(move |_| {
-        Ok(ImageNode {
-            image: swash.handle(),
-            image_mode: NodeImageMode::Stretch,
-            ..default()
-        })
-    });
+    let image = swash.handle();
     let ink = tinted(ink, ImageTint);
     bsn! {
         Node {
@@ -283,7 +276,7 @@ pub fn swash(swash: Swash, ink: impl Into<Tint>) -> impl Scene {
             aspect_ratio: {Some(size.x / size.y)},
             flex_shrink: 1.,
         }
-        @{image}
+        ImageNode { image: {image}, image_mode: NodeImageMode::Stretch }
         @{ink}
         Pickable::IGNORE
         HiddenFromScreenReaders

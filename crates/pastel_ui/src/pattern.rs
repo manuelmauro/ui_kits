@@ -18,7 +18,6 @@ use std::{f32::consts::TAU, marker::PhantomData};
 
 use bevy::{
     asset::{RenderAssetUsages, uuid::Uuid},
-    ecs::template::template,
     image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
     picking::Pickable,
     prelude::*,
@@ -267,16 +266,7 @@ impl Default for PatternLayer {
 /// cut with the corners of the inside of that border ([`round_layers`]).
 /// Put it first among the children, so it lies under the rest.
 pub fn pattern_layer(fill: PatternFill) -> impl Scene {
-    let image = template(move |_| {
-        Ok(ImageNode {
-            image: fill.pattern.handle(),
-            // Its node gives it its size; the part of the texture it shows
-            // is fitted to that size once it is laid out, before it is
-            // first drawn.
-            image_mode: NodeImageMode::Stretch,
-            ..default()
-        })
-    });
+    let image = fill.pattern.handle();
     // The ink is the layer's paint, which the kit tints the image in.
     let ink = tinted(fill.ink, ImageTint);
     bsn! {
@@ -288,7 +278,10 @@ pub fn pattern_layer(fill: PatternFill) -> impl Scene {
             top: px(0),
             bottom: px(0),
         }
-        @{image}
+        // Its node gives it its size; the part of the texture it shows is
+        // fitted to that size once it is laid out, before it is first
+        // drawn.
+        ImageNode { image: {image}, image_mode: NodeImageMode::Stretch }
         @{ink}
         Pickable::IGNORE
     }
