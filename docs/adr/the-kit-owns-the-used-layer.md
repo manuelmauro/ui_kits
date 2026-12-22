@@ -1570,6 +1570,39 @@ writes raw colours sees.
        that drops its gradient must take the paint and the gradient off
        together: the paint alone, taken away, leaves its colours as the
        node's own (slice 1's `unpaint`), so the gradient would stay.
+     - **4c's validation run**, base 73e5117 (`origin/main`) against
+       the reviewed head (4d74d15), four benchmarks the kits' per-frame
+       writers touch, two alternating rounds from separate builds in
+       separate checkouts, binaries checked to differ (shasum `353d8bd`
+       against `de0a5f2`), started with no `rustc` running (load falling
+       from 16 to 5). Criterion medians in µs, least of two; every pair
+       of rounds agreed within 1.3%:
+
+       | Bench | Base | Head | Change | Base rounds | Head rounds |
+       |---|---|---|---|---|---|
+       | `easing/neon/100` | 101.7 | 104.6 | +2.8% | 101.7, 101.8 | 104.6, 105.9 |
+       | `easing/pastel/100` | 116.3 | 126.2 | +8.5% | 116.9, 116.3 | 126.2, 127.0 |
+       | `fading/pastel/100` | 148.3 | 175.3 | +18.2% | 148.3, 148.3 | 175.3, 175.8 |
+       | `idle/neon/tea_party` | 25.3 | 25.8 | +1.7% | 25.5, 25.3 | 25.8, 25.9 |
+
+       Both pastel regressions passed 5%, so they were bisected and
+       profiled. The review's commits cost nothing: the head before them
+       (1632d66) ran 126.9 and 176.7 µs. Covering icons and marks
+       (5191316) took the fade to 159.6 µs and the ease to 120.1, the
+       kits' writers moving to paints (fe04d5d) the rest. Sampled (macOS
+       `sample`, 8 s each), the fade's extra time is in finding each
+       node's share of the fades around it, `Fades::left` and the walk
+       up through `UiTree::above`: 30% of the samples against 18% on the
+       base. The fade looked a node's share up once and dimmed each of
+       its raw colours with it; a pastel skin is now four paints (its
+       fill, frame, shadow and its layer's ink) and the derivation of
+       each looks its share up apart, as each of the fade's `Owner`s did
+       for 4a. The ease has no one hot spot: the derivation's own time
+       grows from under 1% of the samples to 4%, as each frame of an
+       ease now draws four paints a skin wrote. Nothing is wrong in
+       either; working each faded node's share out once a frame, for
+       every derivation to read, is the measured fix, left to be decided
+       with 4d, which takes the fade's own loop away.
 5. **The records.**
    - What it delivers: `hold-back-what-others-write` is marked
      superseded in its colour and outline parts, and the phases ADR's
