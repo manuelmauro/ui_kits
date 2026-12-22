@@ -169,55 +169,73 @@ fn the_glow_can_lag_the_colours() {
     insta::assert_snapshot!(trace(&mut app, button, &script, 4));
 }
 
-/// The button's fill and its paint, as they stand once the looks are
-/// drawn in `Update`.
-#[derive(Resource, Default)]
-struct AfterTheLooks(Option<(Color, Color)>);
-
-fn after_the_looks(
-    buttons: Query<(&Paint<BackgroundColor>, &BackgroundColor), With<Button>>,
-    mut seen: ResMut<AfterTheLooks>,
-) {
-    seen.0 = buttons
-        .single()
-        .ok()
-        .map(|(paint, fill)| (paint.0.0, fill.0));
+/// The colours of a button's fill, frame (its top and its stripe) and
+/// glow: as drawn, or as its paints if `painted`.
+fn colours(world: &World, button: Entity, painted: bool) -> [Color; 4] {
+    let (fill, frame, glow) = if painted {
+        (
+            world.get::<Paint<BackgroundColor>>(button).unwrap().0,
+            world.get::<Paint<BorderColor>>(button).unwrap().0,
+            world.get::<Paint<BoxShadow>>(button).unwrap().0.clone(),
+        )
+    } else {
+        (
+            *world.get::<BackgroundColor>(button).unwrap(),
+            *world.get::<BorderColor>(button).unwrap(),
+            world.get::<BoxShadow>(button).unwrap().clone(),
+        )
+    };
+    // None yet in the frame it spawns, before the kit first draws it.
+    let glow = glow.0.first().map_or(Color::NONE, |shadow| shadow.color);
+    [fill.0, frame.top, frame.left, glow]
 }
 
-/// A skin paints its fill, and the kit alone draws it: as a button eases
-/// to its hover, its `BackgroundColor` is the frame before's all through
-/// `Update`, while its paint moves on, and is the paint once the frame is
-/// drawn; under a fade, the paint dimmed by the fade's share.
+/// The button's colours as painted and as drawn, just after the looks are
+/// eased in `Update`.
+#[derive(Resource, Default)]
+struct AfterTheLooks(Option<([Color; 4], [Color; 4])>);
+
+fn after_the_looks(world: &mut World) {
+    let button = world
+        .query_filtered::<Entity, With<Button>>()
+        .single(world)
+        .ok();
+    let seen = button.map(|b| (colours(world, b, true), colours(world, b, false)));
+    world.resource_mut::<AfterTheLooks>().0 = seen;
+}
+
+/// A skin paints its fill, its frame and its glow, and the kit alone
+/// draws them: as a button eases to its hover, its `BackgroundColor`,
+/// `BorderColor` and `BoxShadow` are the frame before's all through
+/// `Update`, while its paints move on, and are the paints once the frame
+/// is drawn; under a fade, the paints dimmed by the fade's share.
 ///
-/// Wrong answers: a skin that writes the fill's `BackgroundColor` as
-/// well as its paint, two writers of one field (ruled out by the fill as
-/// the frame before's after the looks); and a painted fill the fade
-/// leaves undimmed (ruled out by the fill the fade's share of the paint,
-/// each frame it eases back under the fade).
+/// Wrong answers: a skin that writes the colour components as well as, or
+/// instead of, their paints, two writers of one field or a raw colour the
+/// fade dims only while it tracks raw colours (ruled out by each as the
+/// frame before's after the looks); and a painted colour the fade leaves
+/// undimmed (ruled out by each the fade's share of its paint, each frame
+/// it eases back under the fade).
 #[test]
-fn a_skin_paints_its_fill_and_the_kit_draws_it() {
+fn a_skin_paints_its_fill_frame_and_glow_and_the_kit_draws_them() {
     let mut app = support::kit_app();
     app.init_resource::<AfterTheLooks>()
         .add_systems(Update, after_the_looks.after(UiPhase::Looks));
     let button = button(&mut app);
-    let drawn = |app: &App| app.world().get::<BackgroundColor>(button).unwrap().0;
-    let painted = |app: &App| {
-        app.world()
-            .get::<Paint<BackgroundColor>>(button)
-            .unwrap()
-            .0
-            .0
-    };
-    assert_eq!(drawn(&app), painted(&app), "drawn in its paint");
+    let drawn = |app: &App| colours(app.world(), button, false);
+    let painted = |app: &App| colours(app.world(), button, true);
+    assert_eq!(drawn(&app), painted(&app), "drawn in its paints");
 
     app.world_mut().entity_mut(button).insert(Hovered(true));
     for _ in 0..3 {
         let before = drawn(&app);
         app.update();
-        let (paint, fill) = app.world().resource::<AfterTheLooks>().0.unwrap();
-        assert_ne!(paint, before, "easing");
-        assert_eq!(fill, before, "not written in Update");
-        assert_eq!(drawn(&app), paint, "drawn in its paint");
+        let (paint, used) = app.world().resource::<AfterTheLooks>().0.unwrap();
+        for i in 0..4 {
+            assert_ne!(paint[i], before[i], "easing, {i}");
+        }
+        assert_eq!(used, before, "not written in Update");
+        assert_eq!(drawn(&app), paint, "drawn in its paints");
     }
 
     // White, so its alpha is the fade's share.
@@ -236,7 +254,7 @@ fn a_skin_paints_its_fill_and_the_kit_draws_it() {
         app.update();
         let left = app.world().get::<BackgroundColor>(white).unwrap().0.alpha();
         assert!(0.0 < left && left < 1.0, "fading: {left}");
-        let paint = painted(&app);
-        assert_eq!(drawn(&app), paint.with_alpha(paint.alpha() * left));
+        let faded = painted(&app).map(|paint| paint.with_alpha(paint.alpha() * left));
+        assert_eq!(drawn(&app), faded);
     }
 }

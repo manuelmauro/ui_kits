@@ -14,6 +14,7 @@ use headless_ui::{
     anim::{AfterFade, FadeOut},
     children::ReplaceChildrenExt,
     interaction::{Interactive, VisualState},
+    paint::{ImageTint, Paint},
 };
 use pastel_ui::{
     PastelUiPlugin,
@@ -655,6 +656,73 @@ fn a_layer_printed_under_a_fade_fades_with_it() {
     *app.world_mut().get_mut::<Skin>(quiet).unwrap() = skin::BUTTON_FORWARD;
     app.update();
     assert_eq!(ink(&app, quiet).alpha(), 0.0, "changed under the fade");
+}
+
+/// The colours of a widget's fill, frame, shadow and pattern ink: as
+/// drawn, or as their paints if `painted`.
+fn sheet(app: &App, widget: Entity, painted: bool) -> [Color; 4] {
+    let world = app.world();
+    let layer = world.get::<Children>(widget).unwrap()[0];
+    assert!(world.get::<PatternLayer>(layer).is_some(), "its layer");
+    if painted {
+        [
+            world.get::<Paint<BackgroundColor>>(widget).unwrap().0.0,
+            world.get::<Paint<BorderColor>>(widget).unwrap().0.top,
+            world.get::<Paint<BoxShadow>>(widget).unwrap().0.0[0].color,
+            world.get::<Paint<ImageTint>>(layer).unwrap().0.0,
+        ]
+    } else {
+        [
+            world.get::<BackgroundColor>(widget).unwrap().0,
+            world.get::<BorderColor>(widget).unwrap().top,
+            world.get::<BoxShadow>(widget).unwrap().0[0].color,
+            world.get::<ImageNode>(layer).unwrap().color,
+        ]
+    }
+}
+
+/// A skin paints its fill, its frame, its shadow and its pattern's ink,
+/// the last on its layer, and the kit alone draws them: as a widget eases
+/// to another look under a fade, each is drawn as its paint, which moves
+/// on, dimmed once by the fade's share, and in full once the fade is
+/// taken away.
+///
+/// Wrong answers: a skin that writes the colour components themselves, a
+/// raw colour the fade dims only while it tracks raw colours, and a
+/// pattern's ink written through `ImageRedraw` (ruled out by the paints,
+/// each drawn); and a paint dimmed twice, or not at all (ruled out by the
+/// fade's share exactly).
+#[test]
+fn a_skin_paints_its_sheet_and_its_ink_and_the_kit_draws_them() {
+    let mut app = app();
+    let faded = app
+        .world_mut()
+        .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+        .id();
+    let widget = skinned(&mut app, skin::BUTTON_FORWARD, ChildOf(faded));
+    frames(&mut app, 3);
+    assert_eq!(sheet(&app, widget, false), sheet(&app, widget, true));
+    app.world_mut()
+        .entity_mut(faded)
+        .insert(FadeOut::new(1.0, AfterFade::Stay));
+    *app.world_mut().get_mut::<Skin>(widget).unwrap() = skin::BUTTON;
+    for _ in 0..3 {
+        let before = sheet(&app, widget, true);
+        app.update();
+        let painted = sheet(&app, widget, true);
+        assert_ne!(painted, before, "easing");
+        let left = app.world().get::<BackgroundColor>(faded).unwrap().0.alpha();
+        assert!(0.0 < left && left < 1.0, "fading: {left}");
+        let once = painted.map(|c| c.with_alpha(c.alpha() * left));
+        assert_eq!(sheet(&app, widget, false), once, "dimmed once");
+    }
+    app.world_mut().entity_mut(faded).remove::<FadeOut>();
+    app.update();
+    assert_eq!(
+        sheet(&app, widget, false),
+        sheet(&app, widget, true),
+        "in full"
+    );
 }
 
 /// What the kit spawns off the pointer, under a fading node, is off it
