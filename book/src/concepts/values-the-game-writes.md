@@ -107,7 +107,7 @@ exactly what the fade left it as.
 
 > **Accepted, landing in slices.** The ADR's
 > [slice list](https://github.com/manuelmauro/ui_kits/blob/main/docs/adr/the-kit-owns-the-used-layer.md#migration-in-vertical-slices)
-> says which slices have landed. Until the last colour slice (slice 4),
+> says which slices have landed. Until the last colour slice (slice 4d),
 > the fade keeps dimming the colours a node has without a `Paint<C>`, so
 > a game that colours its nodes with Bevy's own colour components sees no
 > change. Each change below names the slice it comes in, and what this
@@ -195,11 +195,22 @@ Slice by slice:
     one it waits, and an image that comes, even one you put in place of
     another, is drawn in it. An image you take away is not given back.
 
-  The kits' own writers move to paints after that, in slice 4c.
-- **In slice 4, the breaking one,** you colour nodes a fade may reach
+- **From slice 4c on, the kits write paints, not colours.** Every
+  colour a kit draws is a paint the kit derives: its skins' fills,
+  frames, glows, shadows and pattern inks, its checkboxes, bars, dots
+  and charts, the overscroll glow, and every node it spawns in a palette
+  colour. The kits' `themed` and `tinted` helpers produce a paint of the
+  colour component you give them: `tinted(Tint::EDGE, BorderColor::all)`
+  is a `Paint<BorderColor>`, so a node of yours coloured through them is
+  painted too. An `InkIcon` and an `InkMark` take the widget's ink as a
+  text does, as a cover over their own paint (`InkedTint` over a
+  `Paint<ImageTint>`, `InkedBorder` over a `Paint<BorderColor>`), taken
+  back as they leave the widget, are put under `OwnTextColor`, or lose
+  their `InkIcon` or `InkMark`. A raw tint or border written on one is
+  replaced, with a warning saying to give it `OwnTextColor` and a paint.
+- **In slice 4d, the breaking one,** you colour nodes a fade may reach
   through `Paint<C>`, such as `Paint<BackgroundColor>`, and not through
-  Bevy's colour components. The kits' `themed` and `tinted` helpers
-  produce paints from then on. A node under a fade that is coloured only
+  Bevy's colour components. A node under a fade that is coloured only
   with raw Bevy components stops fading, and a debug build warns once
   per such node.
 

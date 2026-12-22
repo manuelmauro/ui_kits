@@ -106,9 +106,9 @@ in pastel). The core's `ContentPainter`
 walks down from the widget and colours each one, stopping at nested
 widgets (they paint their own content) and at `OwnTextColor`, which
 keeps the ink off the node it is on and everything under it: text,
-icons and marks alike. A text is given the ink as its `Inked`, which the
-kit draws over the text's own paint, and takes back as the text leaves
-(see
+icons and marks alike. A text is given the ink as its `Inked`, an icon
+as its `InkedTint` and a mark as its `InkedBorder`, which the kit draws
+over the part's own paint, and takes back as the part leaves (see
 [Values the game writes](values-the-game-writes.md#in-slices-the-kit-owns-the-used-layer)).
 
 The whole contract between a look and the core has five steps. A kit
@@ -120,11 +120,13 @@ them. Then, in each frame, the kit:
    `UiPhase::VisualStates`;
 2. eases the widget's look towards that state's `Look`, at the rate
    `SkinEasing` sets, in `UiPhase::Looks`;
-3. writes the widget's fill, frame and shadow (from
-   [used-layer slice 1](values-the-game-writes.md#in-slices-the-kit-owns-the-used-layer)
-   on, neon gives its fill as a `Paint<BackgroundColor>`), and its
-   `ContentInk`, and paints the content with that ink in the same
-   system (from slice 3 on, the text's ink as its `Inked`).
+3. writes the widget's fill, frame and shadow as its paints
+   (`Paint<BackgroundColor>`, `Paint<BorderColor>`, `Paint<BoxShadow>`,
+   which the kit draws: see
+   [Values the game writes](values-the-game-writes.md#in-slices-the-kit-owns-the-used-layer)),
+   and its `ContentInk`, and paints the content with that ink in the
+   same system, as each part's cover (`Inked`, `InkedTint`,
+   `InkedBorder`).
 
 And it keeps `FocusRing` and `OverscrollGlow` in step with its palette,
 as above. A third kit would follow the same steps. headless_ui's README
@@ -144,8 +146,10 @@ tilt. Your own skins usually start from one of the kit's looks:
 `Look { glow_radius: 26.0, ..skin::ROW.hover }`.
 
 Other colours resolve once, as the scene spawns. That covers a game's
-own nodes coloured with `theme::themed` or `theme::tinted`, and they
-keep the palette they spawned with. So set the palette before you spawn.
+own nodes coloured with `theme::themed` or `theme::tinted`, which give
+the node a paint of the colour component (`Paint<BackgroundColor>` from
+`tinted(Tint::CARD, BackgroundColor)`), and they keep the palette they
+spawned with. So set the palette before you spawn.
 
 ## Why split it this way
 
