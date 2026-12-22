@@ -94,7 +94,7 @@ pub struct OwnTextColor;
 /// undimmed, as a raw colour of its own, which the game writes from then
 /// on. It is the kit's: a game reads it, and doesn't write it. A copy of a
 /// part doesn't copy it: the copy is inked where it lands.
-#[derive(Component, Reflect)]
+#[derive(Component, Clone, Copy, Debug, PartialEq, Reflect)]
 #[component(clone_behavior = Ignore)]
 #[reflect(Component, Clone, PartialEq, Debug)]
 pub struct Inked<C: Paintable>(Color, #[reflect(ignore)] PhantomData<fn() -> C>);
@@ -108,26 +108,6 @@ impl<C: Paintable> Inked<C> {
     /// The colour the part takes from its widget.
     pub fn colour(&self) -> Color {
         self.0
-    }
-}
-
-impl<C: Paintable> Clone for Inked<C> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<C: Paintable> Copy for Inked<C> {}
-
-impl<C: Paintable> PartialEq for Inked<C> {
-    fn eq(&self, other: &Self) -> bool {
-        self.0 == other.0
-    }
-}
-
-impl<C: Paintable> std::fmt::Debug for Inked<C> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("Inked").field(&self.0).finish()
     }
 }
 
