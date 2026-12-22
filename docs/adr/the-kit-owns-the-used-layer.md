@@ -452,7 +452,8 @@ written.
   does: inked, with the ink of the nearest widget above, or not. Taken
   back, a text with a paint is drawn from its paint in that frame; one
   without is left the ink, undimmed, as a raw colour of its own
-  (`paint::uninked`), which the fade dims from there and the game writes
+  (`used::uncover::<C>`, which does the same for an icon's tint and a
+  mark's border), which the fade dims from there and the game writes
   as it likes. A copy of a text doesn't copy `Inked`: it is inked where
   it lands.
 - **A write the game makes is never undone in silence by the ink.** A
@@ -1099,7 +1100,9 @@ writes raw colours sees.
      - *4d, the breaking change:* `ColourTracks` and the rest of
        `anim/colours.rs` go, with the 15 tests listed, and a raw colour
        under a fade is warned of once per node; with it, slice 5's
-       records.
+       records. `uncover`'s and `unpaint`'s docs say the fade dims what
+       they leave as a node's own: that goes with the fade, and they are
+       reworded with it.
    - **What `used::Derived` leaves to this slice, and why.** Slice 2's
      review asked whether `Derived` carries these components as it
      stands. Three things it doesn't, each left here on purpose:
@@ -1401,8 +1404,8 @@ writes raw colours sees.
        `paint::uninked` became `used::uncover::<C>`, registered for each
        component whose cover is an ink (`Derived::LEAVES_ITS_COVER`;
        not the outline, whose ring leaves the indicator to
-       `derive_outlines`). The derivation forgets the tint it last drew
-       on a node uncovered (`Drawn::unsee`), so a tint left as the
+       `derive_outlines`). The derivation forgets a node uncovered
+       (`Drawn::forget`, since the review, below), so a tint left as the
        node's own is not taken for a write if the node is inked again.
      - *`derived!` restructured,* as 4b's review asked: its lists
        conflated "covered" with "drawn as itself", and a tint is drawn
@@ -1415,6 +1418,31 @@ writes raw colours sees.
        `derived!(itself: { bare: …; covered: TextColor, BorderColor;
        laid_out: Outline; } own: { bare: TextBackgroundColor,
        TextCursor, InlineImageTint; covered: ImageTint; })`.
+     - *Making a component paintable,* restating 4b's list for
+       `derived!`'s four slots (its doc comment says the same), until 4d
+       deletes the fade's colour work. Every component takes its name in
+       one slot; its `Colours`, beside the others in `paint::sealed`, if
+       the fade didn't already know it; an `Owner<C>` field in the fade's
+       `Painted`, handed to `unpainted` with its target (or `untinted`);
+       and a `Fixture`, which every slot but `laid_out` runs the generic
+       tests on (`each_drawn`). Then, by slot:
+       - *`itself`, `bare`:* nothing more. The macro writes its
+         `Paintable`, `Paints` and `UsedValue` (`drawn_as_itself!`), and
+         its `Derived` (`uncovered!`).
+       - *`itself`, `covered`:* its `Derived` by hand, naming its cover
+         (`Covered`, `Cover`), `COVERED`'s advice and
+         `LEAVES_ITS_COVER`; the macro writes the rest, as for a bare
+         one. A cover that is a widget's ink is an `Inked<C>`, which
+         `ContentPainter` gives and takes back.
+       - *`itself`, `laid_out`:* the outline alone, covered by the ring;
+         its `Derived` by hand, and tests of its own, as it is laid out
+         before layout as well as drawn.
+       - *`own`, `bare`:* its `Paints` and `UsedValue` by hand, beside
+         each other in `used` (for a paint of a type of the kit's, the
+         type, with its `Default` and its reflection); the macro writes
+         its `Paintable` and `Derived`.
+       - *`own`, `covered`:* its `Paints`, `UsedValue` and `Derived` by
+         hand; the macro writes its `Paintable` alone.
      - *The writer inventory,* grepped across the kits' non-test code
        for writes of `BackgroundColor`, `BorderColor`, `Outline`, the
        gradients, `BoxShadow`, `TextColor`, `TextShadow`,
@@ -1489,6 +1517,44 @@ writes raw colours sees.
        `no_longer::<M, C>`, takes it off a part that loses its marker `M`.
        Each covered component's `Derived` is still its own, as what it is
        drawn as and what its warning says differ.
+     - Its review found the slice's own tests weaker than their claims,
+       and two defects:
+       - `every_colour_a_kit_draws_on_a_screen_is_a_paint` saw a raw
+         colour only on a node with no paint of it, and every node a kit
+         spawns through `themed` or `tinted` has its paint, so a writer
+         left raw after spawning is undone in its frame, unseen:
+         `update_dots` put back on `&mut BackgroundColor` passed. It now
+         listens for the warnings, through `ui_testkit::Warnings` (moved
+         there from `used`'s tests), and asserts none, and it looks for
+         the three components it had left out (an outline, a cursor's
+         style, an inline image's tint), naming each node by what is on
+         it. What it can't see, a raw colour equal to Bevy's default, its
+         doc says.
+       - pastel's skin test compared the four colours as one: a pattern
+         ink written through `ImageRedraw` again passed, the others
+         moving. Each must move now, between two looks that differ in all
+         four.
+       - A node uncovered was forgotten only in part (`Drawn::unsee`,
+         which nothing pinned): one warned of stayed warned of, so a raw
+         text, icon or mark warned of in a widget was never warned of
+         again after it left and came back, a text since slice 3. It is
+         forgotten whole now, as an unpainted one is
+         (`a_raw_part_warned_of_is_warned_of_again_once_back_in_its_widget`,
+         and `a_raw_part_written_out_of_its_widget_and_moved_back_is_warned_of_nothing`
+         for the tint).
+       - pastel's layers query required the layer's `Paint<ImageTint>`,
+         so a layer whose paint a game took away was never printed again
+         (`a_layer_without_its_paint_is_printed_still`); the paint is
+         optional now.
+       - Weighed and left: writing the layer's paint only when its ink
+         changes (every other paint of the skin is written in each frame
+         it eases, and the derivation marks the image only on a change);
+         keying `derived!`'s test exclusion on something other than its
+         `laid_out` slot (the slot holds one type, the outline, so
+         nothing else can drop out by it); a helper to take a paint and
+         its component off at once (a tuple removal does it, as neon's
+         skin does; the book says so); and `With<ImageNode>` on the
+         painter's icons (a cover waits for its image, as a paint does).
      - What this ADR had wrong or left out. Its list of the kits' other
        writers ("How the kits colour widgets today", and slice 4's
        scope) left out neon's skin frame, glow and gradient, which

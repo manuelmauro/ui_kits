@@ -137,7 +137,9 @@ Slice by slice:
   that covers painted backgrounds.
 - **Taking a `Paint<C>` away** leaves the node the paint's colours,
   undimmed, as its own. Under a fade, the fade dims them from there and
-  puts them back in full.
+  puts them back in full. To take the colour off too, remove both at
+  once, `remove::<(Paint<BackgroundGradient>, BackgroundGradient)>()`:
+  the paint alone would leave the gradient drawn.
 - **From slice 2 on, you give a node an outline with
   `Paint<Outline>`.** The kit lays it out from the paint's width and
   offset before layout, and draws its colour in `FinalPaint`, dimmed
