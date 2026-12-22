@@ -37,15 +37,16 @@ pub use presets::{
 /// [`InteractionDisabled`](bevy::ui::InteractionDisabled). Widgets ease
 /// between them.
 ///
-/// The skin writes the widget's fill as its
-/// [`Paint<BackgroundColor>`](crate::paint::Paint), which the kit
-/// draws: a write to the widget's `BackgroundColor` is undone in its
-/// frame. A write to the paint itself isn't told from the skin's, and
+/// The skin writes the widget's fill, its gradient, its frame and its
+/// glow as its [`Paint`](crate::paint::Paint)s of `BackgroundColor`,
+/// `BackgroundGradient`, `BorderColor` and `BoxShadow`, which the kit
+/// draws: a write to one of those components on the widget is undone in
+/// its frame. A write to a paint itself isn't told from the skin's, and
 /// the skin writes over it the next time the look eases. To colour a
-/// widget, give it a skin with that look. The text inside it is drawn in
-/// the look's text colour (see [`Look::text`]), over any paint of its own:
-/// to keep text of your own there, mark it [`OwnTextColor`] and give it a
-/// `Paint<TextColor>` of its own.
+/// widget, give it a skin with that look. The text, [`SkinIcon`]s and
+/// [`SkinStripe`]s inside it are drawn in the look's ink (see
+/// [`Look::text`]), over any paint of their own: to keep one of your own
+/// there, mark it [`OwnTextColor`] and give it a paint of its own.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Reflect)]
 #[reflect(Component, Clone, Default)]
 #[require(SkinState)]

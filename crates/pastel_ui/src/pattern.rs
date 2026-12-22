@@ -18,11 +18,14 @@ use std::{f32::consts::TAU, marker::PhantomData};
 
 use bevy::{
     asset::{RenderAssetUsages, uuid::Uuid},
+    ecs::template::template,
     image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
     picking::Pickable,
     prelude::*,
 };
-use headless_ui::{a11y::HiddenFromScreenReaders, redraw::ImageRedraw, schedule::UiPhase};
+use headless_ui::{
+    a11y::HiddenFromScreenReaders, paint::ImageTint, redraw::ImageRedraw, schedule::UiPhase,
+};
 
 use wgpu_types::{Extent3d, TextureDimension, TextureFormat};
 
@@ -264,15 +267,18 @@ impl Default for PatternLayer {
 /// cut with the corners of the inside of that border ([`round_layers`]).
 /// Put it first among the children, so it lies under the rest.
 pub fn pattern_layer(fill: PatternFill) -> impl Scene {
-    let image = tinted(fill.ink, move |ink| ImageNode {
-        image: fill.pattern.handle(),
-        color: ink,
-        // Its node gives it its size; the part of the texture it shows is
-        // fitted to that size once it is laid out, before it is first
-        // drawn.
-        image_mode: NodeImageMode::Stretch,
-        ..default()
+    let image = template(move |_| {
+        Ok(ImageNode {
+            image: fill.pattern.handle(),
+            // Its node gives it its size; the part of the texture it shows
+            // is fitted to that size once it is laid out, before it is
+            // first drawn.
+            image_mode: NodeImageMode::Stretch,
+            ..default()
+        })
     });
+    // The ink is the layer's paint, which the kit tints the image in.
+    let ink = tinted(fill.ink, ImageTint);
     bsn! {
         PatternLayer { scale: {fill.scale} }
         Node {
@@ -283,6 +289,7 @@ pub fn pattern_layer(fill: PatternFill) -> impl Scene {
             bottom: px(0),
         }
         @{image}
+        @{ink}
         Pickable::IGNORE
     }
 }

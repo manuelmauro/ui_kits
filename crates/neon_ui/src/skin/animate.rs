@@ -26,7 +26,7 @@ pub fn skinned(skin: Skin) -> impl Scene {
     let idle = skin.idle;
     let gradient = skin.has_gradient();
     let fill = tinted(idle.fill, move |fill| {
-        Paint(BackgroundColor(if gradient { Color::NONE } else { fill }))
+        BackgroundColor(if gradient { Color::NONE } else { fill })
     });
     let fill_gradient = gradient.then(|| {
         themed(move |p| {
@@ -142,17 +142,17 @@ type SkinQuery<'w> = (
     &'w mut SkinState,
     &'w mut ContentInk,
     &'w mut Paint<BackgroundColor>,
-    Option<&'w mut BackgroundGradient>,
-    &'w mut BorderColor,
-    &'w mut BoxShadow,
+    Option<&'w mut Paint<BackgroundGradient>>,
+    &'w mut Paint<BorderColor>,
+    &'w mut Paint<BoxShadow>,
     &'w mut UiTransform,
 );
 
 /// Eases every skinned widget towards the look of its interaction state and
-/// colours the text inside it to match. The fill is written as the
-/// widget's [`Paint`], which the kit draws, dimmed under a fade; the frame,
-/// glow and gradient as Bevy's components. Asks for the next frame while a
-/// widget is still easing.
+/// colours the text inside it to match. The fill, its gradient, the frame
+/// and the glow are written as the widget's [`Paint`]s, which the kit
+/// draws, dimmed under a fade. Asks for the next frame while a widget is
+/// still easing.
 pub(super) fn animate_skins(
     mut widgets: Query<SkinQuery>,
     mut painter: ContentPainter,
@@ -196,26 +196,31 @@ pub(super) fn animate_skins(
 
         match (gradient, skin.has_gradient()) {
             (Some(mut gradient), true) => {
-                paint_gradient(&mut gradient, &look);
+                paint_gradient(&mut gradient.0, &look);
                 fill.0.0 = Color::NONE;
             }
             (None, true) => {
-                commands.entity(entity).try_insert(gradient_of(&look));
+                commands
+                    .entity(entity)
+                    .try_insert(Paint(gradient_of(&look)));
                 fill.0.0 = Color::NONE;
             }
             (Some(_), false) => {
-                commands.entity(entity).try_remove::<BackgroundGradient>();
+                // The paint and what the kit drew from it.
+                commands
+                    .entity(entity)
+                    .try_remove::<(Paint<BackgroundGradient>, BackgroundGradient)>();
                 fill.0.0 = look.fill;
             }
             (None, false) => fill.0.0 = look.fill,
         }
-        *border = BorderColor {
+        border.0 = BorderColor {
             top: look.edge,
             right: look.edge,
             bottom: look.edge,
             left: look.stripe,
         };
-        if let Some(style) = shadow.0.first_mut() {
+        if let Some(style) = shadow.0.0.first_mut() {
             style.color = look.glow;
             style.blur_radius = px(look.glow_radius);
             style.spread_radius = px(look.glow_spread);

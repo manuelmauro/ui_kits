@@ -14,11 +14,12 @@ use std::marker::PhantomData;
 
 use bevy::{
     asset::{RenderAssetUsages, uuid::Uuid},
+    ecs::template::template,
     image::ImageSampler,
     picking::Pickable,
     prelude::*,
 };
-use headless_ui::a11y::HiddenFromScreenReaders;
+use headless_ui::{a11y::HiddenFromScreenReaders, paint::ImageTint};
 use wgpu_types::{Extent3d, TextureDimension, TextureFormat};
 
 use crate::theme::{Tint, tinted};
@@ -267,12 +268,14 @@ impl Swash {
 /// it.
 pub fn swash(swash: Swash, ink: impl Into<Tint>) -> impl Scene {
     let size = swash.size_dp();
-    let image = tinted(ink, move |color| ImageNode {
-        image: swash.handle(),
-        color,
-        image_mode: NodeImageMode::Stretch,
-        ..default()
+    let image = template(move |_| {
+        Ok(ImageNode {
+            image: swash.handle(),
+            image_mode: NodeImageMode::Stretch,
+            ..default()
+        })
     });
+    let ink = tinted(ink, ImageTint);
     bsn! {
         Node {
             width: px(size.x),
@@ -281,6 +284,7 @@ pub fn swash(swash: Swash, ink: impl Into<Tint>) -> impl Scene {
             flex_shrink: 1.,
         }
         @{image}
+        @{ink}
         Pickable::IGNORE
         HiddenFromScreenReaders
     }

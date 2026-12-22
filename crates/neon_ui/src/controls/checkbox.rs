@@ -2,6 +2,7 @@
 //! unchecked.
 
 use bevy::{ecs::system::SystemParam, prelude::*, ui::Checked, ui_widgets::Checkbox};
+use headless_ui::paint::Paint;
 
 use super::Names;
 use crate::{
@@ -115,13 +116,14 @@ fn mark_colors(checked: bool) -> (Tint, Tint) {
 struct Checkboxes<'w, 's> {
     skins: Query<'w, 's, &'static mut Skin, With<NeonCheckbox>>,
     children: Query<'w, 's, &'static Children>,
-    frames: Query<'w, 's, &'static mut BorderColor, With<CheckFrame>>,
-    marks: Query<'w, 's, &'static mut BackgroundColor, With<CheckMark>>,
+    frames: Query<'w, 's, &'static mut Paint<BorderColor>, With<CheckFrame>>,
+    marks: Query<'w, 's, &'static mut Paint<BackgroundColor>, With<CheckMark>>,
     palette: Res<'w, Palette>,
 }
 
 impl Checkboxes<'_, '_> {
-    /// Restyles a checkbox for its new state; the skin eases the row over.
+    /// Restyles a checkbox for its new state, its box and mark as their
+    /// paints; the skin eases the row over.
     fn restyle(&mut self, entity: Entity, checked: bool) {
         let Ok(mut skin) = self.skins.get_mut(entity) else {
             return;
@@ -131,10 +133,10 @@ impl Checkboxes<'_, '_> {
         let (frame, mark) = (frame.resolve(&self.palette), mark.resolve(&self.palette));
         for part in self.children.iter_descendants(entity) {
             if let Ok(mut border) = self.frames.get_mut(part) {
-                *border = BorderColor::all(frame);
+                border.0 = BorderColor::all(frame);
             }
             if let Ok(mut fill) = self.marks.get_mut(part) {
-                fill.0 = mark;
+                fill.0.0 = mark;
             }
         }
     }

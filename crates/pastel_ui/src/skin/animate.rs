@@ -2,15 +2,15 @@
 //! and every frame each skinned widget eases ([`SkinEasing`]) towards the
 //! look of its [`VisualState`], its pattern, lift and tilt included.
 
-use bevy::prelude::*;
+use bevy::{ecs::template::template, prelude::*};
 use headless_ui::{
     interaction::VisualState,
-    paint::{ContentInk, ContentPainter, Ink},
+    paint::{ContentInk, ContentPainter, ImageTint, Ink, Paint},
     redraw::{ImageRedraw, ImageRedrawItem},
     schedule::NextFrame,
 };
 
-use super::{EDGE_WIDTH, Look, Shade, Skin, SkinIcon};
+use super::{EDGE_WIDTH, Look, Shade, Skin};
 use crate::{
     pattern::{PatternFill, PatternLayer, pattern_layer},
     theme::{Palette, Tint, themed},
@@ -43,7 +43,12 @@ pub fn skinned(skin: Skin) -> impl Scene {
     let fill = themed(move |p| BackgroundColor(idle.resolve(p).fill));
     let edge = themed(move |p| BorderColor::all(idle.resolve(p).edge));
     let shadow = themed(move |p| BoxShadow(vec![idle.resolve(p).box_shadow()]));
-    let transform = themed(move |p| idle.resolve(p).transform());
+    // Not a colour, so no paint: the skin writes it.
+    let transform = template(move |context| {
+        Ok(idle
+            .resolve(Palette::of(context.entity.world()))
+            .transform())
+    });
     bsn! {
         skin
         Node { border: UiRect::all(px(EDGE_WIDTH)) }
@@ -130,8 +135,16 @@ type DressQuery<'w> = (
 /// Widgets whose skin was put on or changed, or that have no layer.
 type Undressed = Or<(Changed<Skin>, Without<SkinPattern>)>;
 
-/// The pattern layers skins print on.
-type Layers<'w, 's> = Query<'w, 's, (ImageRedraw, &'static mut PatternLayer), Without<SkinIcon>>;
+/// The pattern layers skins print on, and their ink.
+type Layers<'w, 's> = Query<
+    'w,
+    's,
+    (
+        ImageRedraw,
+        &'static mut PatternLayer,
+        &'static mut Paint<ImageTint>,
+    ),
+>;
 
 /// Prints `layer` with the pattern of `look`, the one a widget shows or
 /// eases to, at its scale. A look without one keeps the pattern printed,
@@ -170,7 +183,7 @@ pub(super) fn dress_skins(
         }
         let look = skin.look(*state);
         if let Some(SkinPattern(layer)) = printed {
-            if let Ok((mut image, mut layer)) = layers.get_mut(*layer) {
+            if let Ok((mut image, mut layer, _)) = layers.get_mut(*layer) {
                 reprint(&look, &mut image, &mut layer);
             }
             continue;
@@ -199,19 +212,20 @@ type SkinQuery<'w> = (
     &'w VisualState,
     &'w mut SkinState,
     &'w mut ContentInk,
-    &'w mut BackgroundColor,
-    &'w mut BorderColor,
-    &'w mut BoxShadow,
+    &'w mut Paint<BackgroundColor>,
+    &'w mut Paint<BorderColor>,
+    &'w mut Paint<BoxShadow>,
     &'w mut UiTransform,
     Option<&'w SkinPattern>,
 );
 
 /// Eases every skinned widget towards the look of its state and colours
-/// what is inside it to match. Asks for the next frame while a widget is
-/// still easing.
+/// what is inside it to match. The fill, frame and shadow are written as
+/// the widget's [`Paint`]s, and the pattern's ink as its layer's, which
+/// the kit draws, dimmed under a fade. Asks for the next frame while a
+/// widget is still easing.
 pub(super) fn animate_skins(
     mut widgets: Query<SkinQuery>,
-    // Disjoint from the icons the painter tints.
     mut layers: Layers,
     mut painter: ContentPainter,
     (palette, easing, mut next): (Res<Palette>, Res<SkinEasing>, NextFrame),
@@ -248,17 +262,17 @@ pub(super) fn animate_skins(
         }
         shown.0 = Some(shade);
 
-        bg.0 = shade.fill;
-        *border = BorderColor::all(shade.edge);
-        match shadow.0.first_mut() {
+        bg.0.0 = shade.fill;
+        border.0 = BorderColor::all(shade.edge);
+        match shadow.0.0.first_mut() {
             Some(style) => *style = shade.box_shadow(),
-            None => shadow.0.push(shade.box_shadow()),
+            None => shadow.0.0.push(shade.box_shadow()),
         }
         *transform = shade.transform();
         if let Some(SkinPattern(layer)) = pattern
-            && let Ok((mut image, mut layer)) = layers.get_mut(*layer)
+            && let Ok((mut image, mut layer, mut ink)) = layers.get_mut(*layer)
         {
-            image.tint(shade.pattern);
+            ink.0 = ImageTint(shade.pattern);
             reprint(&look, &mut image, &mut layer);
         }
         let content = Ink {

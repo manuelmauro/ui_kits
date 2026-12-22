@@ -1,6 +1,7 @@
 //! [`NeonDots`]: a row of dots, one per step, the current one lit.
 
 use bevy::{color::Mix, prelude::*};
+use headless_ui::paint::Paint;
 
 use crate::theme::{Palette, Tint, tinted};
 
@@ -90,7 +91,7 @@ pub struct Dot {
 pub(super) fn update_dots(
     rows: Query<(Entity, &NeonDots), Changed<NeonDots>>,
     children: Query<&Children>,
-    mut dots: Query<(&Dot, &mut Node, &mut BackgroundColor)>,
+    mut dots: Query<(&Dot, &mut Node, &mut Paint<BackgroundColor>)>,
     palette: Res<Palette>,
 ) {
     for (entity, row) in &rows {
@@ -112,8 +113,8 @@ pub(super) fn update_dots(
                 } else {
                     palette.edge.mix(&palette.pointer, lit)
                 };
-                if color.0 != fill {
-                    color.0 = fill;
+                if color.0.0 != fill {
+                    color.0.0 = fill;
                 }
             }
         }

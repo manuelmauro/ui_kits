@@ -23,7 +23,7 @@
 use bevy::prelude::*;
 
 use crate::theme::{self, Palette, Tint, tinted};
-use headless_ui::{children::ReplaceChildrenExt, schedule::UiPhase};
+use headless_ui::{children::ReplaceChildrenExt, paint::Paint, schedule::UiPhase};
 
 pub mod geometry;
 mod model;
@@ -145,10 +145,10 @@ fn parts(drawing: &geometry::Drawing) -> Vec<Box<dyn Scene>> {
     segments.chain(markers).chain(labels).collect()
 }
 
-/// A glow around a node, or none.
-fn shadow(glow: Option<(Color, f32)>) -> BoxShadow {
+/// A glow around a node, or none, as its paint.
+fn shadow(glow: Option<(Color, f32)>) -> Paint<BoxShadow> {
     let (color, radius) = glow.unwrap_or((Color::NONE, 0.0));
-    BoxShadow::new(color, px(0), px(0), px(0), px(radius))
+    Paint(BoxShadow::new(color, px(0), px(0), px(0), px(radius)))
 }
 
 /// A thin node from `from` to `to`, laid out flat around its middle and
@@ -159,6 +159,7 @@ fn segment(s: Segment) -> impl Scene {
     let angle = (s.to - s.from).to_angle();
     let (left, top) = (middle.x - length / 2.0, middle.y - s.width / 2.0);
     let glow = shadow(s.glow);
+    let fill = Paint(BackgroundColor(s.color));
     bsn! {
         Node {
             position_type: PositionType::Absolute,
@@ -168,7 +169,7 @@ fn segment(s: Segment) -> impl Scene {
             width: px(length + s.width),
             height: px(s.width),
         }
-        BackgroundColor({ s.color })
+        fill
         glow
         UiTransform { rotation: { Rot2::radians(angle) } }
     }
@@ -177,6 +178,7 @@ fn segment(s: Segment) -> impl Scene {
 /// A square marker, like a lit tile.
 fn marker(m: Marker) -> impl Scene {
     let glow = shadow(m.glow);
+    let fill = Paint(BackgroundColor(m.color));
     bsn! {
         Node {
             position_type: PositionType::Absolute,
@@ -185,7 +187,7 @@ fn marker(m: Marker) -> impl Scene {
             width: px(m.side),
             height: px(m.side),
         }
-        BackgroundColor({ m.color })
+        fill
         glow
     }
 }

@@ -223,16 +223,23 @@ fn changes_in_and_around(app: &mut App, widget: Entity) -> [BTreeMap<String, usi
 #[test]
 fn a_press_repaints_only_its_button_from_the_frame_it_lands() {
     let bare = bare(1);
+    // Each skin writes its fill, frame and glow or shadow as its paints,
+    // and the kit draws each from its paint.
     let repaint = counts(&[
+        ("Paint<BackgroundColor>", 1),
         ("BackgroundColor", 1),
+        ("Paint<BorderColor>", 1),
         ("BorderColor", 1),
+        ("Paint<BoxShadow>", 1),
         ("BoxShadow", 1),
         ("ContentInk", 1),
         ("SkinState", 1),
         ("UiTransform", 1),
     ]);
     let paper = counts(&[
-        // The pattern, to be drawn again in its new colour.
+        // The pattern's ink, its layer's paint, and the pattern, to be
+        // drawn again in it.
+        ("Paint<ImageTint>", 1),
         ("ImageNodeSize", 1),
         // The sheet lifts and tilts, and takes its pattern and label along.
         // Bevy tells screen readers where the button and its pattern are
@@ -250,19 +257,14 @@ fn a_press_repaints_only_its_button_from_the_frame_it_lands() {
     ]);
     let lifting = counts(&[("PickingInteraction", 1), ("VisualState", 1)]);
 
-    // neon's skin paints its fill, which the kit draws: pastel's still
-    // writes it. neon's label takes another ink as the button is pressed,
-    // as its `Inked`, which the kit draws; pastel's keeps its ink, and
-    // nothing of it is written.
-    let painted = counts(&[
-        ("Paint<BackgroundColor>", 1),
-        ("Inked", 1),
-        ("TextColor", 1),
-    ]);
+    // neon's label takes another ink as the button is pressed, as its
+    // `Inked`, which the kit draws; pastel's keeps its ink, and nothing of
+    // it is written.
+    let inked = counts(&[("Inked", 1), ("TextColor", 1)]);
     for (name, mut app) in tea_parties(1200) {
         let inside = match name {
             "pastel" => sum(repaint.clone(), &paper),
-            _ => sum(repaint.clone(), &painted),
+            _ => sum(repaint.clone(), &inked),
         };
         let button = all::<With<Button>>(&mut app)
             .into_iter()
