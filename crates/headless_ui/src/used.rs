@@ -681,8 +681,10 @@ impl Plugin for UsedPlugin {
                 )
                 .add_systems(
                     Last,
-                    warn_of_raw_colours
-                        .after(FindRawColours)
+                    (
+                        forget_the_unfaded.before(FindRawColours),
+                        warn_of_raw_colours.after(FindRawColours),
+                    )
                         .in_set(UiPhase::FinalPaint),
                 );
         }
@@ -1090,9 +1092,13 @@ type RawUnderAFade<'w, 's, C> = Query<
 /// Notes each node under a fade that has a `C` of its own, raw, which the
 /// kit doesn't draw and no fade dims, in a colour that shows
 /// ([`UsedValue::shows`]): as the node comes under the fade, or as its
-/// `C` is written there.
+/// `C` is written there. A node warned of in this stay is passed over,
+/// so a raw colour eased under a fade that stays costs nothing.
 fn find_raw_colours<C: Derived>(nodes: RawUnderAFade<C>, mut raw: ResMut<RawColours>) {
     for (entity, target, owner, faded) in &nodes {
+        if raw.warned.contains(&entity) {
+            continue;
+        }
         if faded.left().is_some() && !owner.owned() && C::shows(target) {
             raw.found
                 .entry(entity)
@@ -1102,15 +1108,22 @@ fn find_raw_colours<C: Derived>(nodes: RawUnderAFade<C>, mut raw: ResMut<RawColo
     }
 }
 
+/// Forgets the warning of each node that has come out from under its
+/// fades, before the raw colours are looked for, so it is warned of again
+/// once it goes under one again.
+fn forget_the_unfaded(mut raw: ResMut<RawColours>, mut unfaded: RemovedComponents<Faded>) {
+    for entity in unfaded.read() {
+        raw.warned.remove(&entity);
+    }
+}
+
 /// Warns once of each node under a fade found with a raw colour that
 /// shows ([`find_raw_colours`]), naming the paints to give it: the fade
 /// dims only what the kit draws from a paint. A node is warned of again
-/// once it has come out from under its fades and gone under one again.
-fn warn_of_raw_colours(mut raw: ResMut<RawColours>, mut unfaded: RemovedComponents<Faded>) {
+/// once it has come out from under its fades and gone under one again
+/// ([`forget_the_unfaded`]).
+fn warn_of_raw_colours(mut raw: ResMut<RawColours>) {
     let RawColours { found, warned } = &mut *raw;
-    for entity in unfaded.read() {
-        warned.remove(&entity);
-    }
     for (entity, mut paints) in found.drain() {
         if warned.insert(entity) {
             paints.sort_by_key(|paint| paint.to_string());
