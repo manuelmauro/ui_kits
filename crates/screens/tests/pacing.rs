@@ -592,17 +592,30 @@ fn a_motion_set_off_after_a_sleep_starts_from_a_frame_step() {
 
 /// A screen faded from a game's system in `Last`, after the kit's fades
 /// ticked in that frame, still fades to the end in an idle app: a fade
-/// just put on asks for the frame that starts it.
+/// just put on asks for the frame that starts it, and the screen's nodes
+/// are dimmed to nothing and inert by the end.
 ///
-/// Wrong answer: a fade that asks only once it has ticked: put on after
+/// Wrong answers: a fade that asks only once it has ticked: put on after
 /// the frame's tick, nothing asks for the next frame, and the screen stays
-/// unfaded until the next input.
+/// unfaded until the next input; and a fade that lets go of what it marks
+/// after the frame's shares are worked out, in that frame, leaving the
+/// screen drawn in full and on the pointer while the fade runs (ruled out
+/// by a button's painted border, clear at the end, and off the pointer).
 #[test]
 fn an_idle_app_fades_a_screen_faded_late_in_the_frame() {
-    for (_, mut app) in tea_parties(900) {
+    for (name, mut app) in tea_parties(900) {
         let root = one::<SafeAreaRoot>(&mut app);
+        let button = all::<With<Button>>(&mut app)[0];
+        let border = |app: &App| app.world().get::<BorderColor>(button).unwrap().top.alpha();
+        assert!(border(&app) > 0.0, "{name}: a border that shows");
         fade_in_last(&mut app, root, FadeOut::new(0.5, AfterFade::Stay));
         left_alone(&mut app, &at_rest());
+        assert_eq!(border(&app), 0.0, "{name}: faded out");
+        assert_eq!(
+            app.world().get::<bevy::picking::Pickable>(button),
+            Some(&bevy::picking::Pickable::IGNORE),
+            "{name}: off the pointer"
+        );
     }
 }
 
