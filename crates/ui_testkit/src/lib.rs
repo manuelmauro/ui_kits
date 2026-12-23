@@ -464,8 +464,8 @@ const RAN: &str = "ui_testkit::alone ran";
 /// run this test alone, runs `test` in it, with the [`Alone`] that proves
 /// it. What it prints there is printed here, so the test harness shows
 /// it as it would the test's own. The test fails here if it fails there,
-/// with what it printed there. Whatever it does before it calls this runs
-/// in both.
+/// with what it printed there. Whatever it does before and after it calls
+/// this runs in both: call this once, around the whole test.
 ///
 /// What such a process does is the test's own. One running tests side by
 /// side is no test's: with Bevy's `multi_threaded`, every app's systems
@@ -588,7 +588,10 @@ impl Warnings {
             .unwrap_or_default()
     }
 
-    /// Runs a frame, and gives what was warned of in it.
+    /// Runs a frame, and gives what was warned of while it ran. What was
+    /// warned of before, and not yet given, is let go. A task the frame
+    /// leaves on a pool that warns after it is heard after it too, in
+    /// what is given next.
     pub fn in_a_frame(&self, app: &mut App) -> Vec<String> {
         self.heard();
         app.update();
