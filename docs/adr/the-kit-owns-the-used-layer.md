@@ -833,13 +833,15 @@ Questions this decision raised, and how they are settled:
 2. **Detecting a game's write to a used component stays in release
    builds.** The fallback was to detect only in debug builds, making
    release builds last-writer-wins, if detection showed an idle cost.
-   Measured, it costs about 1% of a 1000-row idle frame on fully painted
-   lists (about 11 ns per painted node per frame, the `Changed<C>` half
-   of the derivation's filter), and within noise (±1.6%) on screens
-   nearly or wholly unpainted. That meets the fallback's trigger, but it is not taken: in
-   exchange for that 1%, a game's write would stand on some frames and
-   not others, by executor order, which is the ambiguity this decision
-   exists to remove. This is a judgment against the question's letter,
+   Measured on fully painted lists, the derivation's filter, which
+   checks each painted node's change ticks every frame, costs about
+   11 ns per painted node per frame (+2.2% on a 1000-row neon list);
+   its `Changed<C>` half, the detection, is about 1% of that frame. On
+   screens nearly or wholly unpainted it is within noise (±1.6%). That
+   meets the fallback's trigger, but it is not taken: the fallback
+   would drop only the detection, and in exchange for that 1%, a game's
+   write would stand on some frames and not others, by executor order,
+   which is the ambiguity this decision exists to remove. This is a judgment against the question's letter,
    recorded here for the deciders.
 3. **The cursor may move out of the hold model in a later change.** It
    passes this decision's test for leaving the hold. It stays held only
@@ -1031,8 +1033,8 @@ stays proposed: the rest of it is not superseded, so it has no
     the tree for its share apart. Working each faded node's share out
     once a frame (4d), with the fade's own loop over raw colours gone,
     took `fading/pastel/100` from 166.1 to 101.9 µs (−38.7%) against its
-    base, below 4c's base of 148.3 µs on that machine; the eases came
-    within about 1% of their base.
+    base, and below what 4c's own run measured for its base (148.3 µs);
+    the eases came within about 1% of their base.
 
 ## Alternatives considered
 
