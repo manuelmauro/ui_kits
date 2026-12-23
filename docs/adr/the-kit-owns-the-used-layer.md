@@ -470,7 +470,23 @@ written.
   TextColor>`, as for an icon or a mark; slice 3 left the cover on until
   4c's follow-up): it keeps the `TextColor` Bevy leaves on it and is
   then a node that merely carries one, the game's, as above. A node both
-  a text and a span, which Bevy warns of, isn't provided for. Taken
+  a text and a span, which Bevy warns of, isn't provided for. A part
+  made a widget itself, given `ContentInk` (a kit's widget put on a
+  label or a chevron brings it), leaves the widget around it as it
+  comes, by an observer (`made_a_widget`): its covers are taken back,
+  and what is under it, down to nested widgets and `OwnTextColor`, is
+  settled in the new widget's ink as it comes, none until its look is
+  first drawn, as text moved into it would be; its look draws it from
+  then on. A widget that stops being one, its `ContentInk` taken away,
+  is settled with what it inked by `paint_newcomers`, in the ink of the
+  widget around it or none, a root's too. The painter's commands land
+  as the part is then: a cover is inserted only on a part still a text,
+  a span, an icon or a mark, itself neither a widget nor kept, in a
+  widget that has an ink with no `OwnTextColor` between, and a cover
+  taken back is left on a part that is by then (a look that gave its
+  widget its first ink in that frame, after the kit settled the part,
+  wrote it). So a game's command that takes a part out as the painter
+  inks it, landing first, leaves no cover behind. Taken
   back, a text with a paint is drawn from its paint in that frame; one
   without is left the ink, undimmed, as a raw colour of its own
   (`used::uncover::<C>`, which does the same for an icon's tint and a
@@ -1614,6 +1630,33 @@ raw colours sees.
        game's writes to it undone and warned of; found in 4c's review,
        fixed after it (`no_longer` for `Text` and `TextSpan`, pinned by
        `a_text_or_span_that_stops_being_one_takes_the_ink_back_off`).
+       Its review found two more, both predating it, and fixed after
+       it. Slice 3's "down to nested widgets" left out a node that
+       becomes a widget or stops being one where it is: a text, an icon
+       or a mark made a widget kept the cover of the widget around it
+       for good (the painter's marks even filtered widgets out, so the
+       cover couldn't be taken back), its own look covered, the game's
+       writes to it undone with a warning to give it `OwnTextColor`;
+       and a widget's text that stopped being a widget was never inked
+       (`made_a_widget`, and `ContentInk`'s removals in
+       `paint_newcomers`, pinned by
+       `a_part_made_a_widget_takes_the_ink_of_the_widget_around_it_back_off`
+       and
+       `a_widget_that_stops_being_one_takes_the_ink_of_the_widget_around_it`).
+       And the painter's commands acted on the part as the painter found
+       it: a cover inserted after a game's command took the part out
+       (its `Text`, `InkIcon` or `InkMark` taken away, `ContentInk` or
+       `OwnTextColor` given), which landed first, stayed for good, and a
+       cover taken back from a text moved into a widget whose look first
+       drew in that frame, after the kit settled it, was taken off the
+       ink the look had just written. Each command now checks the part
+       as it lands (`reached`; pinned by
+       `a_part_taken_out_as_it_comes_into_a_widget_is_left_uninked`, with
+       `Update`'s sync points turned off so the game's commands land
+       first, and
+       `a_text_moved_into_a_widget_as_its_look_is_first_drawn_is_inked`,
+       its look run after the kit's settling with no sync point
+       between).
        And a neon skin that drops its gradient must take the paint and
        the gradient off together: the paint alone, taken away, leaves
        its colours as the node's own (slice 1's `unpaint`), so the
