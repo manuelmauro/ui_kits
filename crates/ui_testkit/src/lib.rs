@@ -457,9 +457,9 @@ pub fn touch(app: &mut App, phase: TouchPhase, at: Vec2) {
 const ALONE: &str = "UI_TESTKIT_ALONE";
 
 /// Runs `test` in a process of its own: the test binary, started again to
-/// run this test alone, runs `test` in it. The test fails here if it
-/// fails there, with what it printed there. Whatever it does before it
-/// calls this runs in both.
+/// run this test alone, runs `test` in it, with the [`Alone`] that proves
+/// it. The test fails here if it fails there, with what it printed there.
+/// Whatever it does before it calls this runs in both.
 ///
 /// What such a process does is the test's own. One running tests side by
 /// side is no test's: with Bevy's `multi_threaded`, every app's systems
@@ -475,13 +475,13 @@ const ALONE: &str = "UI_TESTKIT_ALONE";
 ///
 /// If the test fails in its process, or isn't run there: it is found by
 /// the name of the thread calling this, which the test harness gives it.
-pub fn alone(test: impl FnOnce()) {
+pub fn alone(test: impl FnOnce(Alone)) {
     let thread = std::thread::current();
     let name = thread
         .name()
         .expect("the test is found by its thread's name, the test harness's");
     if std::env::var_os(ALONE).is_some_and(|alone| alone == name) {
-        test();
+        test(Alone(()));
         return;
     }
     let run = Command::new(std::env::current_exe().expect("the test binary"))
@@ -495,6 +495,15 @@ pub fn alone(test: impl FnOnce()) {
         "{name}, run alone:\n{printed}"
     );
 }
+
+/// What a test is given in the process it runs [`alone`] in, and only
+/// there: what proves that it is, to what needs a process of its own.
+///
+/// ```compile_fail
+/// let alone = ui_testkit::Alone(());
+/// ```
+#[derive(Clone, Copy)]
+pub struct Alone(());
 
 /// The messages logged at the warning level in a test run [`alone`],
 /// while it listens: on any of its threads, so from all its app does,
@@ -536,17 +545,9 @@ impl<S: Subscriber> Layer<S> for Listener {
 
 impl Warnings {
     /// Listens to the test from now on: what is heard is kept for
-    /// [`Warnings::heard`].
-    ///
-    /// # Panics
-    ///
-    /// If the test isn't run [`alone`], where what is heard would be any
-    /// test's.
-    pub fn listen() -> Self {
-        assert!(
-            std::env::var_os(ALONE).is_some(),
-            "a test listens to its warnings alone: run it in ui_testkit::alone"
-        );
+    /// [`Warnings::heard`]. Only a test run [`alone`] can: in a process
+    /// running tests side by side, what is heard would be any test's.
+    pub fn listen(_: Alone) -> Self {
         static LISTENING: std::sync::Once = std::sync::Once::new();
         LISTENING.call_once(|| {
             let subscriber = Registry::default().with(Listener);
@@ -774,7 +775,7 @@ mod tests {
     /// thing, so it fails there as it must.
     #[test]
     fn a_failure_alone_fails_the_test() {
-        let failed = std::panic::catch_unwind(|| alone(|| panic!("failed in its process")))
+        let failed = std::panic::catch_unwind(|| alone(|_| panic!("failed in its process")))
             .expect_err("the test fails");
         let message = failed.downcast_ref::<String>().map_or("", String::as_str);
         assert!(
@@ -782,17 +783,6 @@ mod tests {
                 && message.contains("failed in its process"),
             "{message}"
         );
-    }
-
-    /// A test listens to its warnings only alone.
-    ///
-    /// Wrong answer: a listener that hears its process's warnings in one
-    /// running tests side by side, which are any test's. Ruled out by:
-    /// the panic.
-    #[test]
-    #[should_panic(expected = "a test listens to its warnings alone")]
-    fn listening_outside_alone_is_refused() {
-        Warnings::listen();
     }
 
     /// With Bevy's `multi_threaded`, an app's systems and tasks run on one
@@ -840,9 +830,9 @@ mod tests {
                     }
                 })
             });
-            alone(|| {
+            alone(|alone| {
                 let mut app = headless_app();
-                let warnings = Warnings::listen();
+                let warnings = Warnings::listen(alone);
                 app.add_systems(Update, move || {
                     warn!("the app's own");
                     let (before, start) = (logged.load(SeqCst), Instant::now());
@@ -872,7 +862,7 @@ mod tests {
         fn the_apps_warnings_are_heard_from_every_thread() {
             #[derive(Resource)]
             struct Left(Task<ThreadId>);
-            alone(|| {
+            alone(|alone| {
                 let pool =
                     ComputeTaskPool::get_or_init(|| TaskPoolBuilder::new().num_threads(1).build());
                 assert_eq!(pool.thread_num(), 1, "the pool the app runs on");
@@ -881,7 +871,7 @@ mod tests {
                     assert_ne!(std::thread::current().id(), test, "on the pool");
                 };
                 let mut app = headless_app();
-                let warnings = Warnings::listen();
+                let warnings = Warnings::listen(alone);
                 app.add_systems(PreUpdate, move || {
                     on_the_pool();
                     warn!("in PreUpdate");

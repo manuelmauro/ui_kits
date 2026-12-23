@@ -1355,7 +1355,7 @@ pub(crate) mod tests {
         },
     };
     use std::time::Duration;
-    pub(crate) use ui_testkit::{Warnings, alone};
+    use ui_testkit::{Alone, Warnings, alone};
 
     use super::*;
     use crate::{
@@ -1447,6 +1447,7 @@ pub(crate) mod tests {
     /// from a paint, each a [`Fixture`]: every one `derived!` names, so
     /// none can be left out, but the outline, laid out as well as drawn,
     /// which has tests of its own.
+    /// `$test` given `$alone` takes it as its argument.
     macro_rules! each_fixture {
         ($test:ident) => {{
             struct Each;
@@ -1456,6 +1457,15 @@ pub(crate) mod tests {
                 }
             }
             each_drawn(&mut Each);
+        }};
+        ($test:ident, $alone:expr) => {{
+            struct Each(Alone);
+            impl VisitFixture for Each {
+                fn visit<C: Fixture>(&mut self) {
+                    $test::<C>(self.0);
+                }
+            }
+            each_drawn(&mut Each($alone));
         }};
     }
 
@@ -2038,13 +2048,13 @@ pub(crate) mod tests {
     /// out by none for the painted node and the root).
     #[test]
     fn a_raw_coloured_node_under_a_fade_is_not_faded_and_is_warned_of_once() {
-        alone(|| each_fixture!(raw_under_a_fade));
+        alone(|alone| each_fixture!(raw_under_a_fade, alone));
     }
 
-    fn raw_under_a_fade<C: Fixture>() {
+    fn raw_under_a_fade<C: Fixture>(alone: Alone) {
         let name = ShortName::of::<C>();
         let mut app = app();
-        let warnings = Warnings::listen();
+        let warnings = Warnings::listen(alone);
         let root = root(&mut app);
         let painted = painted::<C>(&mut app, RED, Some(root));
         // A text's own colour painted too, on the painted node alone.
@@ -2106,9 +2116,9 @@ pub(crate) mod tests {
     /// comes under a fade looked at (ruled out by the write).
     #[test]
     fn a_raw_colour_is_warned_of_once_for_each_stay_under_a_fade() {
-        alone(|| {
+        alone(|alone| {
             let mut app = app();
-            let warnings = Warnings::listen();
+            let warnings = Warnings::listen(alone);
             let root = root(&mut app);
             let raw = app
                 .world_mut()
@@ -2152,13 +2162,13 @@ pub(crate) mod tests {
     /// node, and one of the blue).
     #[test]
     fn a_clear_raw_colour_under_a_fade_is_not_warned_of() {
-        alone(|| each_fixture!(clear_raw_under_a_fade));
+        alone(|alone| each_fixture!(clear_raw_under_a_fade, alone));
     }
 
-    fn clear_raw_under_a_fade<C: Fixture>() {
+    fn clear_raw_under_a_fade<C: Fixture>(alone: Alone) {
         let name = ShortName::of::<C>();
         let mut app = app();
-        let warnings = Warnings::listen();
+        let warnings = Warnings::listen(alone);
         let root = root(&mut app);
         let clear = raw::<C>(&mut app, Color::NONE, Some(root));
         let shows = raw::<C>(&mut app, BLUE, Some(root));
@@ -2190,9 +2200,9 @@ pub(crate) mod tests {
     /// it is new under the fade (ruled out by the warning).
     #[test]
     fn a_raw_colour_spawned_under_a_fade_in_last_is_warned_of() {
-        alone(|| {
+        alone(|alone| {
             let mut app = app();
-            let warnings = Warnings::listen();
+            let warnings = Warnings::listen(alone);
             let root = root(&mut app);
             app.world_mut()
                 .entity_mut(root)
@@ -2357,16 +2367,16 @@ pub(crate) mod tests {
     /// in the first).
     #[test]
     fn a_write_to_a_painted_colour_is_undone_in_its_frame() {
-        alone(|| each_fixture!(write_undone));
+        alone(|alone| each_fixture!(write_undone, alone));
     }
 
-    fn write_undone<C: Fixture>() {
+    fn write_undone<C: Fixture>(alone: Alone) {
         let name = ShortName::of::<C>();
         let mut app = app();
         app.init_resource::<Overwrite>()
             .add_systems(Update, overwrite_each::<C, false>)
             .add_systems(Last, overwrite_each::<C, true>.before(UiPhase::FinalPaint));
-        let warnings = Warnings::listen();
+        let warnings = Warnings::listen(alone);
         let painted = painted::<C>(&mut app, RED, None);
         let raw = raw::<C>(&mut app, BLUE, None);
         assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
@@ -2421,10 +2431,10 @@ pub(crate) mod tests {
     /// drawn whole in the frame, and the warning).
     #[test]
     fn a_write_to_the_rest_of_a_painted_component_is_undone_in_its_frame() {
-        alone(|| each_fixture!(rest_undone));
+        alone(|alone| each_fixture!(rest_undone, alone));
     }
 
-    fn rest_undone<C: Fixture>() {
+    fn rest_undone<C: Fixture>(alone: Alone) {
         let Some(reshaped) = C::reshaped(RED, 1.0) else {
             // Colours and nothing else.
             return;
@@ -2439,7 +2449,7 @@ pub(crate) mod tests {
         let mut app = app();
         app.init_resource::<Overwrite>()
             .add_systems(Update, overwrite_each::<C, false>);
-        let warnings = Warnings::listen();
+        let warnings = Warnings::listen(alone);
         let painted = painted::<C>(&mut app, RED, None);
         assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
         app.insert_resource(Overwrite {
@@ -2589,13 +2599,13 @@ pub(crate) mod tests {
     /// warning).
     #[test]
     fn a_keep_clone_leaves_a_node_its_own_colours_paint_and_draws_the_one_it_gives() {
-        alone(|| each_fixture!(keep_clone));
+        alone(|alone| each_fixture!(keep_clone, alone));
     }
 
-    fn keep_clone<C: Fixture>() {
+    fn keep_clone<C: Fixture>(alone: Alone) {
         let name = ShortName::of::<C>();
         let mut app = app();
-        let warnings = Warnings::listen();
+        let warnings = Warnings::listen(alone);
         let source = painted::<C>(&mut app, GREEN, None);
         let painted = painted::<C>(&mut app, BLUE, None);
         let raw = raw::<C>(&mut app, RED, None);
@@ -2752,9 +2762,9 @@ pub(crate) mod tests {
     /// by no warning in the frame each paint comes).
     #[test]
     fn a_paint_put_on_a_raw_colour_is_drawn_without_a_warning() {
-        alone(|| {
+        alone(|alone| {
             let mut app = app();
-            let warnings = Warnings::listen();
+            let warnings = Warnings::listen(alone);
             let (root, _) = painted_under_a_root(&mut app, GREEN);
             let under = app
                 .world_mut()
@@ -2794,11 +2804,11 @@ pub(crate) mod tests {
     /// made before it (ruled out by the warning).
     #[test]
     fn a_write_after_the_paint_came_in_its_frame_is_warned_of() {
-        alone(|| {
+        alone(|alone| {
             let mut app = app();
             app.init_resource::<Overwrite>()
                 .add_systems(Update, overwrite::<false>);
-            let warnings = Warnings::listen();
+            let warnings = Warnings::listen(alone);
             let node = app
                 .world_mut()
                 .spawn((Node::default(), BackgroundColor(BLUE)))
@@ -2826,15 +2836,15 @@ pub(crate) mod tests {
     /// paint changed (ruled out by the paint in the next frame).
     #[test]
     fn a_write_after_the_paint_is_drawn_is_undone_in_the_next_frame() {
-        alone(|| each_fixture!(written_after));
+        alone(|alone| each_fixture!(written_after, alone));
     }
 
-    fn written_after<C: Fixture>() {
+    fn written_after<C: Fixture>(alone: Alone) {
         let name = ShortName::of::<C>();
         let mut app = app();
         app.init_resource::<Overwrite>()
             .add_systems(Last, overwrite_each::<C, true>.after(UiPhase::FinalPaint));
-        let warnings = Warnings::listen();
+        let warnings = Warnings::listen(alone);
         let node = painted::<C>(&mut app, RED, None);
         app.update();
         app.insert_resource(Overwrite {
@@ -2916,11 +2926,11 @@ pub(crate) mod tests {
     /// two writes).
     #[test]
     fn a_node_painted_again_is_warned_of_again() {
-        alone(|| {
+        alone(|alone| {
             let mut app = app();
             app.init_resource::<Overwrite>()
                 .add_systems(Update, overwrite::<false>);
-            let warnings = Warnings::listen();
+            let warnings = Warnings::listen(alone);
             let node = app.world_mut().spawn((Node::default(), paint(RED))).id();
             app.update();
             let write = Overwrite {
@@ -3061,9 +3071,9 @@ pub(crate) mod tests {
     /// of the plain node's raw outline).
     #[test]
     fn a_paint_taken_away_under_a_fade_leaves_a_plain_node_its_outline_and_an_indicator_none() {
-        alone(|| {
+        alone(|alone| {
             let mut app = outline_app();
-            let warnings = Warnings::listen();
+            let warnings = Warnings::listen(alone);
             let root = app
                 .world_mut()
                 .spawn((Node::default(), paint(Color::WHITE)))
@@ -3122,9 +3132,9 @@ pub(crate) mod tests {
     /// one for each node, over two frames of writes).
     #[test]
     fn a_raw_outline_where_the_kit_draws_one_is_undone_and_warned_of() {
-        alone(|| {
+        alone(|alone| {
             let mut app = outline_app();
-            let warnings = Warnings::listen();
+            let warnings = Warnings::listen(alone);
             let painted = app.world_mut().spawn((Node::default(), Paint(gold()))).id();
             let indicator = app
                 .world_mut()
@@ -3193,7 +3203,7 @@ pub(crate) mod tests {
     /// the outline is next laid out).
     #[test]
     fn a_write_to_one_field_of_a_painted_outline_is_warned_of() {
-        alone(|| {
+        alone(|alone| {
             for colour in [true, false] {
                 let mut app = outline_app();
                 app.insert_resource(FieldWrite(None))
@@ -3202,7 +3212,7 @@ pub(crate) mod tests {
                     PostUpdate,
                     write_a_field::<false>.in_set(UiPhase::AfterLayout),
                 );
-                let warnings = Warnings::listen();
+                let warnings = Warnings::listen(alone);
                 let node = app.world_mut().spawn((Node::default(), Paint(gold()))).id();
                 app.update();
                 app.insert_resource(FieldWrite(Some(colour)));
@@ -3286,9 +3296,9 @@ pub(crate) mod tests {
     /// out).
     #[test]
     fn a_keep_clone_leaves_a_node_its_own_paint_and_draws_the_one_it_gives() {
-        alone(|| {
+        alone(|alone| {
             let mut app = outline_app();
-            let warnings = Warnings::listen();
+            let warnings = Warnings::listen(alone);
             let node = app.world_mut().spawn((Node::default(), Paint(gold()))).id();
             let painted = app.world_mut().spawn((Node::default(), Paint(blue()))).id();
             let raw = app.world_mut().spawn((Node::default(), blue())).id();
@@ -3369,9 +3379,9 @@ pub(crate) mod tests {
     /// such warning of the indicator).
     #[test]
     fn a_bare_indicators_outline_is_no_raw_colour_under_a_fade() {
-        alone(|| {
+        alone(|alone| {
             let mut app = outline_app();
-            let warnings = Warnings::listen();
+            let warnings = Warnings::listen(alone);
             let root = app
                 .world_mut()
                 .spawn((Node::default(), paint(Color::WHITE)))
@@ -3452,13 +3462,13 @@ pub(crate) mod tests {
     /// none).
     #[test]
     fn a_colour_taken_off_a_painted_node_is_given_back_in_its_frame() {
-        alone(|| each_fixture!(taken_off));
+        alone(|alone| each_fixture!(taken_off, alone));
     }
 
-    fn taken_off<C: Fixture>() {
+    fn taken_off<C: Fixture>(alone: Alone) {
         let name = ShortName::of::<C>();
         let mut app = app();
-        let warnings = Warnings::listen();
+        let warnings = Warnings::listen(alone);
         let root = root(&mut app);
         let under = painted::<C>(&mut app, RED, Some(root));
         let off = painted::<C>(&mut app, GREEN, None);
@@ -3496,9 +3506,9 @@ pub(crate) mod tests {
     /// out (ruled out by the outline back in the frame).
     #[test]
     fn an_outline_taken_off_a_painted_node_is_given_back_in_its_frame() {
-        alone(|| {
+        alone(|alone| {
             let mut app = outline_app();
-            let warnings = Warnings::listen();
+            let warnings = Warnings::listen(alone);
             let node = app.world_mut().spawn((Node::default(), Paint(gold()))).id();
             app.update();
             take_off::<Outline>(&mut app, vec![node]);
@@ -3600,9 +3610,9 @@ pub(crate) mod tests {
     /// the crop does, left unwarned (ruled out by the one warning).
     #[test]
     fn a_painted_tint_is_drawn_without_laying_its_image_out() {
-        alone(|| {
+        alone(|alone| {
             let mut app = app();
-            let warnings = Warnings::listen();
+            let warnings = Warnings::listen(alone);
             let root = root(&mut app);
             let painted = app
                 .world_mut()
@@ -3685,9 +3695,9 @@ pub(crate) mod tests {
     /// game's size under a fade is warned of (ruled out by no warning).
     #[test]
     fn an_inline_images_size_beside_a_painted_tint_is_laid_out_in_its_frame() {
-        alone(|| {
+        alone(|alone| {
             let mut app = ui_testkit::layout_app(400, 400, AnimPlugin);
-            let warnings = Warnings::listen();
+            let warnings = Warnings::listen(alone);
             let texture = app
                 .world_mut()
                 .resource_mut::<Assets<Image>>()
@@ -3748,9 +3758,9 @@ pub(crate) mod tests {
     /// red in the frame of the write).
     #[test]
     fn a_tint_written_through_image_redraw_over_a_paint_is_undone_in_its_frame() {
-        alone(|| {
+        alone(|alone| {
             let mut app = app();
-            let warnings = Warnings::listen();
+            let warnings = Warnings::listen(alone);
             let painted = app
                 .world_mut()
                 .spawn((image(Color::WHITE), Paint(ImageTint(RED))))
@@ -3792,9 +3802,9 @@ pub(crate) mod tests {
     /// its tint is not told (ruled out by one warning for each).
     #[test]
     fn an_image_put_in_place_of_a_painted_ones_is_drawn_over_without_a_warning() {
-        alone(|| {
+        alone(|alone| {
             let mut app = app();
-            let warnings = Warnings::listen();
+            let warnings = Warnings::listen(alone);
             let [now, later] = [(); 2].map(|_| {
                 app.world_mut()
                     .spawn((image(Color::WHITE), Paint(ImageTint(RED))))
@@ -3839,9 +3849,9 @@ pub(crate) mod tests {
     /// it as the paint comes back (ruled out by no warning).
     #[test]
     fn a_tint_written_while_the_paint_was_away_is_drawn_over_without_a_warning() {
-        alone(|| {
+        alone(|alone| {
             let mut app = app();
-            let warnings = Warnings::listen();
+            let warnings = Warnings::listen(alone);
             let node = app
                 .world_mut()
                 .spawn((image(Color::WHITE), Paint(ImageTint(RED))))
@@ -3941,9 +3951,9 @@ pub(crate) mod tests {
     /// the fade is over).
     #[test]
     fn a_painted_text_background_is_drawn_again_by_its_layout() {
-        alone(|| {
+        alone(|alone| {
             let mut app = app();
-            let warnings = Warnings::listen();
+            let warnings = Warnings::listen(alone);
             let root = root(&mut app);
             let clear = GREEN.with_alpha(0.0);
             let text = app

@@ -373,7 +373,7 @@ fn glow_gradient(edge: Edge, color: Color, glow: f32) -> BackgroundGradient {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::used::tests::{Warnings, alone};
+    use ui_testkit::{Warnings, alone};
 
     #[test]
     fn a_scroll_pulls_past_its_ends_and_gives_the_pull_back_first() {
@@ -515,9 +515,9 @@ mod tests {
     /// paint, the light undimmed, and the gradient drawn from it).
     #[test]
     fn a_glow_is_drawn_from_its_paint_dimmed_once_under_a_fade() {
-        alone(|| {
+        alone(|alone| {
             let mut app = ui_testkit::layout_app(400, 800, crate::HeadlessUiPlugin);
-            let warnings = Warnings::listen();
+            let warnings = Warnings::listen(alone);
             app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
                 std::time::Duration::from_millis(50),
             ));

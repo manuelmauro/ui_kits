@@ -192,7 +192,7 @@ mod tests {
     use super::*;
     use crate::anim::{AfterFade, AnimPlugin, FadeOut};
     use crate::paint::Paint;
-    use crate::used::tests::{Warnings, alone};
+    use ui_testkit::{Warnings, alone};
 
     const GOLD: Color = Color::srgba(0.9, 0.8, 0.1, 0.7);
     const GREEN: Color = Color::srgba(0.1, 0.8, 0.3, 0.9);
@@ -394,7 +394,7 @@ mod tests {
     /// px), not the game's 9 px and none.
     #[test]
     fn a_ring_written_each_frame_before_layout_is_laid_out_as_the_ring() {
-        alone(|| {
+        alone(|alone| {
             let (mut app, w) = app();
             let ringed = w.ringed;
             app.add_systems(
@@ -405,7 +405,7 @@ mod tests {
                 .after(UiPhase::FocusRings)
                 .before(bevy::ui::UiSystems::Layout),
             );
-            let warnings = Warnings::listen();
+            let warnings = Warnings::listen(alone);
             app.world_mut()
                 .resource_mut::<InputFocus>()
                 .set(ringed, FocusCause::Navigated);
@@ -700,9 +700,9 @@ mod tests {
     /// by no warning).
     #[test]
     fn a_copy_of_a_ringed_widget_is_as_one_spawned_there() {
-        alone(|| {
+        alone(|alone| {
             let (mut app, w) = app();
-            let warnings = Warnings::listen();
+            let warnings = Warnings::listen(alone);
             let mut warned = Vec::new();
             let mut twins = Vec::new();
             for (widget, own) in [(w.ringed, Some(own())), (w.bare, None)] {
@@ -770,9 +770,9 @@ mod tests {
     /// warning in any frame).
     #[test]
     fn the_kits_own_writes_to_an_outline_warn_of_nothing() {
-        alone(|| {
+        alone(|alone| {
             let (mut app, w) = app();
-            let warnings = Warnings::listen();
+            let warnings = Warnings::listen(alone);
             let mut warned = Vec::new();
             let mut frame = |app: &mut App| warned.extend(warnings.in_a_frame(app));
             for widget in [w.ringed, w.bare, w.ringed] {
@@ -857,7 +857,7 @@ mod tests {
     /// ring's size).
     #[test]
     fn a_raw_write_as_the_ring_comes_or_is_recoloured_is_warned_of() {
-        alone(|| {
+        alone(|alone| {
             for moment in [
                 Moment::AsFocusComes,
                 Moment::BeforeTheRings,
@@ -865,7 +865,7 @@ mod tests {
                 Moment::PutOnAsFocusComes,
             ] {
                 let (mut app, w) = app();
-                let warnings = Warnings::listen();
+                let warnings = Warnings::listen(alone);
                 app.init_resource::<Recolour>();
                 match moment {
                     Moment::BeforeTheRings => {

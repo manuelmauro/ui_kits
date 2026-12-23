@@ -858,8 +858,9 @@ mod tests {
     use crate::{
         anim::{AfterFade, FadeOut},
         schedule::UiPhase,
-        used::tests::{BLUE, GREEN, RED, Warnings, alone, faded, glyphs},
+        used::tests::{BLUE, GREEN, RED, faded, glyphs},
     };
+    use ui_testkit::{Alone, Warnings, alone};
 
     /// The ink the widgets of [`look`] paint with.
     #[derive(Resource)]
@@ -945,10 +946,10 @@ mod tests {
         }
     }
 
-    fn look_app() -> (App, Warnings) {
+    fn look_app(alone: Alone) -> (App, Warnings) {
         let mut app = ui_testkit::layout_app(400, 800, crate::HeadlessUiPlugin);
         app.add_systems(Update, look.in_set(UiPhase::Looks));
-        let warnings = Warnings::listen();
+        let warnings = Warnings::listen(alone);
         (app, warnings)
     }
 
@@ -975,8 +976,8 @@ mod tests {
     /// `OwnTextColor`).
     #[test]
     fn a_widgets_ink_covers_the_text_under_it_unless_it_keeps_its_own() {
-        alone(|| {
-            let (mut app, warnings) = look_app();
+        alone(|alone| {
+            let (mut app, warnings) = look_app(alone);
             let s = scene(&mut app);
             app.world_mut().entity_mut(s.boxed).insert(OwnTextColor);
             app.insert_resource(Look(ink(GOLD)));
@@ -1064,8 +1065,8 @@ mod tests {
     /// the ink in full, under the fade and after).
     #[test]
     fn a_text_leaving_its_widget_takes_the_ink_back_off() {
-        alone(|| {
-            let (mut app, warnings) = look_app();
+        alone(|alone| {
+            let (mut app, warnings) = look_app(alone);
             let s = scene(&mut app);
             let plain = app
                 .world_mut()
@@ -1112,8 +1113,8 @@ mod tests {
     /// written blue first, the painted one green).
     #[test]
     fn own_text_colour_given_or_taken_away_settles_the_text_under_it() {
-        alone(|| {
-            let (mut app, warnings) = look_app();
+        alone(|alone| {
+            let (mut app, warnings) = look_app(alone);
             let s = scene(&mut app);
             app.insert_resource(Look(ink(GOLD)));
             assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
@@ -1150,8 +1151,8 @@ mod tests {
     /// `OwnTextColor`).
     #[test]
     fn a_write_to_an_inked_texts_colour_says_to_keep_its_own() {
-        alone(|| {
-            let (mut app, warnings) = look_app();
+        alone(|alone| {
+            let (mut app, warnings) = look_app(alone);
             let s = scene(&mut app);
             app.insert_resource(Look(ink(GOLD)));
             app.update();
@@ -1179,8 +1180,8 @@ mod tests {
     /// (ruled out by the new text inked, beside the moved box's).
     #[test]
     fn a_text_spawned_into_a_widget_as_it_moves_is_inked() {
-        alone(|| {
-            let (mut app, warnings) = look_app();
+        alone(|alone| {
+            let (mut app, warnings) = look_app(alone);
             let s = scene(&mut app);
             let elsewhere = app.world_mut().spawn(Node::default()).id();
             app.insert_resource(Look(ink(GOLD)));
@@ -1212,8 +1213,8 @@ mod tests {
     /// keeping its blue, and then the game's red, with no ink on it).
     #[test]
     fn only_text_and_spans_take_the_ink() {
-        alone(|| {
-            let (mut app, warnings) = look_app();
+        alone(|alone| {
+            let (mut app, warnings) = look_app(alone);
             let s = scene(&mut app);
             let plain = app
                 .world_mut()
@@ -1251,8 +1252,8 @@ mod tests {
     /// text, white before, left gold).
     #[test]
     fn a_text_or_span_that_stops_being_one_takes_the_ink_back_off() {
-        alone(|| {
-            let (mut app, warnings) = look_app();
+        alone(|alone| {
+            let (mut app, warnings) = look_app(alone);
             let s = scene(&mut app);
             let world = app.world_mut();
             let label = world.spawn((Text::new("label"), ChildOf(s.widget))).id();
@@ -1321,8 +1322,8 @@ mod tests {
     /// the painted one's red and the span's green paints).
     #[test]
     fn a_node_that_becomes_text_again_is_inked_again() {
-        alone(|| {
-            let (mut app, warnings) = look_app();
+        alone(|alone| {
+            let (mut app, warnings) = look_app(alone);
             let s = scene(&mut app);
             let span = app
                 .world_mut()
@@ -1372,8 +1373,8 @@ mod tests {
     /// with the ink as its own).
     #[test]
     fn a_box_kept_as_it_moves_takes_the_ink_off_its_text() {
-        alone(|| {
-            let (mut app, warnings) = look_app();
+        alone(|alone| {
+            let (mut app, warnings) = look_app(alone);
             let s = scene(&mut app);
             app.insert_resource(Look(ink(GOLD)));
             app.update();
@@ -1485,8 +1486,8 @@ mod tests {
     /// full, under the fade and after).
     #[test]
     fn a_widgets_ink_covers_its_icons_and_marks_over_their_own_paints() {
-        alone(|| {
-            let (mut app, warnings) = look_app();
+        alone(|alone| {
+            let (mut app, warnings) = look_app(alone);
             let p = parts(&mut app);
             app.insert_resource(Look(part_ink()));
             assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
@@ -1561,8 +1562,8 @@ mod tests {
     /// frame).
     #[test]
     fn a_part_that_stops_being_an_icon_or_a_mark_takes_the_ink_back_off() {
-        alone(|| {
-            let (mut app, warnings) = look_app();
+        alone(|alone| {
+            let (mut app, warnings) = look_app(alone);
             let p = parts(&mut app);
             let kept = app
                 .world_mut()
@@ -1616,8 +1617,8 @@ mod tests {
     /// (ruled out by the warnings naming `OwnTextColor`).
     #[test]
     fn a_write_to_an_inked_parts_colour_says_to_keep_its_own() {
-        alone(|| {
-            let (mut app, warnings) = look_app();
+        alone(|alone| {
+            let (mut app, warnings) = look_app(alone);
             let p = parts(&mut app);
             app.insert_resource(Look(part_ink()));
             app.update();
@@ -1660,8 +1661,8 @@ mod tests {
     /// out by no warning).
     #[test]
     fn a_raw_part_written_out_of_its_widget_and_moved_back_is_warned_of_nothing() {
-        alone(|| {
-            let (mut app, warnings) = look_app();
+        alone(|alone| {
+            let (mut app, warnings) = look_app(alone);
             let p = parts(&mut app);
             let text = app
                 .world_mut()
@@ -1710,8 +1711,8 @@ mod tests {
     /// comes back (ruled out by a warning for each, the second time in).
     #[test]
     fn a_raw_part_warned_of_is_warned_of_again_once_back_in_its_widget() {
-        alone(|| {
-            let (mut app, warnings) = look_app();
+        alone(|alone| {
+            let (mut app, warnings) = look_app(alone);
             let p = parts(&mut app);
             let text = app
                 .world_mut()
@@ -1771,8 +1772,8 @@ mod tests {
     /// it still inks (ruled out by its raw icon, mark and boxed text).
     #[test]
     fn a_part_made_a_widget_takes_the_ink_of_the_widget_around_it_back_off() {
-        alone(|| {
-            let (mut app, warnings) = look_app();
+        alone(|alone| {
+            let (mut app, warnings) = look_app(alone);
             let p = parts(&mut app);
             let s = scene(&mut app);
             let world = app.world_mut();
@@ -1848,8 +1849,8 @@ mod tests {
     /// `OwnTextColor` is (ruled out by its text in its own red).
     #[test]
     fn a_widget_that_stops_being_one_takes_the_ink_of_the_widget_around_it() {
-        alone(|| {
-            let (mut app, warnings) = look_app();
+        alone(|alone| {
+            let (mut app, warnings) = look_app(alone);
             let s = scene(&mut app);
             let world = app.world_mut();
             let inner = world
@@ -1959,8 +1960,8 @@ mod tests {
     /// the text in the box made a widget, uninked).
     #[test]
     fn a_part_taken_out_as_it_comes_into_a_widget_is_left_uninked() {
-        alone(|| {
-            let (mut app, warnings) = look_app();
+        alone(|alone| {
+            let (mut app, warnings) = look_app(alone);
             app.add_systems(Update, strip.before_ignore_deferred(paint_newcomers));
             // Every command of `Update` lands at its end, in the order of the
             // systems: `strip`'s before the painter's.
@@ -2073,8 +2074,8 @@ mod tests {
     /// own green).
     #[test]
     fn a_text_moved_into_a_widget_as_its_look_is_first_drawn_is_inked() {
-        alone(|| {
-            let (mut app, warnings) = look_app();
+        alone(|alone| {
+            let (mut app, warnings) = look_app(alone);
             app.add_systems(Update, first_look.after_ignore_deferred(paint_newcomers));
             let s = scene(&mut app);
             let world = app.world_mut();
@@ -2138,8 +2139,8 @@ mod tests {
     /// (ruled out by the mark in the mark ink).
     #[test]
     fn a_part_moved_into_another_widget_as_its_cover_lands_takes_that_widgets_ink() {
-        alone(|| {
-            let (mut app, warnings) = look_app();
+        alone(|alone| {
+            let (mut app, warnings) = look_app(alone);
             app.add_systems(Update, move_into.before_ignore_deferred(paint_newcomers));
             // Every command of `Update` lands at its end, in the order of the
             // systems: `move_into`'s before the painter's.
