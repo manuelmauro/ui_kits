@@ -894,7 +894,8 @@ Questions this decision raised, and how they are settled:
    (`attach_required_by_components`, `:1121`). A clone made
    `without_required_by_components` (`:910-915`) copies the paint, and
    the target comes back by the requirement, so the copy is drawn from
-   its paint. A copy that denies a tint's image keeps the tint. Pinned by
+   its paint. A tint requires no image, so a copy that denies a tint's
+   image keeps the tint. Pinned by
    `used::tests::a_paint_brings_its_colour` and
    `a_clone_that_denies_the_colour_copies_no_paint`. Bevy's `Node`
    requires `BackgroundColor` and `BorderColor`
