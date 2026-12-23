@@ -192,7 +192,7 @@ mod tests {
     use super::*;
     use crate::anim::{AfterFade, AnimPlugin, FadeOut};
     use crate::paint::Paint;
-    use crate::used::tests::Warnings;
+    use ui_testkit::{Warnings, alone};
 
     const GOLD: Color = Color::srgba(0.9, 0.8, 0.1, 0.7);
     const GREEN: Color = Color::srgba(0.1, 0.8, 0.3, 0.9);
@@ -394,34 +394,36 @@ mod tests {
     /// px), not the game's 9 px and none.
     #[test]
     fn a_ring_written_each_frame_before_layout_is_laid_out_as_the_ring() {
-        let (mut app, w) = app();
-        let ringed = w.ringed;
-        app.add_systems(
-            PostUpdate,
-            (move |mut outlines: Query<&mut Outline>| {
-                *outlines.get_mut(ringed).unwrap() = Outline::new(px(9), Val::ZERO, BLUE);
-            })
-            .after(UiPhase::FocusRings)
-            .before(bevy::ui::UiSystems::Layout),
-        );
-        let warnings = Warnings::listen(&mut app);
-        app.world_mut()
-            .resource_mut::<InputFocus>()
-            .set(ringed, FocusCause::Navigated);
-        let mut warned = Vec::new();
-        for frame in 0..3 {
-            warned.extend(warnings.in_a_frame(&mut app));
-            assert_eq!(laid_out(&app, ringed), (4.0, 6.0), "frame {frame}");
-            assert_eq!(outline(&app, ringed), Some(ring(&app)), "frame {frame}");
-        }
-        #[cfg(debug_assertions)]
-        {
-            assert_eq!(warned.len(), 1, "{warned:?}");
-            assert!(warned[0].contains("Paint<Outline>"), "{warned:?}");
-            assert!(warned[0].contains(&format!("{ringed}")), "{warned:?}");
-        }
-        #[cfg(not(debug_assertions))]
-        assert_eq!(warned, Vec::<String>::new());
+        alone(|alone| {
+            let (mut app, w) = app();
+            let ringed = w.ringed;
+            app.add_systems(
+                PostUpdate,
+                (move |mut outlines: Query<&mut Outline>| {
+                    *outlines.get_mut(ringed).unwrap() = Outline::new(px(9), Val::ZERO, BLUE);
+                })
+                .after(UiPhase::FocusRings)
+                .before(bevy::ui::UiSystems::Layout),
+            );
+            let warnings = Warnings::listen(alone);
+            app.world_mut()
+                .resource_mut::<InputFocus>()
+                .set(ringed, FocusCause::Navigated);
+            let mut warned = Vec::new();
+            for frame in 0..3 {
+                warned.extend(warnings.in_a_frame(&mut app));
+                assert_eq!(laid_out(&app, ringed), (4.0, 6.0), "frame {frame}");
+                assert_eq!(outline(&app, ringed), Some(ring(&app)), "frame {frame}");
+            }
+            #[cfg(debug_assertions)]
+            {
+                assert_eq!(warned.len(), 1, "{warned:?}");
+                assert!(warned[0].contains("Paint<Outline>"), "{warned:?}");
+                assert!(warned[0].contains(&format!("{ringed}")), "{warned:?}");
+            }
+            #[cfg(not(debug_assertions))]
+            assert_eq!(warned, Vec::<String>::new());
+        });
     }
 
     /// A focused widget made an indicator, or given an indicator part,
@@ -698,28 +700,30 @@ mod tests {
     /// by no warning).
     #[test]
     fn a_copy_of_a_ringed_widget_is_as_one_spawned_there() {
-        let (mut app, w) = app();
-        let warnings = Warnings::listen(&mut app);
-        let mut warned = Vec::new();
-        let mut twins = Vec::new();
-        for (widget, own) in [(w.ringed, Some(own())), (w.bare, None)] {
-            focus(&mut app, Some(widget));
-            assert_eq!(outline(&app, widget), Some(ring(&app)), "ringed");
-            let copy = app.world_mut().entity_mut(widget).clone_and_spawn();
-            let mut fresh = app.world_mut().spawn((Node::default(), FocusIndicator));
-            if let Some(own) = own {
-                fresh.insert(Paint(own));
+        alone(|alone| {
+            let (mut app, w) = app();
+            let warnings = Warnings::listen(alone);
+            let mut warned = Vec::new();
+            let mut twins = Vec::new();
+            for (widget, own) in [(w.ringed, Some(own())), (w.bare, None)] {
+                focus(&mut app, Some(widget));
+                assert_eq!(outline(&app, widget), Some(ring(&app)), "ringed");
+                let copy = app.world_mut().entity_mut(widget).clone_and_spawn();
+                let mut fresh = app.world_mut().spawn((Node::default(), FocusIndicator));
+                if let Some(own) = own {
+                    fresh.insert(Paint(own));
+                }
+                twins.push((copy, fresh.id(), own));
             }
-            twins.push((copy, fresh.id(), own));
-        }
-        for frame in 0..3 {
-            warned.extend(warnings.in_a_frame(&mut app));
-            for &(copy, fresh, own) in &twins {
-                assert_eq!(outline(&app, copy), outline(&app, fresh), "frame {frame}");
-                assert_eq!(outline(&app, copy), own, "frame {frame}: the game's");
+            for frame in 0..3 {
+                warned.extend(warnings.in_a_frame(&mut app));
+                for &(copy, fresh, own) in &twins {
+                    assert_eq!(outline(&app, copy), outline(&app, fresh), "frame {frame}");
+                    assert_eq!(outline(&app, copy), own, "frame {frame}: the game's");
+                }
             }
-        }
-        assert_eq!(warned, Vec::<String>::new());
+            assert_eq!(warned, Vec::<String>::new());
+        });
     }
 
     /// A copy of a ringed widget that leaves its indicator out is no
@@ -766,46 +770,48 @@ mod tests {
     /// warning in any frame).
     #[test]
     fn the_kits_own_writes_to_an_outline_warn_of_nothing() {
-        let (mut app, w) = app();
-        let warnings = Warnings::listen(&mut app);
-        let mut warned = Vec::new();
-        let mut frame = |app: &mut App| warned.extend(warnings.in_a_frame(app));
-        for widget in [w.ringed, w.bare, w.ringed] {
+        alone(|alone| {
+            let (mut app, w) = app();
+            let warnings = Warnings::listen(alone);
+            let mut warned = Vec::new();
+            let mut frame = |app: &mut App| warned.extend(warnings.in_a_frame(app));
+            for widget in [w.ringed, w.bare, w.ringed] {
+                app.world_mut()
+                    .resource_mut::<InputFocus>()
+                    .set(widget, FocusCause::Navigated);
+                frame(&mut app);
+            }
+            app.insert_resource(FocusRing {
+                color: GREEN,
+                ..default()
+            });
+            frame(&mut app);
+            let part = app
+                .world_mut()
+                .spawn((Node::default(), FocusIndicator, ChildOf(w.ringed)))
+                .id();
+            frame(&mut app);
             app.world_mut()
-                .resource_mut::<InputFocus>()
-                .set(widget, FocusCause::Navigated);
+                .entity_mut(w.ringed)
+                .insert(FadeOut::new(0.2, AfterFade::Stay));
+            for _ in 0..4 {
+                frame(&mut app);
+            }
+            app.world_mut().entity_mut(w.ringed).remove::<FadeOut>();
             frame(&mut app);
-        }
-        app.insert_resource(FocusRing {
-            color: GREEN,
-            ..default()
+            app.world_mut()
+                .entity_mut(part)
+                .insert(Paint(Outline::new(px(3), px(3), BLUE)));
+            frame(&mut app);
+            app.world_mut()
+                .entity_mut(w.ringed)
+                .remove::<Paint<Outline>>();
+            frame(&mut app);
+            app.world_mut().resource_mut::<InputFocus>().clear();
+            frame(&mut app);
+            frame(&mut app);
+            assert_eq!(warned, Vec::<String>::new());
         });
-        frame(&mut app);
-        let part = app
-            .world_mut()
-            .spawn((Node::default(), FocusIndicator, ChildOf(w.ringed)))
-            .id();
-        frame(&mut app);
-        app.world_mut()
-            .entity_mut(w.ringed)
-            .insert(FadeOut::new(0.2, AfterFade::Stay));
-        for _ in 0..4 {
-            frame(&mut app);
-        }
-        app.world_mut().entity_mut(w.ringed).remove::<FadeOut>();
-        frame(&mut app);
-        app.world_mut()
-            .entity_mut(part)
-            .insert(Paint(Outline::new(px(3), px(3), BLUE)));
-        frame(&mut app);
-        app.world_mut()
-            .entity_mut(w.ringed)
-            .remove::<Paint<Outline>>();
-        frame(&mut app);
-        app.world_mut().resource_mut::<InputFocus>().clear();
-        frame(&mut app);
-        frame(&mut app);
-        assert_eq!(warned, Vec::<String>::new());
     }
 
     /// The colour a game writes, once, over a node's outline.
@@ -851,57 +857,59 @@ mod tests {
     /// ring's size).
     #[test]
     fn a_raw_write_as_the_ring_comes_or_is_recoloured_is_warned_of() {
-        for moment in [
-            Moment::AsFocusComes,
-            Moment::BeforeTheRings,
-            Moment::AsTheRingIsRecoloured,
-            Moment::PutOnAsFocusComes,
-        ] {
-            let (mut app, w) = app();
-            let warnings = Warnings::listen(&mut app);
-            app.init_resource::<Recolour>();
-            match moment {
-                Moment::BeforeTheRings => {
-                    app.add_systems(PostUpdate, recolour_once.before(UiPhase::FocusRings))
+        alone(|alone| {
+            for moment in [
+                Moment::AsFocusComes,
+                Moment::BeforeTheRings,
+                Moment::AsTheRingIsRecoloured,
+                Moment::PutOnAsFocusComes,
+            ] {
+                let (mut app, w) = app();
+                let warnings = Warnings::listen(alone);
+                app.init_resource::<Recolour>();
+                match moment {
+                    Moment::BeforeTheRings => {
+                        app.add_systems(PostUpdate, recolour_once.before(UiPhase::FocusRings))
+                    }
+                    _ => app.add_systems(Update, recolour_once),
+                };
+                let node = match moment {
+                    Moment::PutOnAsFocusComes => w.bare,
+                    _ => w.ringed,
+                };
+                if let Moment::AsTheRingIsRecoloured = moment {
+                    focus(&mut app, Some(node));
+                    app.world_mut().resource_mut::<FocusRing>().color = GREEN;
+                } else {
+                    app.world_mut()
+                        .resource_mut::<InputFocus>()
+                        .set(node, FocusCause::Navigated);
                 }
-                _ => app.add_systems(Update, recolour_once),
-            };
-            let node = match moment {
-                Moment::PutOnAsFocusComes => w.bare,
-                _ => w.ringed,
-            };
-            if let Moment::AsTheRingIsRecoloured = moment {
-                focus(&mut app, Some(node));
-                app.world_mut().resource_mut::<FocusRing>().color = GREEN;
-            } else {
-                app.world_mut()
-                    .resource_mut::<InputFocus>()
-                    .set(node, FocusCause::Navigated);
+                // Of the size the node has, or will have: its colour alone.
+                let size = match moment {
+                    Moment::AsTheRingIsRecoloured | Moment::PutOnAsFocusComes => ring(&app),
+                    _ => own(),
+                };
+                let written = Outline {
+                    color: BLUE,
+                    ..size
+                };
+                if let Moment::PutOnAsFocusComes = moment {
+                    app.world_mut().entity_mut(node).insert(written);
+                } else {
+                    app.world_mut().resource_mut::<Recolour>().0 = Some((node, written));
+                }
+                let warned = warnings.in_a_frame(&mut app);
+                assert_eq!(outline(&app, node), Some(ring(&app)), "{moment:?}");
+                #[cfg(debug_assertions)]
+                {
+                    assert_eq!(warned.len(), 1, "{moment:?}: {warned:?}");
+                    assert!(warned[0].contains(&format!("{node}")), "{moment:?}");
+                }
+                #[cfg(not(debug_assertions))]
+                assert_eq!(warned, Vec::<String>::new(), "{moment:?}");
             }
-            // Of the size the node has, or will have: its colour alone.
-            let size = match moment {
-                Moment::AsTheRingIsRecoloured | Moment::PutOnAsFocusComes => ring(&app),
-                _ => own(),
-            };
-            let written = Outline {
-                color: BLUE,
-                ..size
-            };
-            if let Moment::PutOnAsFocusComes = moment {
-                app.world_mut().entity_mut(node).insert(written);
-            } else {
-                app.world_mut().resource_mut::<Recolour>().0 = Some((node, written));
-            }
-            let warned = warnings.in_a_frame(&mut app);
-            assert_eq!(outline(&app, node), Some(ring(&app)), "{moment:?}");
-            #[cfg(debug_assertions)]
-            {
-                assert_eq!(warned.len(), 1, "{moment:?}: {warned:?}");
-                assert!(warned[0].contains(&format!("{node}")), "{moment:?}");
-            }
-            #[cfg(not(debug_assertions))]
-            assert_eq!(warned, Vec::<String>::new(), "{moment:?}");
-        }
+        });
     }
 
     /// An indicator painted an outline of the ring's width and offset, in

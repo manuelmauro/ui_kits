@@ -934,10 +934,27 @@ code follows them:
     removal does it, as neon's skin does, and the book says so;
   - `With<ImageNode>` on the painter's icons: a cover waits for its
     image, as a paint does.
-- **Tests hear warnings through one subscriber for the whole run**
-  (`ui_testkit::Warnings`): tracing's callsite interest is one cache for
-  every thread, so a subscriber of the test's thread alone could be left
-  out of it, and miss warnings once they came from two phases.
+- **A test that listens runs alone, in a process of its own**
+  (`ui_testkit::alone`), and hears every thread of it, through one
+  subscriber for the whole process (`ui_testkit::Warnings`). With Bevy's
+  `multi_threaded`, a game's most likely, an app's systems and tasks run
+  on a pool all the process's apps share, and a thread waiting in a
+  scope runs other apps' tasks: neither a thread nor a span is one
+  test's, and a listener of the test's thread would miss its app's
+  warnings from the pool, and hear another test's. Listening takes the
+  `Alone` that `alone` gives the test in its process, so a test can't
+  listen outside it. Weighed and left:
+  - a pool for each app: Bevy's pools are statics, one of each for the
+    process, and the executor and parallel queries take the static, not
+    an app's;
+  - running the tests on one thread (`--test-threads=1`): a task a test
+    leaves on the pool outlives it, and warns in the next;
+  - a test binary of their own for the tests that listen: it can't reach
+    the crate's private fixtures they are written with (`used`'s
+    `Fixture` and `each_fixture!`);
+  - a span to tell the tests apart: Bevy's pools don't instrument the
+    futures they spawn, and another test's task, run on the listening
+    thread as it waits, is polled inside the span that thread is in.
 
 ## Consequences
 

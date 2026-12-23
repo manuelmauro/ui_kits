@@ -373,6 +373,7 @@ fn glow_gradient(edge: Edge, color: Color, glow: f32) -> BackgroundGradient {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ui_testkit::{Warnings, alone};
 
     #[test]
     fn a_scroll_pulls_past_its_ends_and_gives_the_pull_back_first() {
@@ -514,59 +515,61 @@ mod tests {
     /// paint, the light undimmed, and the gradient drawn from it).
     #[test]
     fn a_glow_is_drawn_from_its_paint_dimmed_once_under_a_fade() {
-        let mut app = ui_testkit::layout_app(400, 800, crate::HeadlessUiPlugin);
-        let warnings = crate::used::tests::Warnings::listen(&mut app);
-        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
-            std::time::Duration::from_millis(50),
-        ));
-        let color = Color::srgb(0.2, 0.4, 0.6);
-        app.insert_resource(OverscrollGlow(color));
-        let root = app
-            .world_mut()
-            .spawn((Node::default(), Paint(BackgroundColor(Color::WHITE))))
-            .id();
-        let area = app
-            .world_mut()
-            .spawn((
-                Node {
-                    width: px(300),
-                    height: px(200),
-                    ..default()
-                },
-                Overscroll::default(),
-                children![Node::default()],
-                ChildOf(root),
-            ))
-            .id();
-        ui_testkit::frames(&mut app, 2);
-        app.world_mut()
-            .entity_mut(root)
-            .insert(crate::anim::FadeOut::new(1.0, crate::anim::AfterFade::Stay));
-        for pull in [40.0, 80.0, 80.0] {
+        alone(|alone| {
+            let mut app = ui_testkit::layout_app(400, 800, crate::HeadlessUiPlugin);
+            let warnings = Warnings::listen(alone);
+            app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_millis(50),
+            ));
+            let color = Color::srgb(0.2, 0.4, 0.6);
+            app.insert_resource(OverscrollGlow(color));
+            let root = app
+                .world_mut()
+                .spawn((Node::default(), Paint(BackgroundColor(Color::WHITE))))
+                .id();
+            let area = app
+                .world_mut()
+                .spawn((
+                    Node {
+                        width: px(300),
+                        height: px(200),
+                        ..default()
+                    },
+                    Overscroll::default(),
+                    children![Node::default()],
+                    ChildOf(root),
+                ))
+                .id();
+            ui_testkit::frames(&mut app, 2);
             app.world_mut()
-                .get_mut::<Overscroll>(area)
-                .unwrap()
-                .set(Edge::Bottom, pull);
-            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-            let glow = ui_testkit::one::<EdgeGlow>(&mut app);
-            let lit = app
-                .world()
-                .get::<Overscroll>(area)
-                .unwrap()
-                .glow(Edge::Bottom);
-            let light = glow_gradient(Edge::Bottom, color, lit);
-            let world = app.world();
-            let paint = world.get::<Paint<BackgroundGradient>>(glow);
-            assert_eq!(paint.map(|p| &p.0), Some(&light), "the light, as a paint");
-            let left = world.get::<BackgroundColor>(root).unwrap().0.alpha();
-            assert!(0.0 < left && left < 1.0, "fading: {left}");
-            let alphas = |g: &BackgroundGradient| match &g.0[..] {
-                [Gradient::Radial(r)] => r.stops.iter().map(|s| s.color.alpha()).collect(),
-                _ => Vec::new(),
-            };
-            let drawn = alphas(world.get::<BackgroundGradient>(glow).unwrap());
-            let once: Vec<f32> = alphas(&light).iter().map(|a| a * left).collect();
-            assert_eq!(drawn, once, "dimmed once");
-        }
+                .entity_mut(root)
+                .insert(crate::anim::FadeOut::new(1.0, crate::anim::AfterFade::Stay));
+            for pull in [40.0, 80.0, 80.0] {
+                app.world_mut()
+                    .get_mut::<Overscroll>(area)
+                    .unwrap()
+                    .set(Edge::Bottom, pull);
+                assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+                let glow = ui_testkit::one::<EdgeGlow>(&mut app);
+                let lit = app
+                    .world()
+                    .get::<Overscroll>(area)
+                    .unwrap()
+                    .glow(Edge::Bottom);
+                let light = glow_gradient(Edge::Bottom, color, lit);
+                let world = app.world();
+                let paint = world.get::<Paint<BackgroundGradient>>(glow);
+                assert_eq!(paint.map(|p| &p.0), Some(&light), "the light, as a paint");
+                let left = world.get::<BackgroundColor>(root).unwrap().0.alpha();
+                assert!(0.0 < left && left < 1.0, "fading: {left}");
+                let alphas = |g: &BackgroundGradient| match &g.0[..] {
+                    [Gradient::Radial(r)] => r.stops.iter().map(|s| s.color.alpha()).collect(),
+                    _ => Vec::new(),
+                };
+                let drawn = alphas(world.get::<BackgroundGradient>(glow).unwrap());
+                let once: Vec<f32> = alphas(&light).iter().map(|a| a * left).collect();
+                assert_eq!(drawn, once, "dimmed once");
+            }
+        });
     }
 }

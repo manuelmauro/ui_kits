@@ -7,6 +7,11 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
+[features]
+# Bevy's pool shared by every app of a process, and the tests of
+# `Warnings` on it (`just test` runs them in the showcase's build).
+multi_threaded = ["bevy/multi_threaded"]
+
 [dependencies]
 bevy.workspace = true
 
