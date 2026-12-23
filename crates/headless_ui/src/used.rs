@@ -1016,7 +1016,9 @@ fn draw<C: Derived>(
 /// last drawn, dimmed under a fade, which the game would be left with for
 /// good. A node the kit still draws `C` on once the paint has
 /// gone, covered or marked (an indicator's outline), is left to the
-/// derivation; one whose marks go in the same removal is not.
+/// derivation; one whose marks go in the same removal is not. Under a
+/// fade, what is left is a raw colour there, and a debug build warns of
+/// it as of one the game wrote ([`find_raw_colours`]): it no longer fades.
 fn unpaint<C: Derived>(
     remove: On<Remove<Paint<C>>>,
     mut nodes: Query<(&Paint<C>, C::Used)>,
@@ -1045,9 +1047,9 @@ type Unpainted<'w, 's, C> =
 /// Leaves a node whose cover is taken back, and that has no paint, what
 /// covered it, undimmed, as a colour of its own, where the cover says so
 /// ([`Derived::LEAVES_ITS_COVER`]): the game's from then on, which no fade
-/// dims. One with a paint is drawn from it
-/// again, or, if the paint goes in the same removal, left the paint's
-/// colour.
+/// dims, and a debug build warns of under a fade, as [`unpaint`]'s. One
+/// with a paint is drawn from it again, or, if the paint goes in the same
+/// removal, left the paint's colour.
 fn uncover<C: Derived>(
     remove: On<Remove<C::Covered>>,
     mut nodes: Unpainted<C>,

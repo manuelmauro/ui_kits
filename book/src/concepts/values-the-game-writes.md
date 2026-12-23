@@ -184,7 +184,11 @@ yours, and the kit doesn't touch it. A debug build warns once per such
 node, as it comes under the fade or as you write the colour there,
 naming the paints to give it instead. A raw colour that is clear (as
 Bevy's `Node` brings its background and border) isn't warned of, since
-dimming it would change nothing. Bevy's examples and third-party UI
+dimming it would change nothing. A raw colour the kit leaves a node
+under a fade is one too, and warned of: the paint's colour, as its
+`Paint<C>` is taken away, or the ink, as a raw text leaves its widget.
+The kit no longer draws it, so give the node a paint to keep it fading.
+Bevy's examples and third-party UI
 crates write raw components, so their nodes don't fade under a kit's
 fade until they are painted.
 
