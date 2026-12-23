@@ -5,15 +5,18 @@
 //!
 //! The kit owns a node's `C` where the node has a [`Paint`] of it, and
 //! the [`Outline`] of a focus indicator ([`FocusIndicator`],
-//! [`FocusWithinIndicator`]), painted or not: [`Owner`] says which, for
-//! the derivation and the fade alike. Each colour of the used `C` is the
-//! paint's, or the ring's on an indicator whose ring shows, with the
-//! share of its alpha the fades around the node leave it (all of it with
-//! no fade); every other field is the paint's, or the ring's. An
-//! indicator with neither has no outline. Nothing the node had is read,
+//! [`FocusWithinIndicator`]), painted or not: [`Owner`] says which. Each
+//! colour of the used `C` is the paint's, or the ring's on an indicator
+//! whose ring shows, with the share of its alpha the fades around the
+//! node leave it (all of it with no fade), worked out once a frame for
+//! every derivation to read ([`Faded::left`]); every other field is the
+//! paint's, or the ring's. An indicator with neither has no outline. Nothing the node had is read,
 //! so there is nothing to put back. A paint of a tint ([`ImageTint`],
 //! [`InlineImageTint`]) is drawn into its image's tint and nothing else
-//! of it: the rest of the image is the game's.
+//! of it: the rest of the image is the game's. A colour component a node
+//! has without its paint is the game's, drawn as it is, under a fade too:
+//! a debug build warns of each node under a fade with one that shows
+//! ([`warn_of_raw_colours`]).
 //!
 //! One owner per field:
 //!
@@ -24,9 +27,8 @@
 //! - [`derive_colours`], one system per paintable component, in
 //!   [`UiPhase::FinalPaint`], owns every colour, the outline's included:
 //!   after everything that spawns, moves or colours nodes in `Update` and
-//!   `PostUpdate`, as the fade does, since Bevy reads colours only to
-//!   draw them. It goes over the nodes it draws that are under a fade,
-//!   every frame; those whose paint, `C` or cover changed or came (a
+//!   `PostUpdate`, since Bevy reads colours only to draw them. It goes
+//!   over the nodes it draws that are under a fade, every frame; those whose paint, `C` or cover changed or came (a
 //!   widget's ink, which covers each text, icon and mark in it apart,
 //!   each with an [`Inked`] of its own); those no
 //!   longer covered; and every covered node as what covers them all
@@ -51,7 +53,7 @@ use bevy::{
     ui::widget::ImageNodeSize,
 };
 
-use crate::anim::{Faded, Fades};
+use crate::anim::Faded;
 use crate::focus::{FocusIndicator, FocusRing, FocusWithinIndicator, Ringed};
 use crate::paint::{
     ImageTint, Inked, InlineImageTint, Paint, Paintable, TextCursor,
@@ -187,6 +189,10 @@ macro_rules! drawn_as_itself {
                 used.each(None, |colour, _| *colour = dim(*colour, left));
                 Some(used)
             }
+
+            fn shows(target: &Self) -> bool {
+                any_shows(target)
+            }
         }
     };
 }
@@ -233,6 +239,21 @@ pub(crate) trait UsedValue: Paintable {
     /// `source` with `left` of its alpha: none for a part of one, whose
     /// other parts were the game's.
     fn given(source: &Self, left: f32) -> Option<Self::Target>;
+
+    /// Whether `target`, a node's own, shows a colour the paint would be
+    /// drawn in: one that isn't clear, which a fade would dim. For the
+    /// warning of a raw colour under a fade ([`warn_of_raw_colours`]).
+    fn shows(target: &Self::Target) -> bool;
+}
+
+/// Whether any colour of `target` shows: is not clear
+/// ([`UsedValue::shows`]).
+fn any_shows<T: Colours + Clone>(target: &T) -> bool {
+    let mut shows = false;
+    target
+        .clone()
+        .each(None, |colour, _| shows |= colour.alpha() > 0.0);
+    shows
 }
 
 /// A text's background is drawn whole, as a component of one colour, and
@@ -244,8 +265,7 @@ pub(crate) trait UsedValue: Paintable {
 /// `TextColor`, the game's or the kit's to draw: no UI system of Bevy 0.20
 /// reads the layout's change but the extraction (a game's
 /// `Changed<TextLayoutInfo>` sees the mark), and no write check judges it.
-/// The fade marks a raw background so too. Look at this again when Bevy
-/// is upgraded.
+/// Look at this again when Bevy is upgraded.
 impl Paints for TextBackgroundColor {
     type Target = Self;
 
@@ -284,6 +304,10 @@ impl UsedValue for TextBackgroundColor {
     fn given(source: &Self, left: f32) -> Option<Self> {
         Some(TextBackgroundColor(dim(source.0, left)))
     }
+
+    fn shows(target: &Self) -> bool {
+        target.0.alpha() > 0.0
+    }
 }
 
 /// A text cursor's paint is drawn whole into Bevy's `TextCursorStyle`,
@@ -318,6 +342,10 @@ impl UsedValue for TextCursor {
         let mut style = TextCursorStyle::from(*source);
         style.each(None, |colour, _| *colour = dim(*colour, left));
         Some(style)
+    }
+
+    fn shows(style: &TextCursorStyle) -> bool {
+        any_shows(style)
     }
 }
 
@@ -357,6 +385,10 @@ impl UsedValue for ImageTint {
     fn given(_: &Self, _: f32) -> Option<ImageNode> {
         None
     }
+
+    fn shows(image: &ImageNode) -> bool {
+        image.color.alpha() > 0.0
+    }
 }
 
 /// An inline image's tint is drawn into its colour, and marked on it,
@@ -394,6 +426,10 @@ impl UsedValue for InlineImageTint {
     fn given(_: &Self, _: f32) -> Option<InlineImage> {
         None
     }
+
+    fn shows(image: &InlineImage) -> bool {
+        image.color.alpha() > 0.0
+    }
 }
 
 /// What a write by someone else to a node's used value would show, for
@@ -430,9 +466,7 @@ pub(crate) trait Derived: UsedValue {
     /// What a game writes instead of `Self` on a covered node, if not its
     /// paint: what a debug build says of a write to it there.
     const COVERED: Option<&'static str>;
-    /// Who draws what of `Self` is not a colour: the derivation's own
-    /// question, apart from the fade's `Shape` (in `anim/colours.rs`),
-    /// which goes with the fade's colour work in slice 4.
+    /// Who draws what of `Self` is not a colour.
     const REST: Rest;
     /// Whether a node no longer covered, with no paint, is left what
     /// covered it, undimmed, as a colour of its own (a widget's ink, which
@@ -576,7 +610,8 @@ impl Derived for ImageTint {
 
 /// What makes the kit draw a node's `C`: its paint, what covers it, and
 /// its marks. The one statement of which nodes the kit draws `C` on, for
-/// the derivation and for the fade, which leaves them out.
+/// the derivation, and for the warning of a raw colour under a fade,
+/// which leaves them out.
 #[derive(QueryData)]
 pub(crate) struct Owner<C: Derived> {
     paint: Option<Ref<'static, Paint<C>>>,
@@ -625,8 +660,8 @@ impl<C: Derived> OwnerItem<'_, '_, C> {
 /// frame's [`UiPhase::BeforeLayout`], the colours in its
 /// [`UiPhase::FinalPaint`]. Part of
 /// [`HeadlessUiPlugin`](crate::HeadlessUiPlugin), of
-/// [`AnimPlugin`](crate::anim::AnimPlugin), whose fade leaves painted
-/// colours to it, and of [`FocusPlugin`](crate::focus::FocusPlugin),
+/// [`AnimPlugin`](crate::anim::AnimPlugin), whose fades it dims the
+/// colours by, and of [`FocusPlugin`](crate::focus::FocusPlugin),
 /// whose rings it draws: added more than once, it sets up once.
 pub(crate) struct UsedPlugin;
 
@@ -640,6 +675,21 @@ impl Plugin for UsedPlugin {
         crate::schedule::add_phases(app);
         app.configure_sets(Last, Derive.in_set(UiPhase::FinalPaint))
             .add_systems(PostUpdate, derive_outlines.in_set(UiPhase::BeforeLayout));
+        if WARNS {
+            app.init_resource::<RawColours>()
+                .configure_sets(
+                    Last,
+                    FindRawColours.after(Derive).in_set(UiPhase::FinalPaint),
+                )
+                .add_systems(
+                    Last,
+                    (
+                        forget_the_unfaded.before(FindRawColours),
+                        warn_of_raw_colours.after(FindRawColours),
+                    )
+                        .in_set(UiPhase::FinalPaint),
+                );
+        }
         derive_each(app);
     }
 
@@ -648,9 +698,10 @@ impl Plugin for UsedPlugin {
     }
 }
 
-/// The systems that write the used colours, in [`UiPhase::FinalPaint`].
-/// The fade runs after them, so a node no fade covers any more is still
-/// marked as faded as they go over it.
+/// The systems that write the used colours, in [`UiPhase::FinalPaint`],
+/// after the fades' shares are worked out. The fade lets go of a node no
+/// fade covers any more after them, so it is still marked as faded as they
+/// go over it, and drawn in full.
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Derive;
 
@@ -663,6 +714,9 @@ fn paintable<C: Derived>(app: &mut App) {
         .init_resource::<Drawn<C>>()
         .add_observer(unpaint::<C>)
         .add_systems(Last, derive_colours::<C>.in_set(Derive));
+    if WARNS {
+        app.add_systems(Last, find_raw_colours::<C>.in_set(FindRawColours));
+    }
     if C::LEAVES_ITS_COVER {
         app.add_observer(uncover::<C>);
     }
@@ -672,8 +726,7 @@ fn paintable<C: Derived>(app: &mut App) {
 /// tick it drew at in [`Drawn`].
 #[derive(Clone, Copy)]
 enum Writer {
-    /// [`derive_colours`], in [`Derive`] (the fade leaves what the kit
-    /// draws out).
+    /// [`derive_colours`], in [`Derive`], dimmed by the fades' share.
     Colours,
     /// [`derive_outlines`], before layout: for the outline.
     Layout,
@@ -812,8 +865,14 @@ fn latest(now: Tick, ticks: impl IntoIterator<Item = Option<Tick>>) -> Tick {
 type Drawable<C> = Or<(With<Paint<C>>, With<<C as Derived>::Covered>)>;
 
 /// What the colour derivation reads and writes of a node: what makes the
-/// kit draw it, its used value, and whether it is under a fade.
-type Drawing<C> = (Entity, Owner<C>, <C as UsedValue>::Used, Has<Faded>);
+/// kit draw it, its used value, and the fades' share of it, if it is
+/// under a fade.
+type Drawing<C> = (
+    Entity,
+    Owner<C>,
+    <C as UsedValue>::Used,
+    Option<&'static Faded>,
+);
 
 /// The nodes the colour derivation goes over in each frame, unasked:
 /// under a fade, with their paint, `C` or cover changed or come. And
@@ -844,7 +903,12 @@ type Repainted<'w, 's, C> = ParamSet<
 /// those the kit draws `C` on that have none, to give it back to.
 type Lookups<'w, 's, C> = (
     Query<'w, 's, Entity, With<<C as Derived>::Covered>>,
-    Query<'w, 's, (Owner<C>, Has<Faded>), (Drawable<C>, Without<<C as Paints>::Target>)>,
+    Query<
+        'w,
+        's,
+        (Owner<C>, Option<&'static Faded>),
+        (Drawable<C>, Without<<C as Paints>::Target>),
+    >,
 );
 
 /// What has gone since the colours were last drawn: paints, covers, and
@@ -858,8 +922,8 @@ type Undrawn<'w, 's, C> = (
 /// Draws every node the kit draws `C` on that is under a fade, every one
 /// whose paint or `C` changed, every one covered or uncovered since, and
 /// every covered one as what covers them changes: in its paint or what
-/// covers it, dimmed by the fades around it: its colours and the shape
-/// they are in, but not what layout reads, which [`derive_outlines`]
+/// covers it, dimmed by the fades' share of it ([`Faded::left`]): its
+/// colours and the shape they are in, but not what layout reads, which [`derive_outlines`]
 /// lays out; marked as changed only if any of that changes. A `C`
 /// someone else wrote is written over, and one they took away is given
 /// back, drawn; a debug build warns of the first such write on each node
@@ -868,7 +932,6 @@ fn derive_colours<C: Derived>(
     mut nodes: Repainted<C>,
     (covered, taken_from): Lookups<C>,
     cover: Res<C::Cover>,
-    fades: Fades,
     (mut drawn, ticks): (ResMut<Drawn<C>>, SystemChangeTick),
     (mut unpainted, mut uncovered, mut taken): Undrawn<C>,
     (mut again, mut commands): (Local<Vec<Entity>>, Commands),
@@ -892,8 +955,8 @@ fn derive_colours<C: Derived>(
         let Some(source) = owner.source(&cover, &mut covering) else {
             continue;
         };
-        let left = if faded { fades.left(entity) } else { None };
-        let Some(used) = C::given(source, left.unwrap_or(1.0)) else {
+        let left = faded.and_then(Faded::left).unwrap_or(1.0);
+        let Some(used) = C::given(source, left) else {
             continue;
         };
         drawn.warn(entity, &owner);
@@ -901,7 +964,7 @@ fn derive_colours<C: Derived>(
     }
     let now = ticks.this_run();
     for node in &mut nodes.p0() {
-        draw(node, &cover, &fades, now, &mut drawn);
+        draw(node, &cover, now, &mut drawn);
     }
     // Those whose cover went or changed, which changed nothing of theirs.
     again.clear();
@@ -918,7 +981,7 @@ fn derive_colours<C: Derived>(
     let mut all = nodes.p1();
     for &entity in again.iter() {
         if let Ok(node) = all.get_mut(entity) {
-            draw(node, &cover, &fades, now, &mut drawn);
+            draw(node, &cover, now, &mut drawn);
         }
     }
     drawn.drew(Writer::Colours, now);
@@ -928,7 +991,6 @@ fn derive_colours<C: Derived>(
 fn draw<C: Derived>(
     (entity, owner, mut used, faded): QueryItem<'_, '_, Drawing<C>>,
     cover: &C::Cover,
-    fades: &Fades,
     now: Tick,
     drawn: &mut Drawn<C>,
 ) {
@@ -936,11 +998,11 @@ fn draw<C: Derived>(
     let Some(source) = owner.source(cover, &mut covering) else {
         return;
     };
-    let left = if faded { fades.left(entity) } else { None };
+    let left = faded.and_then(Faded::left).unwrap_or(1.0);
     // What someone else's write would show is read before the draw,
     // which moves it, and only to warn of it.
     let found = WARNS.then(|| C::found(&used));
-    let changed = C::draw(&mut used, source, left.unwrap_or(1.0));
+    let changed = C::draw(&mut used, source, left);
     if let Some(found) = found {
         if changed && drawn.written(Writer::Colours, found, (entity, &owner), now) {
             drawn.warn(entity, &owner);
@@ -950,11 +1012,13 @@ fn draw<C: Derived>(
 }
 
 /// Leaves a node whose paint is taken away its paint, undimmed, as its
-/// own: under a fade, the fade dims its colours from there, and puts them
-/// back in full, instead of taking the colours as last drawn, dimmed, for
-/// the node's own. A node the kit still draws `C` on once the paint has
+/// own, the game's from then on, which no fade dims: not the colours as
+/// last drawn, dimmed under a fade, which the game would be left with for
+/// good. A node the kit still draws `C` on once the paint has
 /// gone, covered or marked (an indicator's outline), is left to the
-/// derivation; one whose marks go in the same removal is not.
+/// derivation; one whose marks go in the same removal is not. Under a
+/// fade, what is left is a raw colour there, and a debug build warns of
+/// it as of one the game wrote ([`find_raw_colours`]): it no longer fades.
 fn unpaint<C: Derived>(
     remove: On<Remove<Paint<C>>>,
     mut nodes: Query<(&Paint<C>, C::Used)>,
@@ -982,10 +1046,10 @@ type Unpainted<'w, 's, C> =
 
 /// Leaves a node whose cover is taken back, and that has no paint, what
 /// covered it, undimmed, as a colour of its own, where the cover says so
-/// ([`Derived::LEAVES_ITS_COVER`]): under a fade, the fade dims it from
-/// there, and puts it back in full. One with a paint is drawn from it
-/// again, or, if the paint goes in the same removal, left the paint's
-/// colour.
+/// ([`Derived::LEAVES_ITS_COVER`]): the game's from then on, which no fade
+/// dims, and a debug build warns of under a fade, as [`unpaint`]'s. One
+/// with a paint is drawn from it again, or, if the paint goes in the same
+/// removal, left the paint's colour.
 fn uncover<C: Derived>(
     remove: On<Remove<C::Covered>>,
     mut nodes: Unpainted<C>,
@@ -995,6 +1059,89 @@ fn uncover<C: Derived>(
         return;
     };
     C::draw(&mut used, &C::cover(&cover, covered), 1.0);
+}
+
+/// The systems that find the raw colours under a fade, one for each
+/// paintable component, after the colours are drawn: in a debug build.
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct FindRawColours;
+
+/// The raw colours found under a fade in a frame, each node's by name of
+/// its paint, and the nodes warned of, each until it is no longer under a
+/// fade: in a debug build.
+#[derive(Resource, Default)]
+struct RawColours {
+    found: EntityHashMap<Vec<ShortName<'static>>>,
+    warned: EntityHashSet,
+}
+
+/// The nodes under a fade with a `C` and no paint of it that came under
+/// the fade, or whose `C` was written, since [`find_raw_colours`] last
+/// ran.
+type RawUnderAFade<'w, 's, C> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static <C as Paints>::Target,
+        Owner<C>,
+        &'static Faded,
+    ),
+    (
+        Without<Paint<C>>,
+        Or<(Added<Faded>, <C as UsedValue>::Written)>,
+    ),
+>;
+
+/// Notes each node under a fade that has a `C` of its own, raw, which the
+/// kit doesn't draw and no fade dims, in a colour that shows
+/// ([`UsedValue::shows`]): as the node comes under the fade, or as its
+/// `C` is written there. A node warned of in this stay is passed over,
+/// so a raw colour eased under a fade that stays costs nothing.
+fn find_raw_colours<C: Derived>(nodes: RawUnderAFade<C>, mut raw: ResMut<RawColours>) {
+    for (entity, target, owner, faded) in &nodes {
+        if raw.warned.contains(&entity) {
+            continue;
+        }
+        if faded.left().is_some() && !owner.owned() && C::shows(target) {
+            raw.found
+                .entry(entity)
+                .or_default()
+                .push(ShortName::of::<C>());
+        }
+    }
+}
+
+/// Forgets the warning of each node that has come out from under its
+/// fades, before the raw colours are looked for, so it is warned of again
+/// once it goes under one again.
+fn forget_the_unfaded(mut raw: ResMut<RawColours>, mut unfaded: RemovedComponents<Faded>) {
+    for entity in unfaded.read() {
+        raw.warned.remove(&entity);
+    }
+}
+
+/// Warns once of each node under a fade found with a raw colour that
+/// shows ([`find_raw_colours`]), naming the paints to give it: the fade
+/// dims only what the kit draws from a paint. A node is warned of again
+/// once it has come out from under its fades and gone under one again
+/// ([`forget_the_unfaded`]).
+fn warn_of_raw_colours(mut raw: ResMut<RawColours>) {
+    let RawColours { found, warned } = &mut *raw;
+    for (entity, mut paints) in found.drain() {
+        if warned.insert(entity) {
+            paints.sort_by_key(|paint| paint.to_string());
+            let paints = paints
+                .iter()
+                .map(|paint| format!("Paint<{paint}>"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            warn!(
+                "{entity}: it is under a fade, but has colours of its own, \
+                 which no fade dims: give it {paints} instead"
+            );
+        }
+    }
 }
 
 /// Draws `source` into `used`, each colour with `left` of its alpha,
@@ -1246,12 +1393,12 @@ pub(crate) mod tests {
         colour.with_alpha(colour.alpha() * left)
     }
 
-    /// A white root with no paint, whose alpha tells how far its fade has
-    /// gone, and a node under it painted `colour`, drawn once.
+    /// A root painted white, whose alpha tells how far its fade has gone,
+    /// and a node under it painted `colour`, drawn once.
     fn painted_under_a_root(app: &mut App, colour: Color) -> (Entity, Entity) {
         let root = app
             .world_mut()
-            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .spawn((Node::default(), paint(Color::WHITE)))
             .id();
         let node = app
             .world_mut()
@@ -1873,47 +2020,265 @@ pub(crate) mod tests {
         assert_eq!(shown::<C>(&app, node), new(left), "{name}");
     }
 
-    /// A node with a raw `C` and no paint fades from what it has, as it
-    /// did before paints, beside a painted one: the fade leaves out only
-    /// the painted node's.
+    /// A node under a fade coloured only with a raw `C`, no paint, is the
+    /// game's, and is drawn as it is: not dimmed, and still so once the
+    /// fade is taken away. A debug build warns of it once, naming the node
+    /// and the paint to give it. Beside it, a painted node fades as its
+    /// root does, and nothing of it, nor of the root, is warned of: their
+    /// raw colours are clear, as Bevy's `Node` brings its background and
+    /// border.
     ///
-    /// Wrong answers: the fade leaving `C` out on every node once a paint
-    /// of it is anywhere, or on a node beside a painted one (ruled out by
-    /// the raw node dimmed beside the painted, and back); and the fade
-    /// dimming a painted node's `C` as well (ruled out by the painted node
-    /// dimmed once).
+    /// Wrong answers: the fade dimming a raw colour still, as before
+    /// paints (ruled out by the raw node in its own colours under the
+    /// fade); the fade leaving out a painted node beside a raw one (ruled
+    /// out by the painted node dimmed once); a warning in every frame of
+    /// the fade, or one for each raw component of a node (ruled out by
+    /// one, over five frames, for a text that has a raw `TextColor` as
+    /// well); and a warning of every raw component, a clear one too (ruled
+    /// out by none for the painted node and the root).
     #[test]
-    fn a_raw_coloured_node_still_fades_beside_a_painted_one() {
-        each_fixture!(raw_beside_painted);
+    fn a_raw_coloured_node_under_a_fade_is_not_faded_and_is_warned_of_once() {
+        each_fixture!(raw_under_a_fade);
     }
 
-    fn raw_beside_painted<C: Fixture>() {
+    fn raw_under_a_fade<C: Fixture>() {
         let name = ShortName::of::<C>();
         let mut app = app();
+        let warnings = Warnings::listen(&mut app);
         let root = root(&mut app);
         let painted = painted::<C>(&mut app, RED, Some(root));
+        // A text's own colour painted too, on the painted node alone.
+        if app.world().entity(painted).contains::<TextColor>()
+            && !app.world().entity(painted).contains::<Paint<TextColor>>()
+        {
+            let text = Paint(TextColor(Color::WHITE));
+            app.world_mut().entity_mut(painted).insert(text);
+        }
         let raw = raw::<C>(&mut app, BLUE, Some(root));
-        app.update();
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
         app.world_mut()
             .entity_mut(root)
             .insert(FadeOut::new(1.0, AfterFade::Stay));
-        ui_testkit::frames(&mut app, 4);
+        let mut heard = Vec::new();
+        for _ in 0..5 {
+            heard.extend(warnings.in_a_frame(&mut app));
+        }
         let left = drawn(&app, root).alpha();
         assert!(0.0 < left && left < 1.0, "fading: {left}");
-        assert_eq!(shown::<C>(&app, raw), C::of(BLUE, left), "{name}: raw");
+        assert_eq!(shown::<C>(&app, raw), C::of(BLUE, 1.0), "{name}: raw");
         assert_eq!(
             shown::<C>(&app, painted),
             C::of(RED, left),
             "{name}: painted"
         );
+        #[cfg(debug_assertions)]
+        {
+            assert_eq!(heard.len(), 1, "{name}: {heard:?}");
+            assert!(heard[0].contains(&format!("{raw}:")), "{name}: {heard:?}");
+            assert!(
+                heard[0].contains(&format!("Paint<{name}>")),
+                "{name}: {heard:?}"
+            );
+        }
+        #[cfg(not(debug_assertions))]
+        assert_eq!(heard, Vec::<String>::new());
         app.world_mut().entity_mut(root).remove::<FadeOut>();
         app.update();
-        assert_eq!(shown::<C>(&app, raw), C::of(BLUE, 1.0), "{name}: raw, back");
+        assert_eq!(
+            shown::<C>(&app, raw),
+            C::of(BLUE, 1.0),
+            "{name}: raw, after"
+        );
         assert_eq!(
             shown::<C>(&app, painted),
             C::of(RED, 1.0),
             "{name}: painted, back"
         );
+    }
+
+    /// A raw colour under a fade is warned of again once its node has come
+    /// out from under the fade and gone under one again, and a raw colour
+    /// written on a node under a fade, clear as it came there, is warned of
+    /// as it is written.
+    ///
+    /// Wrong answers: a node noted for good (ruled out by the warning as
+    /// it comes under the second fade); and only what a node has as it
+    /// comes under a fade looked at (ruled out by the write).
+    #[test]
+    fn a_raw_colour_is_warned_of_once_for_each_stay_under_a_fade() {
+        let mut app = app();
+        let warnings = Warnings::listen(&mut app);
+        let root = root(&mut app);
+        let raw = app
+            .world_mut()
+            .spawn((Node::default(), BackgroundColor(BLUE), ChildOf(root)))
+            .id();
+        let later = app.world_mut().spawn((Node::default(), ChildOf(root))).id();
+        app.update();
+        let expected = |entity: Entity| {
+            if cfg!(debug_assertions) {
+                vec![format!(
+                    "{entity}: it is under a fade, but has colours of its own, \
+                     which no fade dims: give it Paint<BackgroundColor> instead"
+                )]
+            } else {
+                Vec::new()
+            }
+        };
+        let fade = FadeOut::new(1.0, AfterFade::Stay);
+        app.world_mut().entity_mut(root).insert(fade);
+        assert_eq!(warnings.in_a_frame(&mut app), expected(raw), "first");
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        app.world_mut().get_mut::<BackgroundColor>(later).unwrap().0 = GREEN;
+        assert_eq!(warnings.in_a_frame(&mut app), expected(later), "written");
+        app.world_mut().entity_mut(root).remove::<FadeOut>();
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        app.world_mut().entity_mut(root).insert(fade);
+        let mut again = warnings.in_a_frame(&mut app);
+        again.sort();
+        let mut both = [expected(raw), expected(later)].concat();
+        both.sort();
+        assert_eq!(again, both, "again");
+    }
+
+    /// A raw colour that is clear under a fade is not warned of, for every
+    /// paintable component: dimming it would change nothing. One beside it
+    /// that shows is.
+    ///
+    /// Wrong answer: a component's own test of whether it shows that
+    /// takes a clear colour for one (ruled out by no warning of the clear
+    /// node, and one of the blue).
+    #[test]
+    fn a_clear_raw_colour_under_a_fade_is_not_warned_of() {
+        each_fixture!(clear_raw_under_a_fade);
+    }
+
+    fn clear_raw_under_a_fade<C: Fixture>() {
+        let name = ShortName::of::<C>();
+        let mut app = app();
+        let warnings = Warnings::listen(&mut app);
+        let root = root(&mut app);
+        let clear = raw::<C>(&mut app, Color::NONE, Some(root));
+        let shows = raw::<C>(&mut app, BLUE, Some(root));
+        app.update();
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(1.0, AfterFade::Stay));
+        let mut heard = Vec::new();
+        for _ in 0..3 {
+            heard.extend(warnings.in_a_frame(&mut app));
+        }
+        // A text's own `TextColor`, white and raw, is warned of too.
+        let of = |node: Entity| {
+            let (named, paint) = (format!("{node}:"), format!("Paint<{name}>"));
+            let of_c = |w: &&String| w.starts_with(&named) && w.contains(&paint);
+            heard.iter().filter(of_c).count()
+        };
+        assert_eq!(of(clear), 0, "{name}: clear: {heard:?}");
+        let expected = if cfg!(debug_assertions) { 1 } else { 0 };
+        assert_eq!(of(shows), expected, "{name}: shows: {heard:?}");
+    }
+
+    /// A raw-coloured node a game spawns under a fade from `Last`, ordered
+    /// against none of the kit's systems, is warned of once, as one spawned
+    /// earlier in the frame is.
+    ///
+    /// Wrong answer: a node marked after the frame's shares are worked out
+    /// taken for one about to be let go, and passed over in the one frame
+    /// it is new under the fade (ruled out by the warning).
+    #[test]
+    fn a_raw_colour_spawned_under_a_fade_in_last_is_warned_of() {
+        let mut app = app();
+        let warnings = Warnings::listen(&mut app);
+        let root = root(&mut app);
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(1.0, AfterFade::Stay));
+        app.update();
+        let mut once = true;
+        app.add_systems(Last, move |mut commands: Commands| {
+            if std::mem::take(&mut once) {
+                commands.spawn((Node::default(), BackgroundColor(BLUE), ChildOf(root)));
+            }
+        });
+        let mut heard = Vec::new();
+        for _ in 0..3 {
+            heard.extend(warnings.in_a_frame(&mut app));
+        }
+        let raw = app
+            .world_mut()
+            .query_filtered::<Entity, (With<BackgroundColor>, Without<Paint<BackgroundColor>>)>()
+            .single(app.world())
+            .unwrap();
+        let expected = if cfg!(debug_assertions) {
+            vec![format!(
+                "{raw}: it is under a fade, but has colours of its own, \
+                 which no fade dims: give it Paint<BackgroundColor> instead"
+            )]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(heard, expected);
+    }
+
+    /// Every derivation draws a faded node with the share of each fade it
+    /// is under, worked out once in the frame: under two fades, both; moved
+    /// from under one to under the other, in that frame, the share it is
+    /// under now; spawned under both; moved out of them, none; and with
+    /// one fade taken away, the other's. Two nodes painted white, the root
+    /// and one between, give the shares.
+    ///
+    /// Wrong answers: the nearest fade's share alone, as a walk down from
+    /// each fade that stops at one under it would give (ruled out by the
+    /// node under both); a share kept from a frame before, as one worked
+    /// out only as a node comes under a fade (ruled out by the nodes moved
+    /// between the fades, and out); and a share of a fade taken away kept
+    /// (ruled out by the last check).
+    #[test]
+    fn every_derivation_takes_the_share_of_each_fade_a_node_is_under() {
+        each_fixture!(shares);
+    }
+
+    fn shares<C: Fixture>() {
+        let name = ShortName::of::<C>();
+        let mut app = app();
+        let root = root(&mut app);
+        let mid = app
+            .world_mut()
+            .spawn((Node::default(), paint(Color::WHITE), ChildOf(root)))
+            .id();
+        let away = app.world_mut().spawn(Node::default()).id();
+        let deep = painted::<C>(&mut app, RED, Some(mid));
+        let near = painted::<C>(&mut app, GREEN, Some(root));
+        app.update();
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(1.0, AfterFade::Stay));
+        app.world_mut()
+            .entity_mut(mid)
+            .insert(FadeOut::new(2.0, AfterFade::Stay));
+        ui_testkit::frames(&mut app, 3);
+        let shares = |app: &App| (drawn(app, root).alpha(), drawn(app, mid).alpha());
+        let (outer, both) = shares(&app);
+        assert!(0.0 < both && both < outer && outer < 1.0, "{both} {outer}");
+        assert_eq!(shown::<C>(&app, deep), C::of(RED, both), "{name}: both");
+        assert_eq!(shown::<C>(&app, near), C::of(GREEN, outer), "{name}");
+        app.world_mut().entity_mut(deep).insert(ChildOf(root));
+        app.world_mut().entity_mut(near).insert(ChildOf(mid));
+        let late = painted::<C>(&mut app, BLUE, Some(mid));
+        app.update();
+        let (outer, both) = shares(&app);
+        assert_eq!(shown::<C>(&app, deep), C::of(RED, outer), "{name}: moved");
+        assert_eq!(shown::<C>(&app, near), C::of(GREEN, both), "{name}: moved");
+        assert_eq!(shown::<C>(&app, late), C::of(BLUE, both), "{name}: late");
+        app.world_mut().entity_mut(deep).insert(ChildOf(away));
+        app.update();
+        assert_eq!(shown::<C>(&app, deep), C::of(RED, 1.0), "{name}: out");
+        app.world_mut().entity_mut(mid).remove::<FadeOut>();
+        app.update();
+        let (outer, mid_share) = shares(&app);
+        assert_eq!(mid_share, outer, "the root's alone");
+        assert_eq!(shown::<C>(&app, near), C::of(GREEN, outer), "{name}: one");
     }
 
     /// A paint is reflected, as every component of the kit's: an
@@ -1965,11 +2330,10 @@ pub(crate) mod tests {
         assert!(paint.data::<ReflectComponent>().is_some());
     }
 
-    /// A white root with no paint, whose alpha tells how far its fade has
-    /// gone.
+    /// A root painted white, whose alpha tells how far its fade has gone.
     fn root(app: &mut App) -> Entity {
         app.world_mut()
-            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .spawn((Node::default(), paint(Color::WHITE)))
             .id()
     }
 
@@ -2251,18 +2615,17 @@ pub(crate) mod tests {
         );
     }
 
-    /// Taking a paint away under a fade leaves the node its paint, as a
-    /// colour of its own, which the fade dims once from there: in full
-    /// once the fade is taken away. A painted sibling that keeps its paint
-    /// is the control.
+    /// Taking a paint away under a fade leaves the node its paint,
+    /// undimmed, as a colour of its own, the game's from then on, which no
+    /// fade dims: in full under the fade and after it. A painted sibling
+    /// that keeps its paint is the control.
     ///
     /// Wrong answer: the node left the colour as last drawn, dimmed, which
-    /// the fade then takes for the node's own, so dims twice and puts back
-    /// dimmed for good (ruled out by the node exactly the root's share of
-    /// the paint under the fade, and the paint in full after it): #61's
-    /// defect, which the ADR rejects.
+    /// would be its own for good once the fade is taken away (ruled out by
+    /// the paint in full, under the fade and after it): #61's defect,
+    /// which the ADR rejects.
     #[test]
-    fn a_paint_taken_away_under_a_fade_fades_once_and_comes_back_in_full() {
+    fn a_paint_taken_away_under_a_fade_leaves_the_node_its_paint_in_full() {
         each_fixture!(paint_taken_away);
     }
 
@@ -2281,11 +2644,7 @@ pub(crate) mod tests {
         app.update();
         let left = drawn(&app, root).alpha();
         assert!(0.0 < left && left < 1.0, "fading: {left}");
-        assert_eq!(
-            shown::<C>(&app, node),
-            C::of(RED, left),
-            "{name}: dimmed once"
-        );
+        assert_eq!(shown::<C>(&app, node), C::of(RED, 1.0), "{name}: in full");
         assert_eq!(
             shown::<C>(&app, kept),
             C::of(GREEN, left),
@@ -2293,11 +2652,7 @@ pub(crate) mod tests {
         );
         app.world_mut().entity_mut(root).remove::<FadeOut>();
         app.update();
-        assert_eq!(
-            shown::<C>(&app, node),
-            C::of(RED, 1.0),
-            "{name}: back in full"
-        );
+        assert_eq!(shown::<C>(&app, node), C::of(RED, 1.0), "{name}: after");
         assert_eq!(
             shown::<C>(&app, kept),
             C::of(GREEN, 1.0),
@@ -2382,17 +2737,16 @@ pub(crate) mod tests {
         assert_eq!(shown::<C>(&app, under), C::of(RED, 1.0), "{name}");
     }
 
-    /// A paint put on a node whose own colour the kit wrote just before,
-    /// the fade dimming it, or putting it back as the fade went, is drawn
-    /// and nothing is warned of: no one wrote over a paint. Over a whole
-    /// fade, nothing is.
+    /// A paint put on a node under a fade that had a raw colour of its
+    /// own, warned of as it came under the fade, is drawn from the paint,
+    /// dimmed, and nothing more is warned of: no one wrote over a paint.
+    /// One put on after the fade is drawn in full.
     ///
-    /// Wrong answer: any write since the derivation last ran taken for
-    /// someone else's, so the fade's own dimming of a raw colour, made
-    /// after the derivation in the frame before, warned of (ruled out by
-    /// no warning in the frame each paint comes).
+    /// Wrong answer: the raw colour the node had taken for a write over
+    /// the paint, as it changed since the derivation last ran (ruled out
+    /// by no warning in the frame each paint comes).
     #[test]
-    fn a_paint_put_on_a_colour_the_fade_wrote_is_drawn_without_a_warning() {
+    fn a_paint_put_on_a_raw_colour_is_drawn_without_a_warning() {
         let mut app = app();
         let warnings = Warnings::listen(&mut app);
         let (root, _) = painted_under_a_root(&mut app, GREEN);
@@ -2407,7 +2761,9 @@ pub(crate) mod tests {
         app.world_mut()
             .entity_mut(root)
             .insert(FadeOut::new(1.0, AfterFade::Stay));
-        for _ in 0..3 {
+        let raw = if cfg!(debug_assertions) { 2 } else { 0 };
+        assert_eq!(warnings.in_a_frame(&mut app).len(), raw, "the raw two");
+        for _ in 0..2 {
             assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
         }
         app.world_mut().entity_mut(under).insert(paint(RED));
@@ -2415,10 +2771,10 @@ pub(crate) mod tests {
         let left = drawn(&app, root).alpha();
         assert!(0.0 < left && left < 1.0, "fading: {left}");
         assert_eq!(drawn(&app, under), faded(RED, left));
+        assert_eq!(drawn(&app, after), BLUE, "raw, not dimmed");
         app.world_mut().entity_mut(root).remove::<FadeOut>();
         assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
         assert_eq!(drawn(&app, under), RED);
-        assert_eq!(drawn(&app, after), BLUE, "put back");
         app.world_mut().entity_mut(after).insert(paint(RED));
         assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new(), "after");
         assert_eq!(drawn(&app, after), RED);
@@ -2497,7 +2853,7 @@ pub(crate) mod tests {
     }
 
     /// A painted node under two fades takes the share of both, then of the
-    /// one left, then none: as a white raw node between them shows.
+    /// one left, then none: as a node painted white between them shows.
     ///
     /// Wrong answer: the nearest fade's share alone (ruled out by both
     /// fades under way, of unlike lengths).
@@ -2507,15 +2863,11 @@ pub(crate) mod tests {
         let (root, mid) = {
             let root = app
                 .world_mut()
-                .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+                .spawn((Node::default(), paint(Color::WHITE)))
                 .id();
             let mid = app
                 .world_mut()
-                .spawn((
-                    Node::default(),
-                    BackgroundColor(Color::WHITE),
-                    ChildOf(root),
-                ))
+                .spawn((Node::default(), paint(Color::WHITE), ChildOf(root)))
                 .id();
             (root, mid)
         };
@@ -2625,7 +2977,7 @@ pub(crate) mod tests {
         let mut app = outline_app();
         let root = app
             .world_mut()
-            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .spawn((Node::default(), paint(Color::WHITE)))
             .id();
         let node = app
             .world_mut()
@@ -2685,24 +3037,24 @@ pub(crate) mod tests {
     }
 
     /// Taking a node's `Paint<Outline>` away under a fade leaves it the
-    /// paint as an outline of its own, which the fade dims once from
-    /// there, and puts back in full; while an indicator, whose outline is
-    /// the kit's painted or not, has none once its paint goes. Neither
-    /// warns.
+    /// paint, undimmed, as an outline of its own, which no fade dims; while
+    /// an indicator, whose outline is the kit's painted or not, has none
+    /// once its paint goes. A debug build warns of the plain node's raw
+    /// outline under the fade, once, and of no write.
     ///
-    /// Wrong answers: the outline left as last drawn, dimmed, which the
-    /// fade dims again and puts back dimmed (ruled out by the plain node's
-    /// gold exactly the share of the paint, and in full after); the paint
-    /// handed back on the indicator too, as the node's own (ruled out by
-    /// none on it); and that hand-back taken for someone else's write as
-    /// the indicator's outline is taken off (ruled out by no warning).
+    /// Wrong answers: the outline left as last drawn, dimmed, for good
+    /// (ruled out by the plain node's gold in full); the paint handed back
+    /// on the indicator too, as the node's own (ruled out by none on it);
+    /// and that hand-back taken for someone else's write as the
+    /// indicator's outline is taken off (ruled out by the one warning,
+    /// of the plain node's raw outline).
     #[test]
     fn a_paint_taken_away_under_a_fade_leaves_a_plain_node_its_outline_and_an_indicator_none() {
         let mut app = outline_app();
         let warnings = Warnings::listen(&mut app);
         let root = app
             .world_mut()
-            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .spawn((Node::default(), paint(Color::WHITE)))
             .id();
         let plain = app
             .world_mut()
@@ -2728,16 +3080,19 @@ pub(crate) mod tests {
         let mut warned = warnings.in_a_frame(&mut app);
         let left = drawn(&app, root).alpha();
         assert!(0.0 < left && left < 1.0, "fading: {left}");
-        let dimmed = Outline {
-            color: faded(gold().color, left),
-            ..gold()
-        };
-        assert_eq!(outline(&app, plain), Some(dimmed), "dimmed once");
+        assert_eq!(outline(&app, plain), Some(gold()), "in full");
         assert_eq!(outline(&app, indicator), None, "the indicator");
         app.world_mut().entity_mut(root).remove::<FadeOut>();
         warned.extend(warnings.in_a_frame(&mut app));
-        assert_eq!(outline(&app, plain), Some(gold()), "back in full");
+        assert_eq!(outline(&app, plain), Some(gold()), "after");
         assert_eq!(outline(&app, indicator), None, "the indicator, after");
+        #[cfg(debug_assertions)]
+        {
+            assert_eq!(warned.len(), 1, "{warned:?}");
+            assert!(warned[0].contains(&format!("{plain}:")), "{warned:?}");
+            assert!(warned[0].contains("Paint<Outline>"), "{warned:?}");
+        }
+        #[cfg(not(debug_assertions))]
         assert_eq!(warned, Vec::<String>::new());
     }
 
@@ -2945,19 +3300,18 @@ pub(crate) mod tests {
 
     /// A paint taken away from an indicator together with its marker, in
     /// one removal, under a fade, leaves the node, plain now, the paint as
-    /// an outline of its own, as taking them away one by one does: dimmed
-    /// once by the fade, and back in full after it.
+    /// an outline of its own, undimmed, as taking them away one by one
+    /// does: in full under the fade, and after it.
     ///
     /// Wrong answer: the node left its outline as last drawn, dimmed,
-    /// because the marker was still on as the paint went, which the fade
-    /// then dims again and puts back dimmed for good (ruled out by the
-    /// gold exactly the fade's share of the paint, and in full after).
+    /// because the marker was still on as the paint went, for good (ruled
+    /// out by the gold in full under the fade, and after).
     #[test]
     fn a_paint_taken_away_with_its_indicator_leaves_the_node_its_paint() {
         let mut app = outline_app();
         let root = app
             .world_mut()
-            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .spawn((Node::default(), paint(Color::WHITE)))
             .id();
         let node = app
             .world_mut()
@@ -2979,31 +3333,28 @@ pub(crate) mod tests {
         app.update();
         let left = drawn(&app, root).alpha();
         assert!(0.0 < left && left < 1.0, "fading: {left}");
-        let dimmed = Outline {
-            color: faded(gold().color, left),
-            ..gold()
-        };
-        assert_eq!(outline(&app, node), Some(dimmed), "dimmed once");
+        assert_eq!(outline(&app, node), Some(gold()), "in full");
         app.world_mut().entity_mut(root).remove::<FadeOut>();
         app.update();
-        assert_eq!(outline(&app, node), Some(gold()), "back in full");
+        assert_eq!(outline(&app, node), Some(gold()), "after");
     }
 
-    /// The fade leaves alone the outline of an indicator with no paint
-    /// and no ring, which is the kit's as every indicator's is: a raw one
-    /// written there after layout, under a fade, is not dimmed, and the
-    /// kit takes it off in the next frame. A plain node's raw outline
-    /// beside it is dimmed, as the control.
+    /// The outline of an indicator with no paint and no ring is the
+    /// kit's, as every indicator's is, so a raw one written there under a
+    /// fade is not taken for a raw colour of the node's own: it is taken
+    /// off, as a write, and never warned of as a colour no fade dims. A
+    /// plain node's raw outline beside it is, as the control.
     ///
-    /// Wrong answer: the fade taking the indicator's outline for a raw
-    /// colour of the node's own, because it has neither paint nor ring
-    /// (ruled out by the blue undimmed).
+    /// Wrong answer: the warning of a raw colour under a fade asking only
+    /// for a paint or a cover, not the component's marks (ruled out by no
+    /// such warning of the indicator).
     #[test]
-    fn the_fade_leaves_a_bare_indicators_outline_to_the_kit() {
+    fn a_bare_indicators_outline_is_no_raw_colour_under_a_fade() {
         let mut app = outline_app();
+        let warnings = Warnings::listen(&mut app);
         let root = app
             .world_mut()
-            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .spawn((Node::default(), paint(Color::WHITE)))
             .id();
         let indicator = app
             .world_mut()
@@ -3017,7 +3368,10 @@ pub(crate) mod tests {
         app.world_mut()
             .entity_mut(root)
             .insert(FadeOut::new(1.0, AfterFade::Stay));
-        ui_testkit::frames(&mut app, 5);
+        let mut heard = Vec::new();
+        for _ in 0..3 {
+            heard.extend(warnings.in_a_frame(&mut app));
+        }
         app.add_systems(
             Last,
             (move |mut commands: Commands, mut once: Local<bool>| {
@@ -3028,17 +3382,22 @@ pub(crate) mod tests {
             })
             .before(UiPhase::FinalPaint),
         );
-        app.update();
-        let left = drawn(&app, root).alpha();
-        assert!(0.0 < left && left < 1.0, "fading: {left}");
-        assert_eq!(outline(&app, indicator), Some(blue()), "left alone");
-        let dimmed = Outline {
-            color: faded(BLUE, left),
-            ..blue()
-        };
-        assert_eq!(outline(&app, plain), Some(dimmed), "the control");
-        app.update();
+        for _ in 0..2 {
+            heard.extend(warnings.in_a_frame(&mut app));
+        }
         assert_eq!(outline(&app, indicator), None, "taken off");
+        assert_eq!(outline(&app, plain), Some(blue()), "the control, undimmed");
+        let under_a_fade: Vec<_> = heard
+            .iter()
+            .filter(|w| w.contains("under a fade"))
+            .collect();
+        #[cfg(debug_assertions)]
+        {
+            assert_eq!(under_a_fade.len(), 1, "{heard:?}");
+            assert!(under_a_fade[0].contains(&format!("{plain}:")), "{heard:?}");
+        }
+        #[cfg(not(debug_assertions))]
+        assert_eq!(under_a_fade, Vec::<&String>::new());
     }
 
     /// Takes `C` off `nodes` once, in `Last` before the colours are drawn.
@@ -3143,8 +3502,8 @@ pub(crate) mod tests {
 
     /// A game's `Paint<TextColor>` on a text and on one of its spans is
     /// what each is drawn in, dimmed by the share of both fades around
-    /// it, then of the one left, then in full; a raw span beside them
-    /// fades as before.
+    /// it, then of the one left, then in full; a raw span beside them is
+    /// the game's, and not dimmed.
     ///
     /// Wrong answers: the fade dimming a painted text's `TextColor` as
     /// well, from the colour the derivation drew, so twice (ruled out by
@@ -3157,15 +3516,11 @@ pub(crate) mod tests {
         let mut app = app();
         let root = app
             .world_mut()
-            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .spawn((Node::default(), paint(Color::WHITE)))
             .id();
         let mid = app
             .world_mut()
-            .spawn((
-                Node::default(),
-                BackgroundColor(Color::WHITE),
-                ChildOf(root),
-            ))
+            .spawn((Node::default(), paint(Color::WHITE), ChildOf(root)))
             .id();
         let text = painted_text(&mut app, GREEN, mid);
         let span = app
@@ -3189,7 +3544,7 @@ pub(crate) mod tests {
         assert!(0.0 < both && both < outer && outer < 1.0, "{both} {outer}");
         assert_eq!(glyphs(&app, text), faded(GREEN, both), "the text");
         assert_eq!(glyphs(&app, span), faded(BLUE, both), "the span");
-        assert_eq!(glyphs(&app, raw), faded(RED, both), "the raw span");
+        assert_eq!(glyphs(&app, raw), RED, "the raw span");
         app.world_mut().entity_mut(root).remove::<FadeOut>();
         app.update();
         let inner = drawn(&app, mid).alpha();
@@ -3200,7 +3555,7 @@ pub(crate) mod tests {
         app.update();
         assert_eq!(glyphs(&app, text), GREEN, "back");
         assert_eq!(glyphs(&app, span), BLUE, "back");
-        assert_eq!(glyphs(&app, raw), RED, "the raw span, back");
+        assert_eq!(glyphs(&app, raw), RED, "the raw span, after");
     }
 
     /// A painted image's tint is drawn without marking the image as
@@ -3209,7 +3564,8 @@ pub(crate) mod tests {
     /// full after. The rest of the image is the game's: its crop, written
     /// in place in every frame of the fade, stands, and is warned of
     /// nowhere, while a write to its tint is undone in its frame and
-    /// warned of once. A raw image beside it fades as before.
+    /// warned of once. A raw image beside it is the game's, not dimmed,
+    /// and warned of once as a colour no fade dims.
     ///
     /// Wrong answers: the tint drawn as a write to the `ImageNode` (ruled
     /// out by its tick moving only with the game's writes); the fade
@@ -3254,13 +3610,18 @@ pub(crate) mod tests {
         let left = drawn(&app, root).alpha();
         assert!(0.0 < left && left < 1.0, "fading: {left}");
         assert_eq!(tint(&app, painted), faded(RED, left), "dimmed once");
-        assert_eq!(tint(&app, raw), faded(BLUE, left), "the raw one");
+        assert_eq!(tint(&app, raw), BLUE, "the raw one, not dimmed");
         // The game's crop, in place, in every frame of the fade.
         let crop = Rect::new(0.0, 0.0, 8.0, 8.0);
         for _ in 0..3 {
             app.world_mut().get_mut::<ImageNode>(painted).unwrap().rect = Some(crop);
             warned.extend(warnings.in_a_frame(&mut app));
         }
+        // The raw image is warned of, once, as a colour no fade dims.
+        let (under_a_fade, mut warned): (Vec<_>, Vec<_>) =
+            warned.into_iter().partition(|w| w.contains("under a fade"));
+        let raw_warned = if cfg!(debug_assertions) { 1 } else { 0 };
+        assert_eq!(under_a_fade.len(), raw_warned, "{under_a_fade:?}");
         assert_eq!(warned, Vec::<String>::new(), "no write over the tint");
         let left = drawn(&app, root).alpha();
         assert_eq!(tint(&app, painted), faded(RED, left), "dimmed still");
@@ -3284,7 +3645,7 @@ pub(crate) mod tests {
         app.world_mut().entity_mut(root).remove::<FadeOut>();
         app.update();
         assert_eq!(tint(&app, painted), RED, "back in full");
-        assert_eq!(tint(&app, raw), BLUE, "the raw one, back");
+        assert_eq!(tint(&app, raw), BLUE, "the raw one, after");
     }
 
     /// A painted inline image's size, written by the game in place, is
@@ -3307,7 +3668,7 @@ pub(crate) mod tests {
             .add(Image::default());
         let root = app
             .world_mut()
-            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .spawn((Node::default(), paint(Color::WHITE)))
             .id();
         let text = app.world_mut().spawn((Text::new("x"), ChildOf(root))).id();
         let image = app
@@ -3623,72 +3984,5 @@ pub(crate) mod tests {
         assert_eq!(background(&app, text), RED);
         assert_eq!(background(&app, span), BLUE);
         assert_eq!(glyphs_at(&app), glyphs, "the glyphs unmarked");
-    }
-
-    /// The fade draws a painted text's raw background again, each frame it
-    /// dims it and as it puts it back, by marking the text's
-    /// `TextLayoutInfo` (Bevy 0.20 draws a text again for a change to
-    /// that, or to its `TextColor`, but not to its background); it warns
-    /// of nothing, as the kit wrote nothing over the paint. The glyphs are
-    /// dimmed once.
-    ///
-    /// Wrong answer: the fade marking the text's `TextColor`, which the
-    /// kit draws from the paint, so that the derivation takes the mark for
-    /// someone else's write as the dimmed colour changes in the next frame
-    /// (ruled out by no warning over the whole fade); and the layout of
-    /// every faded text marked, background or not, so drawn again each
-    /// frame (ruled out by a painted sibling with no background left
-    /// unmarked, and the text left alone once the fade is gone).
-    #[test]
-    fn the_fade_draws_a_painted_texts_background_again_without_a_warning() {
-        let mut app = app();
-        let warnings = Warnings::listen(&mut app);
-        let root = app
-            .world_mut()
-            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
-            .id();
-        let text = painted_text(&mut app, GREEN, root);
-        app.world_mut()
-            .entity_mut(text)
-            .insert(TextBackgroundColor(RED));
-        let bare = painted_text(&mut app, BLUE, root);
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        let laid_out = |app: &App, entity: Entity| {
-            app.world()
-                .entity(entity)
-                .get_ref::<bevy::text::TextLayoutInfo>()
-                .unwrap()
-                .last_changed()
-        };
-        let laid = |app: &App| laid_out(app, text);
-        app.world_mut()
-            .entity_mut(root)
-            .insert(FadeOut::new(1.0, AfterFade::Stay));
-        let bare_laid = laid_out(&app, bare);
-        for frame in 0..5 {
-            let before = laid(&app);
-            assert_eq!(
-                warnings.in_a_frame(&mut app),
-                Vec::<String>::new(),
-                "{frame}"
-            );
-            assert_ne!(laid(&app), before, "drawn again, frame {frame}");
-        }
-        assert_eq!(laid_out(&app, bare), bare_laid, "no background, no mark");
-        let left = drawn(&app, root).alpha();
-        assert!(0.0 < left && left < 1.0, "fading: {left}");
-        assert_eq!(glyphs(&app, text), faded(GREEN, left), "dimmed once");
-        let background = app.world().get::<TextBackgroundColor>(text).unwrap().0;
-        assert_eq!(background, faded(RED, left));
-        app.world_mut().entity_mut(root).remove::<FadeOut>();
-        let before = laid(&app);
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        assert_ne!(laid(&app), before, "drawn again as it is put back");
-        assert_eq!(glyphs(&app, text), GREEN);
-        let background = app.world().get::<TextBackgroundColor>(text).unwrap().0;
-        assert_eq!(background, RED);
-        let before = laid(&app);
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        assert_eq!(laid(&app), before, "left alone once the fade is gone");
     }
 }

@@ -1,24 +1,13 @@
 //! Animations a widget plays once: a fade out.
 
-mod colours;
 mod inert;
 
-use bevy::{
-    ecs::{
-        change_detection::Tick,
-        relationship::Relationship,
-        system::{SystemChangeTick, SystemParam},
-    },
-    picking::Pickable,
-    prelude::*,
-    window::RequestRedraw,
-};
+use bevy::{ecs::relationship::Relationship, picking::Pickable, prelude::*, window::RequestRedraw};
 
 use crate::a11y::HiddenFlag;
-use crate::hold::{self, HeldAs, Holdable, Keys, Record, hold_back};
+use crate::hold::{self, HeldAs, Holdable, Keys, hold_back};
 use crate::popup::{PopupOf, UiTree};
 use crate::schedule::{NextFrame, UiPhase};
-use colours::{ColourTracks, Painted, PaintedItem};
 
 /// What becomes of a node once it has faded out.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
@@ -33,52 +22,38 @@ pub enum AfterFade {
 }
 
 /// Fades a node and everything under it to transparent over `seconds`,
-/// eased in and out (smoothstep): every colour Bevy's UI draws them in,
-/// each by its own alpha. That is
+/// eased in and out (smoothstep): every colour the kit draws them in from
+/// a [`Paint`](crate::paint::Paint), each by its own alpha. That is each
+/// colour of the paints, of
 ///
 /// - [`BackgroundColor`], [`OuterColor`], each side of a [`BorderColor`],
-///   the [`Outline`], each stop of a [`BackgroundGradient`]
-///   and of a [`BorderGradient`], each shadow of a [`BoxShadow`], and the
-///   tint of an [`ImageNode`] (written without laying the screen out);
+///   the [`Outline`], each stop of a [`BackgroundGradient`] and of a
+///   [`BorderGradient`], each shadow of a [`BoxShadow`], and the tint of an
+///   [`ImageNode`] ([`ImageTint`](crate::paint::ImageTint), written without
+///   laying the screen out);
 /// - [`TextColor`] (of text and its spans), [`TextShadow`],
 ///   [`TextBackgroundColor`], [`StrikethroughColor`], [`UnderlineColor`],
-///   the colours of a [`TextCursorStyle`](bevy::text::TextCursorStyle),
-///   and the tint of an [`InlineImage`].
+///   the colours of a [`TextCursorStyle`](bevy::text::TextCursorStyle)
+///   ([`TextCursor`](crate::paint::TextCursor)), and the tint of an
+///   [`InlineImage`] ([`InlineImageTint`](crate::paint::InlineImageTint));
 ///
-/// Not faded is what Bevy draws in colours no component holds: a
-/// [`ViewportNode`]'s camera image, which it draws untinted, and a
-/// `UiMaterial`'s own uniforms, which only the material knows.
+/// and what the kit draws over a paint, or with none: a widget's ink on
+/// the text, icons and marks in it ([`Inked`](crate::paint::Inked)), and a
+/// focus indicator's outline, from its ring or its paint (see
+/// [`FocusIndicator`](crate::focus::FocusIndicator)). Nothing is kept of
+/// the node: the paint is the colour, and the fade's share of it is what
+/// is drawn, so a paint written meanwhile, as a skin easing to another
+/// look, fades from there, and the paint is drawn in full once the fade is
+/// taken away.
 ///
-/// - A colour component a node has a [`Paint`](crate::paint::Paint) of
-///   (or of what it is drawn into: an image's tint, of an
-///   [`ImageTint`](crate::paint::ImageTint) or an
-///   [`InlineImageTint`](crate::paint::InlineImageTint), and a
-///   `TextCursorStyle`, of a [`TextCursor`](crate::paint::TextCursor))
-///   is drawn by the kit from the paint, which the fade dims, each colour
-///   by the fades' share of its alpha, and so is a focus indicator's
-///   outline, from its ring or its paint (see
-///   [`FocusIndicator`](crate::focus::FocusIndicator)): nothing is kept of
-///   the node, and the rest below is of colours a node has without their
-///   paint.
-/// - It fades the colours they would have without it, so a skin easing to
-///   another look meanwhile fades too instead of showing through. Each
-///   colour is its own: a write to one shadow, stop or side leaves the
-///   others as the fade has them, and what was written is put back when
-///   the fade is taken away.
-/// - A write to a component that is a colour and nothing else
-///   ([`BackgroundColor`], [`OuterColor`], [`TextColor`],
-///   [`TextBackgroundColor`], [`StrikethroughColor`], [`UnderlineColor`])
-///   is known by its change tick, whatever colour it writes. In any other
-///   component a colour is known as written by being other than the fade
-///   left it, so one written just as the fade shows it, as a black ring
-///   cleared to [`Color::NONE`] once the fade is over, is taken for the
-///   fade's, and put back as it was before.
-/// - Shadows and gradient stops move when one before them is taken away
-///   or put in, and are known by what the fade left them as. That tells
-///   them apart while the fade is under way, but not once it is over and
-///   has left them all clear: shadows alike but for their alpha, one of
-///   them taken away then, come back by place. A shadow or stop written
-///   as the fade shows another of its component is taken for that one.
+/// - A colour component a node has without its paint, raw, is the
+///   game's, and is not faded: write a `Paint` of it instead. A debug build
+///   warns once of each node under a fade that has one in a colour that
+///   shows, naming the paints to give it. A raw colour that is clear, as
+///   Bevy's `Node` brings its background and border, is left alone.
+/// - Not faded is what Bevy draws in colours no component holds: a
+///   [`ViewportNode`]'s camera image, which it draws untinted, and a
+///   `UiMaterial`'s own uniforms, which only the material knows.
 /// - Under the node is what is under it in the tree and the popups of all
 ///   that, and theirs (see [`PopupOf`]): an open dropdown's list fades and
 ///   is inert with the screen the dropdown is on, though it is a UI root
@@ -87,7 +62,7 @@ pub enum AfterFade {
 /// - What is spawned or moved under the node while it fades, or after it
 ///   has faded and stayed, a popup opened there included, fades with it,
 ///   and is inert as it comes there; what is moved out from under it is
-///   put back, as if the fade were taken away.
+///   drawn in full and put back, as if the fade were taken away.
 /// - A fade inside a fade multiplies: the inner node is as faint as both
 ///   make it.
 /// - The node and everything under it are inert from the moment the fade
@@ -136,7 +111,7 @@ pub enum AfterFade {
 ///   fade keeps no time: one shortened from it picks up where it was made
 ///   endless.
 /// - Removing it puts the node back, in that frame's [`UiPhase::FinalPaint`]: its
-///   colours unfaded, and on the pointer, in the tab order, on the arrows
+///   paints drawn in full, and on the pointer, in the tab order, on the arrows
 ///   and before screen readers as it was, or as last written while it
 ///   faded. A write made before then, as one made along with the removal,
 ///   stands. Focus is let go no more from the removal on, but is not
@@ -144,6 +119,10 @@ pub enum AfterFade {
 ///
 /// Once a fade that stays is over, it writes nothing more unless something
 /// else repaints the node or writes what it holds back.
+///
+/// The fades' share of a node is worked out once a frame, before the kit
+/// draws its colours, for every colour of it to be drawn with: the product
+/// of the shares of every fade it is under, its own included.
 #[derive(Component, Clone, Copy, Debug, Reflect)]
 #[reflect(Component, Clone)]
 pub struct FadeOut {
@@ -185,16 +164,28 @@ struct Fading {
 }
 
 /// A node under a fade: the fade holds back how it takes the pointer
-/// ([`Pickable`], at [`Pickable::IGNORE`]), its [`Keys`], off it, its
-/// hidden flag ([`HiddenFlag`]), set, and each colour it draws
-/// ([`ColourTracks`]), dimmed, by the rule of [`crate::hold`].
-#[derive(Debug, Default)]
-pub(crate) struct Faded;
+/// ([`Pickable`], at [`Pickable::IGNORE`]), its [`Keys`], off it, and its
+/// hidden flag ([`HiddenFlag`]), set, by the rule of [`crate::hold`]. It
+/// carries the fades' share of the node's colours in this frame, which
+/// the derivation of each colour reads ([`crate::used`]).
+#[derive(Debug)]
+pub(crate) struct Faded {
+    /// How much of its alpha the fades around the node leave each of its
+    /// colours in this frame: the product of their shares, worked out as
+    /// it is marked ([`mark_faded`]) and again in each frame by
+    /// [`share_fades`]; none with no fade around it any more.
+    left: Option<f32>,
+}
 
-hold::holder!(Faded, (Pickable, Keys, HiddenFlag, ColourTracks), kit);
+impl Faded {
+    /// How much of its alpha the fades around the node leave each of its
+    /// colours in this frame, or none with no fade around it any more.
+    pub(crate) fn left(&self) -> Option<f32> {
+        self.left
+    }
+}
 
-/// A node's record of its colours, held by a fade.
-type Dimmed = Record<ColourTracks>;
+hold::holder!(Faded, (Pickable, Keys, HiddenFlag), kit);
 
 /// How a node takes the pointer: off it, held by a fade.
 impl Holdable for Pickable {
@@ -217,7 +208,7 @@ impl Plugin for AnimPlugin {
         // Watching what a fade holds watches the mark's hidden flag too, so
         // this plugin is enough for the mark.
         hold::watch::<Faded>(app);
-        // The fade leaves painted colours to the derivation.
+        // The derivation draws the colours, with the fades' share.
         app.add_plugins((crate::popup::PopupPlugin, crate::used::UsedPlugin))
             .register_type::<FadeOut>()
             .add_observer(start_fade)
@@ -240,15 +231,21 @@ impl Plugin for AnimPlugin {
                     .in_set(UiPhase::FocusRings)
                     .in_set(crate::focus::LetGoOfFocus),
             )
-            // A `Pickable` written by someone else is held back before
-            // `fade` takes a node no fade covers any more off the fade's
-            // books, so a write made along with the removal stands. The
-            // painted nodes are drawn before it too, as they are still
-            // marked as faded.
+            // Each faded node's share is worked out before the colours are
+            // drawn with it. A `Pickable` written by someone else is held
+            // back before a node no fade covers any more is let go, so a
+            // write made along with the removal stands; and the node is
+            // drawn in full before it too, as it is still marked as faded.
             .add_systems(
                 Last,
-                (hold_back::<Pickable>, fade.after(crate::used::Derive))
-                    .chain()
+                (
+                    share_fades.before(crate::used::Derive),
+                    (
+                        hold_back::<Pickable>,
+                        let_go_of_the_unfaded.after(crate::used::Derive),
+                    )
+                        .chain(),
+                )
                     .in_set(UiPhase::FinalPaint),
             );
     }
@@ -260,7 +257,10 @@ impl Plugin for AnimPlugin {
 
 /// Marks `entity` and everything under it as fading, and holds back what
 /// a fade holds: they are inert from then on. A node already
-/// under another fade keeps what it had.
+/// under another fade keeps what it had. Each is marked with the fades'
+/// share of it as it is marked, so one marked after [`share_fades`] in a
+/// frame, by a game's system in `Last`, is drawn and kept in that frame
+/// as the fades around it have it.
 fn mark_faded(
     entity: Entity,
     tree: &UiTree,
@@ -270,14 +270,28 @@ fn mark_faded(
     for entity in tree.down(entity) {
         if unfaded.contains(entity) {
             commands.queue(move |world: &mut World| {
+                let left = share_in(world, entity);
                 // Taken over already by a fade begun with this one, it
                 // keeps what it had.
                 if let Ok(mut node) = world.get_entity_mut(entity) {
-                    hold::hold::<Faded>(&mut node);
+                    hold::hold_with(&mut node, Faded { left });
                 }
             });
         }
     }
+}
+
+/// The fades' share of `entity`, read from `world` as it is now: the
+/// product of the shares of every fade it is under, its own included, or
+/// none if it is under none. A fade whose clock isn't on yet has gone
+/// nowhere.
+fn share_in(world: &World, entity: Entity) -> Option<f32> {
+    crate::popup::up_in(world, entity)
+        .filter_map(|e| {
+            let fade = world.get::<FadeOut>(e)?;
+            Some(fade.left(world.get::<Fading>(e).map_or(0.0, |f| f.elapsed)))
+        })
+        .reduce(|left, share| left * share)
 }
 
 fn start_fade(
@@ -316,7 +330,7 @@ fn stop_fade(remove: On<Remove<FadeOut>>, mut commands: Commands) {
 /// there, whether spawned there or moved there from elsewhere, as a child
 /// (`R` is [`ChildOf`]) or a popup ([`PopupOf`]), so it is inert before
 /// anything reads it. What is moved out from under a fade is put back by
-/// [`fade`], which finds no fade around it.
+/// [`let_go_of_the_unfaded`], as [`share_fades`] finds no fade around it.
 fn adopt_newcomer<R: Relationship>(
     insert: On<Insert<R>>,
     tree: UiTree,
@@ -378,66 +392,36 @@ fn tick_fades(
     next.ask_if(moving);
 }
 
-/// The fades around nodes, and how far each has gone.
-#[derive(SystemParam)]
-pub(crate) struct Fades<'w, 's> {
-    roots: Query<'w, 's, (&'static FadeOut, &'static Fading)>,
-    tree: UiTree<'w, 's>,
-}
-
-impl Fades<'_, '_> {
-    /// How much of its alpha the fades around `entity`, its own included,
-    /// leave each of its colours: the product of their shares, or none
-    /// with no fade around it.
-    pub(crate) fn left(&self, entity: Entity) -> Option<f32> {
-        self.tree
-            .up(entity)
-            .filter_map(|e| self.roots.get(e).ok())
-            .map(|(fade, fading)| fade.left(fading.elapsed))
-            .reduce(|a, b| a * b)
-    }
-}
-
-/// Dims every node under a fade by as much as its fades have gone, and
-/// puts back the nodes no fade covers any more. What the kit draws from
-/// a paint or a ring is left to the derivation ([`crate::used`]).
-fn fade(
-    fades: Fades,
-    mut nodes: Query<(Entity, &mut Dimmed, Painted)>,
-    ticks: SystemChangeTick,
-    mut commands: Commands,
+/// Works out each faded node's share of the fades around it, once a frame,
+/// for every derivation of its colours to read ([`Faded::left`]): from
+/// each fade down through what is under it, so a node under two fades
+/// takes both shares, one moved since takes those it is under now, and
+/// one no fade covers any more none. Written past change detection, so a
+/// settled screen writes nothing: nothing reads `Faded`'s change tick.
+fn share_fades(
+    roots: Query<(Entity, &FadeOut, &Fading)>,
+    tree: UiTree,
+    mut faded: Query<&mut Faded>,
 ) {
-    let now = ticks.this_run();
-    // No one reads a record's change.
-    for (entity, mut record, mut painted) in &mut nodes {
-        if let Some(colours) = record.bypass_change_detection().held_mut() {
-            paint(
-                entity,
-                fades.left(entity),
-                colours,
-                &mut painted,
-                now,
-                &mut commands,
-            );
+    for mut node in &mut faded {
+        node.bypass_change_detection().left = None;
+    }
+    for (root, fade, fading) in &roots {
+        let share = fade.left(fading.elapsed);
+        for entity in tree.down(root) {
+            if let Ok(mut node) = faded.get_mut(entity) {
+                let node = node.bypass_change_detection();
+                node.left = Some(node.left.map_or(share, |left| left * share));
+            }
         }
     }
 }
 
-/// Dims a node under a fade by `left` of its colours, at the tick `now`,
-/// or, with no fade over it any more, lets go of it, which puts back what
-/// the fade held back.
-#[inline(always)]
-fn paint(
-    entity: Entity,
-    left: Option<f32>,
-    colours: &mut ColourTracks,
-    painted: &mut PaintedItem,
-    now: Tick,
-    commands: &mut Commands,
-) {
-    match left {
-        Some(left) => colours.fade(left, painted, now),
-        None => {
+/// Lets go of each node no fade covers any more, which puts back what the
+/// fade held back. Its colours were drawn in full before, in that frame.
+fn let_go_of_the_unfaded(nodes: Query<(Entity, &Faded)>, mut commands: Commands) {
+    for (entity, faded) in &nodes {
+        if faded.left.is_none() {
             commands.queue(move |world: &mut World| {
                 if let Ok(mut node) = world.get_entity_mut(entity) {
                     hold::let_go::<Faded>(&mut node);
@@ -450,13 +434,8 @@ fn paint(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::redraw::ImageRedraw;
-    use bevy::{
-        ecs::component::Mutable,
-        text::{StrikethroughColor, TextCursorStyle, TextLayoutInfo, UnderlineColor},
-        time::TimeUpdateStrategy,
-        ui::widget::ImageNodeSize,
-    };
+    use crate::paint::Paint;
+    use bevy::time::TimeUpdateStrategy;
     use std::time::Duration;
 
     fn app() -> App {
@@ -476,11 +455,15 @@ mod tests {
         let mut app = app();
         let root = app
             .world_mut()
-            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .spawn((Node::default(), Paint(BackgroundColor(Color::WHITE))))
             .id();
         let text = app
             .world_mut()
-            .spawn((Text::new("x"), TextColor(Color::WHITE), ChildOf(root)))
+            .spawn((
+                Text::new("x"),
+                Paint(TextColor(Color::WHITE)),
+                ChildOf(root),
+            ))
             .id();
         app.update();
         app.world_mut()
@@ -502,7 +485,7 @@ mod tests {
         let mut app = app();
         let root = app
             .world_mut()
-            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .spawn((Node::default(), Paint(BackgroundColor(Color::WHITE))))
             .id();
         app.world_mut()
             .entity_mut(root)
@@ -529,7 +512,7 @@ mod tests {
         let mut app = app();
         let root = app
             .world_mut()
-            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .spawn((Node::default(), Paint(BackgroundColor(Color::WHITE))))
             .id();
         app.world_mut()
             .entity_mut(root)
@@ -554,7 +537,7 @@ mod tests {
         let mut app = app();
         let stays = app
             .world_mut()
-            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .spawn((Node::default(), Paint(BackgroundColor(Color::WHITE))))
             .id();
         let goes = app.world_mut().spawn(Node::default()).id();
         app.world_mut()
@@ -574,7 +557,7 @@ mod tests {
         let mut app = app();
         let root = app
             .world_mut()
-            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .spawn((Node::default(), Paint(BackgroundColor(Color::WHITE))))
             .id();
         app.world_mut()
             .entity_mut(root)
@@ -585,7 +568,7 @@ mod tests {
             .world_mut()
             .spawn((
                 Node::default(),
-                BackgroundColor(Color::WHITE),
+                Paint(BackgroundColor(Color::WHITE)),
                 ChildOf(root),
             ))
             .id();
@@ -606,13 +589,13 @@ mod tests {
         let mut app = app();
         let root = app
             .world_mut()
-            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .spawn((Node::default(), Paint(BackgroundColor(Color::WHITE))))
             .id();
         let inner = app
             .world_mut()
             .spawn((
                 Node::default(),
-                BackgroundColor(Color::WHITE),
+                Paint(BackgroundColor(Color::WHITE)),
                 ChildOf(root),
             ))
             .id();
@@ -643,7 +626,7 @@ mod tests {
         let mut app = app();
         let root = app
             .world_mut()
-            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .spawn((Node::default(), Paint(BackgroundColor(Color::WHITE))))
             .id();
         app.world_mut()
             .entity_mut(root)
@@ -672,7 +655,7 @@ mod tests {
         let mut app = app();
         let root = app
             .world_mut()
-            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .spawn((Node::default(), Paint(BackgroundColor(Color::WHITE))))
             .id();
         app.world_mut()
             .entity_mut(root)
@@ -697,7 +680,11 @@ mod tests {
         };
         let root = app
             .world_mut()
-            .spawn((Node::default(), BackgroundColor(Color::WHITE), see_through))
+            .spawn((
+                Node::default(),
+                Paint(BackgroundColor(Color::WHITE)),
+                see_through,
+            ))
             .id();
         app.world_mut()
             .entity_mut(root)
@@ -719,7 +706,7 @@ mod tests {
     fn fading(app: &mut App, pickable: Option<Pickable>) -> Entity {
         let mut node = app
             .world_mut()
-            .spawn((Node::default(), BackgroundColor(Color::WHITE)));
+            .spawn((Node::default(), Paint(BackgroundColor(Color::WHITE))));
         if let Some(pickable) = pickable {
             node.insert(pickable);
         }
@@ -826,7 +813,7 @@ mod tests {
         let mut app = app();
         let node = app
             .world_mut()
-            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .spawn((Node::default(), Paint(BackgroundColor(Color::WHITE))))
             .id();
         app.update();
         app.world_mut()
@@ -871,7 +858,7 @@ mod tests {
         let mut app = app();
         let root = app
             .world_mut()
-            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .spawn((Node::default(), Paint(BackgroundColor(Color::WHITE))))
             .id();
         app.world_mut()
             .entity_mut(root)
@@ -895,14 +882,14 @@ mod tests {
         let mut app = app();
         let root = app
             .world_mut()
-            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .spawn((Node::default(), Paint(BackgroundColor(Color::WHITE))))
             .id();
         let other = app.world_mut().spawn(Node::default()).id();
         let moved = app
             .world_mut()
             .spawn((
                 Node::default(),
-                BackgroundColor(Color::WHITE),
+                Paint(BackgroundColor(Color::WHITE)),
                 ChildOf(other),
             ))
             .id();
@@ -932,7 +919,7 @@ mod tests {
     fn fading_white_node(app: &mut App) -> Entity {
         let root = app
             .world_mut()
-            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .spawn((Node::default(), Paint(BackgroundColor(Color::WHITE))))
             .id();
         app.world_mut()
             .entity_mut(root)
@@ -961,7 +948,7 @@ mod tests {
                 if !std::mem::replace(&mut *once, true) {
                     commands.spawn((
                         Node::default(),
-                        BackgroundColor(Color::WHITE),
+                        Paint(BackgroundColor(Color::WHITE)),
                         ChildOf(root),
                         Late,
                     ));
@@ -987,7 +974,7 @@ mod tests {
         let root = fading_white_node(&mut app);
         let moved = app
             .world_mut()
-            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .spawn((Node::default(), Paint(BackgroundColor(Color::WHITE))))
             .id();
         app.add_systems(
             PostUpdate,
@@ -1004,13 +991,149 @@ mod tests {
         assert_eq!(app.world().get::<Pickable>(moved), Some(&Pickable::IGNORE));
     }
 
-    /// A colour written under a fade late in a frame, as a kit's look or a
+    /// Runs `once` in the next frame from a game's system in `Last`,
+    /// ordered against none of the kit's, so its commands may land after
+    /// the fades' shares are worked out in that frame.
+    fn in_last_once(app: &mut App, once: impl FnOnce(&mut Commands) + Send + Sync + 'static) {
+        let mut once = Some(once);
+        app.add_systems(Last, move |mut commands: Commands| {
+            if let Some(once) = once.take() {
+                once(&mut commands);
+            }
+        });
+    }
+
+    /// Whether `entity` is as faint as `root`, fading, and off the pointer.
+    fn faded_with(app: &App, entity: Entity, root: Entity, what: &str) {
+        let faint = alpha(app, root);
+        assert!(faint > 0.0 && faint < 1.0, "{what}: fading: {faint}");
+        assert_eq!(alpha(app, entity), faint, "{what}: as faint as its fade");
+        assert_eq!(
+            app.world().get::<Pickable>(entity),
+            Some(&Pickable::IGNORE),
+            "{what}: off the pointer"
+        );
+    }
+
+    /// A fade a game puts on from `Last`, ordered against none of the
+    /// kit's systems, fades the node and what is under it, which are inert
+    /// from then on: frame after frame.
+    ///
+    /// Wrong answer: a node no fade had covered when the shares were worked
+    /// out taken for one no fade covers, and let go in the frame it is
+    /// marked, never to be marked again (ruled out by the child, and the
+    /// root, still faded frames later).
+    #[test]
+    fn a_fade_put_on_in_last_fades() {
+        let mut app = app();
+        let root = app
+            .world_mut()
+            .spawn((Node::default(), Paint(BackgroundColor(Color::WHITE))))
+            .id();
+        let child = app
+            .world_mut()
+            .spawn((
+                Node::default(),
+                Paint(BackgroundColor(Color::WHITE)),
+                ChildOf(root),
+            ))
+            .id();
+        app.update();
+        in_last_once(&mut app, move |commands| {
+            commands
+                .entity(root)
+                .insert(FadeOut::new(1.0, AfterFade::Stay));
+        });
+        for frame in 1..=4 {
+            app.update();
+            assert!(app.world().get::<Faded>(root).is_some(), "{frame}: root");
+            if frame > 1 {
+                faded_with(&app, child, root, &format!("frame {frame}"));
+            }
+        }
+    }
+
+    /// What a game spawns under a fading node from `Last`, ordered against
+    /// none of the kit's systems, fades with it and is inert, frame after
+    /// frame.
+    ///
+    /// Wrong answer: the newcomer, marked after the shares were worked
+    /// out, let go in that frame (ruled out by it faded in the frames
+    /// after).
+    #[test]
+    fn what_is_spawned_under_a_fade_in_last_fades() {
+        let mut app = app();
+        let root = fading_white_node(&mut app);
+        in_last_once(&mut app, move |commands| {
+            commands.spawn((
+                Node::default(),
+                Paint(BackgroundColor(Color::WHITE)),
+                ChildOf(root),
+                Late,
+            ));
+        });
+        app.update();
+        let late = single::<Late>(&mut app);
+        for frame in 1..=2 {
+            app.update();
+            faded_with(&app, late, root, &format!("frame {frame}"));
+        }
+    }
+
+    /// What a game spawns under two fading nodes in `Last` after the
+    /// fades' shares are worked out, but before the colours are drawn, is
+    /// drawn as faint as the inner node in that very frame: it is marked
+    /// with the product of both fades' shares.
+    ///
+    /// Wrong answers: a newcomer marked with no share, drawn in full in
+    /// that frame (ruled out by its alpha, the inner node's); one marked
+    /// with the nearest fade's share alone, or the shares summed (ruled
+    /// out by the same, both fades under way, of unlike lengths).
+    #[test]
+    fn what_is_spawned_between_the_shares_and_the_draw_fades_in_that_frame() {
+        let mut app = app();
+        let outer = fading_white_node(&mut app);
+        let inner = app
+            .world_mut()
+            .spawn((
+                Node::default(),
+                Paint(BackgroundColor(Color::WHITE)),
+                ChildOf(outer),
+                FadeOut::new(2.0, AfterFade::Stay),
+            ))
+            .id();
+        app.update();
+        app.update();
+        let (both, alone) = (alpha(&app, inner), alpha(&app, outer));
+        assert!(0.0 < both && both < alone && alone < 1.0, "{both} {alone}");
+        let mut once = true;
+        app.add_systems(
+            Last,
+            (move |mut commands: Commands| {
+                if std::mem::take(&mut once) {
+                    commands.spawn((
+                        Node::default(),
+                        Paint(BackgroundColor(Color::WHITE)),
+                        ChildOf(inner),
+                        Late,
+                    ));
+                }
+            })
+            .after(share_fades)
+            .before(crate::used::Derive),
+        );
+        app.update();
+        let late = single::<Late>(&mut app);
+        faded_with(&app, late, inner, "in its frame");
+    }
+
+    /// A paint written under a fade late in a frame, as a kit's look or a
     /// glow may write one after `Update`, is drawn as faint as the fade
     /// makes it, in that frame.
     ///
-    /// Wrong answer: fading before the last system that colours a node,
-    /// which leaves that colour drawn at full strength. Ruled out by: the
-    /// colour written in `PostUpdate`, every frame, and checked each time.
+    /// Wrong answer: drawing before the last system that paints a node,
+    /// which leaves that paint drawn at full strength. Ruled out by: the
+    /// paint written in `PostUpdate`, every frame, and checked each time.
     #[test]
     fn a_colour_written_under_a_fade_late_in_a_frame_is_faded() {
         let mut app = app();
@@ -1019,15 +1142,15 @@ mod tests {
             .world_mut()
             .spawn((
                 Node::default(),
-                BackgroundColor(Color::WHITE),
+                Paint(BackgroundColor(Color::WHITE)),
                 ChildOf(root),
             ))
             .id();
         app.update();
         app.add_systems(
             PostUpdate,
-            move |mut colours: Query<&mut BackgroundColor>| {
-                colours.get_mut(child).unwrap().0 = Color::WHITE;
+            move |mut paints: Query<&mut Paint<BackgroundColor>>| {
+                paints.get_mut(child).unwrap().0 = BackgroundColor(Color::WHITE);
             },
         );
         for _ in 0..2 {
@@ -1058,7 +1181,11 @@ mod tests {
         let column = app.world_mut().spawn(column).id();
         let going = app
             .world_mut()
-            .spawn((tall.clone(), BackgroundColor(Color::WHITE), ChildOf(column)))
+            .spawn((
+                tall.clone(),
+                Paint(BackgroundColor(Color::WHITE)),
+                ChildOf(column),
+            ))
             .id();
         let below = app.world_mut().spawn((tall, ChildOf(column))).id();
         ui_testkit::frames(&mut app, 2);
@@ -1088,7 +1215,7 @@ mod tests {
         let mut app = app();
         let root = app
             .world_mut()
-            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .spawn((Node::default(), Paint(BackgroundColor(Color::WHITE))))
             .id();
         app.world_mut()
             .entity_mut(root)
@@ -1104,7 +1231,7 @@ mod tests {
         let mut app = app();
         let root = app
             .world_mut()
-            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .spawn((Node::default(), Paint(BackgroundColor(Color::WHITE))))
             .id();
         app.world_mut()
             .entity_mut(root)
@@ -1132,7 +1259,7 @@ mod tests {
             let mut app = app();
             let root = app
                 .world_mut()
-                .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+                .spawn((Node::default(), Paint(BackgroundColor(Color::WHITE))))
                 .id();
             app.update();
             let fade = |seconds| FadeOut::new(seconds, AfterFade::Stay);
@@ -1155,13 +1282,9 @@ mod tests {
         assert_eq!(run(3, 4, 2), briefly);
     }
 
-    /// Colours to fade, unalike in hue and alpha, so that a colour put
-    /// back in another's place, or faded by another's share, shows.
+    /// A colour to fade, unlike white in hue and alpha, so that one faded
+    /// by another's share shows.
     const RED: Color = Color::srgba(0.9, 0.1, 0.2, 0.8);
-    const GREEN: Color = Color::srgba(0.1, 0.7, 0.3, 0.6);
-    const BLUE: Color = Color::srgba(0.2, 0.3, 0.9, 0.9);
-    const GOLD: Color = Color::srgba(0.9, 0.8, 0.1, 0.7);
-    const RED_AGAIN: Color = Color::srgba(1.0, 0.0, 0.0, 0.5);
 
     /// `colour` as far faded as a node whose white background a fade has
     /// taken to `left`.
@@ -1169,508 +1292,14 @@ mod tests {
         colour.with_alpha(colour.alpha() * left)
     }
 
-    /// Spawns `paint` on a node with a white background, under a fade of
-    /// 1 s that stays, and checks the colours `colours` reads from it:
-    /// 0.4 s in, each is as faint as the background, its own alpha times
-    /// the background's; once the fade is over, nothing writes them more;
-    /// taken away, each is put back exactly.
-    fn fades_and_comes_back<T: Component<Mutability = Mutable> + Clone>(
-        paint: T,
-        colours: impl Fn(&T) -> Vec<Color>,
-    ) {
-        let mut app = app();
-        let originals = colours(&paint);
-        assert!(originals.len() > 1 || originals[0] != Color::WHITE);
-        let root = app
-            .world_mut()
-            .spawn((Node::default(), BackgroundColor(Color::WHITE), paint))
-            .id();
-        app.world_mut()
-            .entity_mut(root)
-            .insert(FadeOut::new(1.0, AfterFade::Stay));
-        for _ in 0..5 {
-            app.update();
-        }
-        let left = alpha(&app, root);
-        assert!(left > 0.0 && left < 1.0, "fading: {left}");
-        let now = colours(app.world().get::<T>(root).unwrap());
-        let expected: Vec<Color> = originals.iter().map(|&c| faded(c, left)).collect();
-        assert_eq!(now, expected, "as faint as the background");
-        for _ in 0..10 {
-            app.update();
-        }
-        let changed = |app: &App| {
-            app.world()
-                .entity(root)
-                .get_ref::<T>()
-                .unwrap()
-                .last_changed()
-        };
-        let then = changed(&app);
-        for _ in 0..3 {
-            app.update();
-        }
-        assert_eq!(changed(&app), then, "a finished fade writes nothing");
-        app.world_mut().entity_mut(root).remove::<FadeOut>();
-        app.update();
-        assert_ne!(changed(&app), then, "put back, as a change");
-        let back = colours(app.world().get::<T>(root).unwrap());
-        assert_eq!(back, originals, "put back");
-    }
-
-    /// An outline with no paint fades with its node, and comes back with
-    /// it.
-    ///
-    /// Wrong answer: outlines left out of what a fade dims, which leaves
-    /// an outlined card at full strength in a faded dialog, for good with
-    /// `AfterFade::Stay`. Ruled out by: the outline's alpha checked
-    /// against the background's share, not merely below one.
-    #[test]
-    fn an_outline_fades_and_comes_back() {
-        fades_and_comes_back(Outline::new(Val::Px(2.0), Val::ZERO, RED), |o| {
-            vec![o.color]
-        });
-    }
-
-    /// The colour a node draws around its rounded corners fades.
-    ///
-    /// Wrong answer: `OuterColor` left out, so a tab's corner fill stays
-    /// at full strength beside a faded tab.
-    #[test]
-    fn an_outer_colour_fades_and_comes_back() {
-        fades_and_comes_back(OuterColor(RED), |o| vec![o.0]);
-    }
-
-    /// Each side of a border fades by the fade's share of its own alpha.
-    ///
-    /// Wrong answer: the sides faded by the share of one of them, or put
-    /// back all in one side's colour. Ruled out by: four sides unalike.
-    #[test]
-    fn a_borders_sides_fade_and_come_back() {
-        let border = BorderColor {
-            top: RED,
-            right: GREEN,
-            bottom: BLUE,
-            left: GOLD,
-        };
-        fades_and_comes_back(border, |b| vec![b.top, b.right, b.bottom, b.left]);
-    }
-
-    /// A border drawn as a gradient fades, every stop of every gradient.
-    ///
-    /// Wrong answer: `BorderGradient` left out, or only its first
-    /// gradient faded. Ruled out by: two gradients, one of them conic,
-    /// whose stops are another type.
-    #[test]
-    fn a_border_gradient_fades_and_comes_back() {
-        let gradient = BorderGradient(vec![
-            LinearGradient::to_bottom(vec![RED.into(), GREEN.into()]).into(),
-            ConicGradient::new(UiPosition::CENTER, vec![BLUE.into(), GOLD.into()]).into(),
-        ]);
-        fades_and_comes_back(gradient, |g| gradient_colours(&g.0));
-    }
-
-    /// A fill drawn as a gradient fades, every stop of every gradient.
-    ///
-    /// Wrong answer: only linear gradients faded. Ruled out by: a radial
-    /// one beside it.
-    #[test]
-    fn a_background_gradient_fades_and_comes_back() {
-        let gradient = BackgroundGradient(vec![
-            LinearGradient::to_bottom(vec![RED.into(), GREEN.into()]).into(),
-            RadialGradient::new(
-                UiPosition::CENTER,
-                RadialGradientShape::ClosestSide,
-                vec![BLUE.into(), GOLD.into()],
-            )
-            .into(),
-        ]);
-        fades_and_comes_back(gradient, |g| gradient_colours(&g.0));
-    }
-
-    /// Every shadow of a node fades by the fade's share of its own alpha.
-    #[test]
-    fn shadows_fade_and_come_back() {
-        let shadow = |color| ShadowStyle { color, ..default() };
-        fades_and_comes_back(BoxShadow(vec![shadow(RED), shadow(GREEN)]), |s| {
-            s.0.iter().map(|s| s.color).collect()
-        });
-    }
-
-    /// A text's shadow fades with it.
-    ///
-    /// Wrong answer: `TextShadow` left out, so faded text leaves its
-    /// shadow behind.
-    #[test]
-    fn a_text_shadow_fades_and_comes_back() {
-        let shadow = TextShadow {
-            color: RED,
-            ..default()
-        };
-        fades_and_comes_back(shadow, |s| vec![s.color]);
-    }
-
-    /// The colour behind a text's glyphs fades.
-    ///
-    /// Wrong answer: `TextBackgroundColor` left out, so a highlighted word
-    /// stays highlighted after its text has gone.
-    #[test]
-    fn a_text_background_fades_and_comes_back() {
-        fades_and_comes_back(TextBackgroundColor(RED), |c| vec![c.0]);
-    }
-
-    /// A text whose glyphs are clear, on a background of its own, is
-    /// marked to be drawn again each frame the fade dims the background,
-    /// and when it is put back; once the fade is over, it is left alone.
-    /// The mark is on its laid-out glyphs, not its colour.
-    ///
-    /// Wrong answers: the background dimmed alone. Bevy 0.20 draws a text
-    /// again for a change to its `TextColor` or `TextLayoutInfo`, but for
-    /// a change to its `TextBackgroundColor` only on a span
-    /// (`extract_uinode_changes` in bevy_ui_render), and a clear
-    /// `TextColor` the fade leaves as it is. And the mark made on the
-    /// `TextColor`, which the kit owns on a painted text, so that its
-    /// derivation takes it for a game's write. Ruled out by: the text's
-    /// `TextLayoutInfo` checked marked in each such frame, and unmarked
-    /// once the fade is over, and its `TextColor` never marked.
-    #[test]
-    fn a_clear_texts_background_fades_as_bevy_draws_it() {
-        let mut app = app();
-        let root = app
-            .world_mut()
-            .spawn((
-                Text::new("x"),
-                TextColor(GOLD.with_alpha(0.0)),
-                TextBackgroundColor(RED),
-            ))
-            .id();
-        app.update();
-        let coloured = app
-            .world()
-            .entity(root)
-            .get_ref::<TextColor>()
-            .unwrap()
-            .last_changed();
-        let marked = |app: &mut App| {
-            let changed = app
-                .world()
-                .entity(root)
-                .get_ref::<TextLayoutInfo>()
-                .unwrap()
-                .last_changed();
-            let tick = app.world_mut().change_tick();
-            app.update();
-            let colour = app.world().entity(root).get_ref::<TextColor>().unwrap();
-            assert_eq!(colour.0, GOLD.with_alpha(0.0), "the glyphs as they were");
-            assert_eq!(colour.last_changed(), coloured, "the colour unmarked");
-            let now = app
-                .world()
-                .entity(root)
-                .get_ref::<TextLayoutInfo>()
-                .unwrap();
-            now.last_changed() != changed
-                && now
-                    .last_changed()
-                    .is_newer_than(tick, app.world().read_change_tick())
-        };
-        app.world_mut()
-            .entity_mut(root)
-            .insert(FadeOut::new(0.2, AfterFade::Stay));
-        // A first step of a 60th of a second, as the frame that sets the
-        // fade off takes, then 0.1 s more, then past 0.2 s, where it is
-        // over.
-        for frame in 0..3 {
-            assert!(marked(&mut app), "drawn again as it fades, frame {frame}");
-        }
-        for _ in 0..3 {
-            assert!(!marked(&mut app), "left alone once the fade is over");
-        }
-        let background = app.world().get::<TextBackgroundColor>(root).unwrap().0;
-        assert_eq!(background, RED.with_alpha(0.0));
-        app.world_mut().entity_mut(root).remove::<FadeOut>();
-        assert!(marked(&mut app), "drawn again as it is put back");
-        let background = app.world().get::<TextBackgroundColor>(root).unwrap().0;
-        assert_eq!(background, RED);
-    }
-
-    /// A strikethrough in a colour of its own fades.
-    ///
-    /// Wrong answer: only `TextColor` faded, which the line is drawn in
-    /// only when it has no colour of its own.
-    #[test]
-    fn a_strikethrough_colour_fades_and_comes_back() {
-        fades_and_comes_back(StrikethroughColor(RED), |c| vec![c.0]);
-    }
-
-    /// An underline in a colour of its own fades.
-    ///
-    /// Wrong answer: as for a strikethrough, the underline left drawn at
-    /// full strength under faded text.
-    #[test]
-    fn an_underline_colour_fades_and_comes_back() {
-        fades_and_comes_back(UnderlineColor(RED), |c| vec![c.0]);
-    }
-
-    /// An editable text's cursor and selection fade, all four colours.
-    ///
-    /// Wrong answer: the cursor alone faded, or the selected text's colour
-    /// skipped because it is optional. Ruled out by: four colours
-    /// unalike, the optional one set.
-    #[test]
-    fn a_text_cursor_fades_and_comes_back() {
-        let style = TextCursorStyle {
-            color: RED,
-            selection_color: GREEN,
-            unfocused_selection_color: BLUE,
-            selected_text_color: Some(GOLD),
-            ..default()
-        };
-        fades_and_comes_back(style, |s| {
-            vec![
-                s.color,
-                s.selection_color,
-                s.unfocused_selection_color,
-                s.selected_text_color.unwrap(),
-            ]
-        });
-    }
-
-    /// An image set in a line of text fades.
-    ///
-    /// Wrong answer: `InlineImage` left out, only `ImageNode` tinted.
-    #[test]
-    fn an_inline_image_fades_and_comes_back() {
-        let image = InlineImage {
-            color: RED,
-            ..default()
-        };
-        fades_and_comes_back(image, |i| vec![i.color]);
-    }
-
-    /// An image's tint fades, and comes back, without marking the image
-    /// as changed, which would lay the screen out: the mark is on its
-    /// `ImageNodeSize`, as `ImageRedraw` writes it.
-    ///
-    /// Wrong answers: the tint dimmed again each frame from what it shows,
-    /// or put back other than as it was; and the tint written as a change
-    /// to the `ImageNode`. Ruled out by: a red tint, not the white an
-    /// image has by default, checked exactly 0.4 s in and once put back;
-    /// the image's own change tick checked never to move.
-    #[test]
-    fn an_image_tint_fades_and_comes_back() {
-        let mut app = app();
-        let root = app
-            .world_mut()
-            .spawn((
-                Node::default(),
-                BackgroundColor(Color::WHITE),
-                ImageNode {
-                    color: RED,
-                    ..default()
-                },
-            ))
-            .id();
-        app.update();
-        let ticks = |app: &App| {
-            let image = app.world().entity(root);
-            [
-                image.get_ref::<ImageNode>().unwrap().last_changed(),
-                image.get_ref::<ImageNodeSize>().unwrap().last_changed(),
-            ]
-        };
-        let [image, _] = ticks(&app);
-        let tint = |app: &App| app.world().get::<ImageNode>(root).unwrap().color;
-        app.world_mut()
-            .entity_mut(root)
-            .insert(FadeOut::new(1.0, AfterFade::Stay));
-        for _ in 0..5 {
-            app.update();
-        }
-        let left = alpha(&app, root);
-        assert!(left > 0.0 && left < 1.0, "fading: {left}");
-        assert_eq!(tint(&app), faded(RED, left), "as faint as the background");
-        let [_, size] = ticks(&app);
-        app.update();
-        assert_ne!(ticks(&app)[1], size, "drawn again as it fades");
-        for _ in 0..10 {
-            app.update();
-        }
-        let then = ticks(&app);
-        for _ in 0..3 {
-            app.update();
-        }
-        assert_eq!(ticks(&app), then, "a finished fade writes nothing");
-        app.world_mut().entity_mut(root).remove::<FadeOut>();
-        app.update();
-        assert_eq!(tint(&app), RED, "put back");
-        let [now, size] = ticks(&app);
-        assert_ne!(size, then[1], "put back, as a change to be drawn");
-        assert_eq!(now, image, "never laid out");
-    }
-
-    fn gradient_colours(gradients: &[Gradient]) -> Vec<Color> {
-        let mut colours = Vec::new();
-        for gradient in gradients {
-            match gradient {
-                Gradient::Linear(g) => colours.extend(g.stops.iter().map(|s| s.color)),
-                Gradient::Radial(g) => colours.extend(g.stops.iter().map(|s| s.color)),
-                Gradient::Conic(g) => colours.extend(g.stops.iter().map(|s| s.color)),
-            }
-        }
-        colours
-    }
-
-    /// Spawns `paint` under a fade of 1 s that stays, beside a white
-    /// background, with a system writing `write` to it in `Update` every
-    /// frame. 0.4 s in, checks `colours` against `expected`, as each of
-    /// them would be without the fade, faded by the background's share;
-    /// then takes the fade away and checks they are `expected` exactly.
-    fn written_in_part<T: Component<Mutability = Mutable> + Clone>(
-        paint: T,
-        write: fn(&mut T),
-        colours: fn(&T) -> Vec<Color>,
-        expected: Vec<Color>,
-    ) {
-        let mut app = app();
-        let root = app
-            .world_mut()
-            .spawn((Node::default(), BackgroundColor(Color::WHITE), paint))
-            .id();
-        app.world_mut()
-            .entity_mut(root)
-            .insert(FadeOut::new(1.0, AfterFade::Stay));
-        app.add_systems(Update, move |mut painted: Query<&mut T>| {
-            for mut paint in &mut painted {
-                write(&mut paint);
-            }
-        });
-        for _ in 0..5 {
-            app.update();
-        }
-        let left = alpha(&app, root);
-        assert!(left > 0.0 && left < 1.0, "fading: {left}");
-        let now = colours(app.world().get::<T>(root).unwrap());
-        let faint: Vec<Color> = expected.iter().map(|&c| faded(c, left)).collect();
-        assert_eq!(now, faint, "each faded once, as far as the fade has gone");
-        app.world_mut().entity_mut(root).remove::<FadeOut>();
-        app.update();
-        let back = colours(app.world().get::<T>(root).unwrap());
-        assert_eq!(back, expected, "each put back");
-    }
-
-    /// One shadow of two written every frame under a fade: the other is
-    /// dimmed once, not again each frame, and comes back exactly.
-    ///
-    /// Wrong answer: a node's shadows tracked as one, so that a write to
-    /// one takes the others, as the fade dimmed them, for colours written
-    /// anew, and dims them again: the second shadow at 0.6 × 0.648 × …
-    /// and never put back. Ruled out by: the second shadow checked
-    /// exactly, faded and put back.
-    #[test]
-    fn a_write_to_one_shadow_leaves_the_others_dimmed_once() {
-        let shadow = |color| ShadowStyle { color, ..default() };
-        written_in_part(
-            BoxShadow(vec![shadow(RED), shadow(GREEN)]),
-            |s| s.0[0].color = BLUE,
-            |s| s.0.iter().map(|s| s.color).collect(),
-            vec![BLUE, GREEN],
-        );
-    }
-
-    /// One stop of a gradient written every frame under a fade: the rest
-    /// are dimmed once, and come back exactly.
-    ///
-    /// Wrong answer: a gradient's stops tracked as one, as for shadows.
-    #[test]
-    fn a_write_to_one_gradient_stop_leaves_the_others_dimmed_once() {
-        written_in_part(
-            BackgroundGradient::from(LinearGradient::to_bottom(vec![
-                RED.into(),
-                GREEN.into(),
-                GOLD.into(),
-            ])),
-            |g| {
-                if let Gradient::Linear(g) = &mut g.0[0] {
-                    g.stops[1].color = BLUE;
-                }
-            },
-            |g| gradient_colours(&g.0),
-            vec![RED, BLUE, GOLD],
-        );
-    }
-
-    /// One side of a border written every frame under a fade: the others
-    /// are dimmed once, and come back exactly.
-    ///
-    /// Wrong answer: a border's sides tracked as one, as for shadows.
-    #[test]
-    fn a_write_to_one_border_side_leaves_the_others_dimmed_once() {
-        written_in_part(
-            BorderColor {
-                top: RED,
-                right: GREEN,
-                bottom: BLUE,
-                left: GOLD,
-            },
-            |b| b.left = RED_AGAIN,
-            |b| vec![b.top, b.right, b.bottom, b.left],
-            vec![RED, GREEN, BLUE, RED_AGAIN],
-        );
-    }
-
-    /// The first of two shadows taken away under a fade, the one left
-    /// dimmed as the fade dimmed it: it stays dimmed once, and comes back
-    /// exactly.
-    ///
-    /// Wrong answer: a colour known by its place alone, so that the second
-    /// shadow, moved to the first's place, is taken for a colour written
-    /// anew and dimmed again. Ruled out by: the shadow left checked
-    /// exactly, faded and put back.
-    #[test]
-    fn a_shadow_taken_away_under_a_fade_leaves_the_rest_dimmed_once() {
-        let mut app = app();
-        let shadow = |color| ShadowStyle { color, ..default() };
-        let root = app
-            .world_mut()
-            .spawn((
-                Node::default(),
-                BackgroundColor(Color::WHITE),
-                BoxShadow(vec![shadow(RED), shadow(GREEN)]),
-            ))
-            .id();
-        app.world_mut()
-            .entity_mut(root)
-            .insert(FadeOut::new(1.0, AfterFade::Stay));
-        for _ in 0..3 {
-            app.update();
-        }
-        app.world_mut()
-            .get_mut::<BoxShadow>(root)
-            .unwrap()
-            .0
-            .remove(0);
-        for _ in 0..2 {
-            app.update();
-        }
-        let left = alpha(&app, root);
-        assert!(left > 0.0 && left < 1.0, "fading: {left}");
-        let colours = |app: &App| -> Vec<Color> {
-            let shadows = &app.world().get::<BoxShadow>(root).unwrap().0;
-            shadows.iter().map(|s| s.color).collect()
-        };
-        assert_eq!(colours(&app), vec![faded(GREEN, left)]);
-        app.world_mut().entity_mut(root).remove::<FadeOut>();
-        app.update();
-        assert_eq!(colours(&app), vec![GREEN]);
-    }
-
-    /// An outline put on a node under a fade, late in a frame, is as
-    /// faint as the node in that frame, and is as it was put on once the
+    /// An outline's paint put on a node under a fade, late in a frame, is
+    /// as faint as the node in that frame, and is drawn in full once the
     /// fade is taken away.
     ///
-    /// Wrong answer: only the colours a node had when the fade found it
-    /// faded, or a colour the fade has not seen before taken for clear.
-    /// Ruled out by: the outline inserted after the fade began.
+    /// Wrong answer: a node's share worked out before the last system that
+    /// paints it, or only for the paints it had as the fade found it.
+    /// Ruled out by: the paint inserted in `PostUpdate`, after the fade
+    /// began.
     #[test]
     fn an_outline_put_on_under_a_fade_is_as_faint_as_its_node() {
         let mut app = app();
@@ -1680,7 +1309,7 @@ mod tests {
             move |mut commands: Commands, mut once: Local<bool>| {
                 if !std::mem::replace(&mut *once, true) {
                     let ring = Outline::new(Val::Px(2.0), Val::ZERO, RED);
-                    commands.entity(root).insert(ring);
+                    commands.entity(root).insert(Paint(ring));
                 }
             },
         );
@@ -1692,458 +1321,6 @@ mod tests {
         app.world_mut().entity_mut(root).remove::<FadeOut>();
         app.update();
         assert_eq!(ring(&app), RED);
-    }
-
-    /// A component taken from a node under a fade, its colours before
-    /// others: the others stay dimmed once, and come back exactly.
-    ///
-    /// Wrong answers: colours known by their place among all of a node's,
-    /// so that the shadows, a place earlier once the ring has gone, are
-    /// taken for colours written anew and dimmed again; and a colour found
-    /// in a place of another component's taken for the colour there, as
-    /// the first shadow for the ring, which is as red. Ruled out by: the
-    /// shadows checked exactly, faded and put back.
-    #[test]
-    fn a_component_taken_away_under_a_fade_leaves_the_rest_dimmed_once() {
-        let mut app = app();
-        let shadow = |color| ShadowStyle { color, ..default() };
-        let root = app
-            .world_mut()
-            .spawn((
-                Node::default(),
-                BackgroundColor(Color::WHITE),
-                Outline::new(Val::Px(2.0), Val::ZERO, RED),
-                BoxShadow(vec![shadow(RED), shadow(GREEN)]),
-            ))
-            .id();
-        app.world_mut()
-            .entity_mut(root)
-            .insert(FadeOut::new(1.0, AfterFade::Stay));
-        for _ in 0..3 {
-            app.update();
-        }
-        app.world_mut().entity_mut(root).remove::<Outline>();
-        for _ in 0..2 {
-            app.update();
-        }
-        let left = alpha(&app, root);
-        assert!(left > 0.0 && left < 1.0, "fading: {left}");
-        let colours = |app: &App| -> Vec<Color> {
-            let shadows = &app.world().get::<BoxShadow>(root).unwrap().0;
-            shadows.iter().map(|s| s.color).collect()
-        };
-        assert_eq!(colours(&app), vec![faded(RED, left), faded(GREEN, left)]);
-        app.world_mut().entity_mut(root).remove::<FadeOut>();
-        app.update();
-        assert_eq!(colours(&app), vec![RED, GREEN]);
-    }
-
-    /// Colours alike but for their alpha, faded all the way and left so,
-    /// come back each as it was once the fade is taken away; so do they
-    /// after a component before them has gone.
-    ///
-    /// Wrong answers: a colour known by what the fade left it as alone,
-    /// when a fade that is over leaves all of them clear and alike, so
-    /// that one comes back in another's alpha; and components numbered
-    /// among those the node has, so that the sides, a component earlier
-    /// once the one before them has gone, are found nowhere and taken for
-    /// written clear. Ruled out by: four sides of one red, at four alphas
-    /// (one of them clear), and a corner fill of that red, drawn before
-    /// them, taken away.
-    #[test]
-    fn colours_alike_but_for_alpha_come_back_each_as_it_was() {
-        let red = |alpha| Color::srgba(1.0, 0.0, 0.0, alpha);
-        let border = BorderColor {
-            top: red(0.0),
-            right: red(0.8),
-            bottom: red(0.5),
-            left: red(0.3),
-        };
-        let mut app = app();
-        let root = app
-            .world_mut()
-            .spawn((Node::default(), OuterColor(red(0.9)), border))
-            .id();
-        app.world_mut()
-            .entity_mut(root)
-            .insert(FadeOut::new(0.2, AfterFade::Stay));
-        for _ in 0..5 {
-            app.update();
-        }
-        let sides = |app: &App| {
-            let b = app.world().get::<BorderColor>(root).unwrap();
-            [b.top, b.right, b.bottom, b.left]
-        };
-        assert_eq!(sides(&app), [red(0.0); 4], "faded all the way");
-        app.world_mut().entity_mut(root).remove::<OuterColor>();
-        for _ in 0..2 {
-            app.update();
-        }
-        app.world_mut().entity_mut(root).remove::<FadeOut>();
-        app.update();
-        assert_eq!(sides(&app), [red(0.0), red(0.8), red(0.5), red(0.3)]);
-    }
-
-    /// A colour written as the fade shows another component's is the
-    /// writer's: it is faded from, and put back as written.
-    ///
-    /// Wrong answer: a written colour looked for among all of a node's,
-    /// which takes a shadow copied from the ring as shown for the ring's
-    /// own colour, and puts it back in the ring's. Ruled out by: the
-    /// shadow, whose colours are looked for when they move, checked faded
-    /// from the copy, and put back as the copy.
-    #[test]
-    fn a_colour_copied_from_another_as_shown_is_the_writers() {
-        let mut app = app();
-        let shadow = |color| ShadowStyle { color, ..default() };
-        let root = app
-            .world_mut()
-            .spawn((
-                Node::default(),
-                Outline::new(Val::Px(2.0), Val::ZERO, RED),
-                BoxShadow(vec![shadow(GREEN)]),
-            ))
-            .id();
-        app.world_mut()
-            .entity_mut(root)
-            .insert(FadeOut::new(1.0, AfterFade::Stay));
-        for _ in 0..4 {
-            app.update();
-        }
-        let shown = app.world().get::<Outline>(root).unwrap().color;
-        assert!(shown != RED, "the ring fading: {shown:?}");
-        app.world_mut().get_mut::<BoxShadow>(root).unwrap().0[0].color = shown;
-        app.update();
-        let copy = |app: &App| app.world().get::<BoxShadow>(root).unwrap().0[0].color;
-        let ring = app.world().get::<Outline>(root).unwrap().color;
-        let left = ring.alpha() / RED.alpha();
-        assert_eq!(copy(&app), faded(shown, left), "faded from the copy");
-        app.world_mut().entity_mut(root).remove::<FadeOut>();
-        app.update();
-        assert_eq!(copy(&app), shown, "put back as copied");
-    }
-
-    /// A side of a border written as the fade shows another side is the
-    /// writer's: it is faded from, and put back as written.
-    ///
-    /// Wrong answer: a written colour looked for among its component's
-    /// others, which takes a side copied from another as shown for that
-    /// side's own colour moved, though a border's sides never move. Ruled
-    /// out by: the copy checked faded from, and put back.
-    #[test]
-    fn a_side_copied_from_another_as_shown_is_the_writers() {
-        let border = BorderColor {
-            top: RED,
-            right: GREEN,
-            bottom: BLUE,
-            left: GOLD,
-        };
-        let mut app = app();
-        let root = app
-            .world_mut()
-            .spawn((Node::default(), BackgroundColor(Color::WHITE), border))
-            .id();
-        app.world_mut()
-            .entity_mut(root)
-            .insert(FadeOut::new(1.0, AfterFade::Stay));
-        for _ in 0..4 {
-            app.update();
-        }
-        let shown = app.world().get::<BorderColor>(root).unwrap().top;
-        assert!(shown != RED, "the border fading: {shown:?}");
-        app.world_mut().get_mut::<BorderColor>(root).unwrap().right = shown;
-        app.update();
-        let right = |app: &App| app.world().get::<BorderColor>(root).unwrap().right;
-        assert_eq!(
-            right(&app),
-            faded(shown, alpha(&app, root)),
-            "faded from the copy"
-        );
-        app.world_mut().entity_mut(root).remove::<FadeOut>();
-        app.update();
-        assert_eq!(right(&app), shown, "put back as copied");
-    }
-
-    /// A side of a border cleared once a fade that stays is over, beside a
-    /// side of black, stays clear once the fade is taken away: the fade
-    /// shows black as `Color::NONE`.
-    ///
-    /// Wrong answer: the cleared side taken for the black side's colour,
-    /// which the fade shows just so, moved, and put back black. Ruled out
-    /// by: the sides checked each, put back.
-    #[test]
-    fn a_side_cleared_beside_one_the_fade_shows_so_stays_clear() {
-        let border = BorderColor {
-            top: Color::BLACK,
-            right: GOLD,
-            bottom: GREEN,
-            left: BLUE,
-        };
-        let mut app = app();
-        let root = app.world_mut().spawn((Node::default(), border)).id();
-        app.world_mut()
-            .entity_mut(root)
-            .insert(FadeOut::new(0.2, AfterFade::Stay));
-        for _ in 0..5 {
-            app.update();
-        }
-        let sides = |app: &App| {
-            let b = app.world().get::<BorderColor>(root).unwrap();
-            [b.top, b.right, b.bottom, b.left]
-        };
-        assert_eq!(sides(&app)[0], Color::NONE, "black, faded all the way");
-        app.world_mut().get_mut::<BorderColor>(root).unwrap().right = Color::NONE;
-        app.update();
-        app.world_mut().entity_mut(root).remove::<FadeOut>();
-        app.update();
-        assert_eq!(sides(&app), [Color::BLACK, Color::NONE, GREEN, BLUE]);
-    }
-
-    /// Spawns `paint` beside a white background under a fade of 1 s that
-    /// stays, applies `take` to it 0.2 s in, and checks `colours` 0.4 s in
-    /// against `expected`, faded by the background's share, then put back.
-    fn taken_away_in_part<T: Component<Mutability = Mutable>>(
-        paint: T,
-        take: fn(&mut T),
-        colours: fn(&T) -> Vec<Color>,
-        expected: Vec<Color>,
-    ) {
-        let mut app = app();
-        let root = app
-            .world_mut()
-            .spawn((Node::default(), BackgroundColor(Color::WHITE), paint))
-            .id();
-        app.world_mut()
-            .entity_mut(root)
-            .insert(FadeOut::new(1.0, AfterFade::Stay));
-        for _ in 0..3 {
-            app.update();
-        }
-        take(&mut app.world_mut().get_mut::<T>(root).unwrap());
-        for _ in 0..2 {
-            app.update();
-        }
-        let left = alpha(&app, root);
-        assert!(left > 0.0 && left < 1.0, "fading: {left}");
-        let now = colours(app.world().get::<T>(root).unwrap());
-        let faint: Vec<Color> = expected.iter().map(|&c| faded(c, left)).collect();
-        assert_eq!(now, faint, "each dimmed once");
-        app.world_mut().entity_mut(root).remove::<FadeOut>();
-        app.update();
-        assert_eq!(colours(app.world().get::<T>(root).unwrap()), expected);
-    }
-
-    /// The first stop of a gradient taken away under a fade, of a fill or
-    /// of a border: the stops left, moved a place, stay dimmed once, and
-    /// come back exactly.
-    ///
-    /// Wrong answer: stops known by their place alone, as a border's sides
-    /// are, so that each moved stop is taken for one written anew and
-    /// dimmed again. Ruled out by: both kinds of gradient, their stops
-    /// checked exactly, faded and put back.
-    #[test]
-    fn a_stop_taken_away_under_a_fade_leaves_the_rest_dimmed_once() {
-        let stops = || LinearGradient::to_bottom(vec![RED.into(), GREEN.into(), GOLD.into()]);
-        fn take(gradients: &mut [Gradient]) {
-            if let Gradient::Linear(g) = &mut gradients[0] {
-                g.stops.remove(0);
-            }
-        }
-        taken_away_in_part(
-            BackgroundGradient::from(stops()),
-            |g| take(&mut g.0),
-            |g| gradient_colours(&g.0),
-            vec![GREEN, GOLD],
-        );
-        taken_away_in_part(
-            BorderGradient::from(stops()),
-            |g| take(&mut g.0),
-            |g| gradient_colours(&g.0),
-            vec![GREEN, GOLD],
-        );
-    }
-
-    /// One side of a border written every frame under a fade that is over,
-    /// the others alike but for their alpha: they come back each as it
-    /// was once the fade is taken away.
-    ///
-    /// Wrong answer: on finding one colour written, the rest of its
-    /// component known by what the fade left them as alone, all of them
-    /// clear and alike once the fade is over, so that one comes back in
-    /// another's alpha. Ruled out by: three sides of one red at three
-    /// alphas, beside the one written.
-    #[test]
-    fn a_write_to_one_of_colours_alike_but_for_alpha_leaves_the_others_as_they_were() {
-        let red = |alpha| Color::srgba(1.0, 0.0, 0.0, alpha);
-        let border = BorderColor {
-            top: GOLD,
-            right: red(0.8),
-            bottom: red(0.5),
-            left: red(0.3),
-        };
-        let mut app = app();
-        let root = app.world_mut().spawn((Node::default(), border)).id();
-        app.world_mut()
-            .entity_mut(root)
-            .insert(FadeOut::new(0.2, AfterFade::Stay));
-        app.add_systems(Update, |mut borders: Query<&mut BorderColor>| {
-            for mut border in &mut borders {
-                border.top = GOLD;
-            }
-        });
-        for _ in 0..5 {
-            app.update();
-        }
-        let sides = |app: &App| {
-            let b = app.world().get::<BorderColor>(root).unwrap();
-            [b.top, b.right, b.bottom, b.left]
-        };
-        assert_eq!(
-            sides(&app),
-            [faded(GOLD, 0.0), red(0.0), red(0.0), red(0.0)]
-        );
-        app.world_mut().entity_mut(root).remove::<FadeOut>();
-        app.update();
-        assert_eq!(sides(&app), [GOLD, red(0.8), red(0.5), red(0.3)]);
-    }
-
-    /// Spawns `paint` under a fade of 0.2 s that stays, lets the fade end,
-    /// then writes `set` to it with the colour in `get`'s place, alpha 0:
-    /// just as the fade shows it. Once the fade is taken away, the colour
-    /// is as written.
-    fn written_as_shown<T: Component<Mutability = Mutable>>(
-        paint: T,
-        set: fn(&mut T, Color),
-        get: fn(&T) -> Color,
-    ) {
-        let mut app = app();
-        let colour = get(&paint);
-        let root = app.world_mut().spawn((Node::default(), paint)).id();
-        app.world_mut()
-            .entity_mut(root)
-            .insert(FadeOut::new(0.2, AfterFade::Stay));
-        for _ in 0..5 {
-            app.update();
-        }
-        let clear = colour.with_alpha(0.0);
-        let shown = |app: &App| get(app.world().get::<T>(root).unwrap());
-        assert_eq!(shown(&app), clear, "faded all the way");
-        set(&mut app.world_mut().get_mut::<T>(root).unwrap(), clear);
-        app.update();
-        app.world_mut().entity_mut(root).remove::<FadeOut>();
-        app.update();
-        assert_eq!(shown(&app), clear, "put back as written");
-    }
-
-    /// A component that is a colour and nothing else, written once a fade
-    /// that stays is over, as the fade shows it, keeps what was written
-    /// once the fade is taken away: a fill a kit eases out to clear stays
-    /// clear.
-    ///
-    /// Wrong answer: a colour known as the fade's by its value alone, so
-    /// that a write of the clear colour the fade shows is taken for the
-    /// fade's, and the colour from before comes back. Ruled out by: each
-    /// such component written clear in its own hue, which is exactly what
-    /// the fade shows.
-    #[test]
-    fn a_colour_written_as_the_fade_shows_it_is_the_writers() {
-        written_as_shown(BackgroundColor(GOLD), |c, to| c.0 = to, |c| c.0);
-        written_as_shown(OuterColor(GOLD), |c, to| c.0 = to, |c| c.0);
-        written_as_shown(TextColor(GOLD), |c, to| c.0 = to, |c| c.0);
-        written_as_shown(TextBackgroundColor(GOLD), |c, to| c.0 = to, |c| c.0);
-        written_as_shown(StrikethroughColor(GOLD), |c, to| c.0 = to, |c| c.0);
-        written_as_shown(UnderlineColor(GOLD), |c, to| c.0 = to, |c| c.0);
-    }
-
-    /// A write under a fade to what a component holds beside its colour
-    /// leaves the colour as the fade has it: dimmed once, and put back as
-    /// it was.
-    ///
-    /// Wrong answer: any write to a component taken for a write to its
-    /// colour, so that the colour, as the fade shows it, is taken for
-    /// the colour without the fade and dimmed again each frame. Ruled
-    /// out by: a ring's width, a text shadow's offset, an inline image's
-    /// size and an image's crop written every frame.
-    #[test]
-    fn a_write_beside_a_colour_leaves_the_colour_as_the_fade_has_it() {
-        written_in_part(
-            Outline::new(Val::Px(2.0), Val::ZERO, RED),
-            |o| o.width = Val::Px(3.0),
-            |o| vec![o.color],
-            vec![RED],
-        );
-        written_in_part(
-            TextShadow {
-                color: RED,
-                ..default()
-            },
-            |s| s.offset = Vec2::new(1.0, 2.0),
-            |s| vec![s.color],
-            vec![RED],
-        );
-        written_in_part(
-            InlineImage {
-                color: RED,
-                ..default()
-            },
-            |i| i.width = Some(12.0),
-            |i| vec![i.color],
-            vec![RED],
-        );
-        written_in_part(
-            ImageNode {
-                color: RED,
-                ..default()
-            },
-            |i| i.rect = Some(Rect::new(0.0, 0.0, 4.0, 4.0)),
-            |i| vec![i.color],
-            vec![RED],
-        );
-    }
-
-    /// An image cropped every frame under a fade, as a pattern layer is
-    /// when its node changes size, keeps its tint as the fade has it.
-    ///
-    /// Wrong answer: the mark `ImageRedraw` leaves on the image's
-    /// `ImageNodeSize`, which Bevy also leaves when it measures the image
-    /// again, taken for a new tint. Ruled out by: the tint checked
-    /// exactly, faded and put back.
-    #[test]
-    fn an_image_redrawn_under_a_fade_keeps_its_tint_as_the_fade_has_it() {
-        let mut app = app();
-        let root = app
-            .world_mut()
-            .spawn((
-                Node::default(),
-                BackgroundColor(Color::WHITE),
-                ImageNode {
-                    color: RED,
-                    ..default()
-                },
-            ))
-            .id();
-        app.world_mut()
-            .entity_mut(root)
-            .insert(FadeOut::new(1.0, AfterFade::Stay));
-        app.add_systems(
-            Update,
-            |mut images: Query<ImageRedraw>, mut n: Local<f32>| {
-                *n += 1.0;
-                for mut image in &mut images {
-                    image.crop(Some(Rect::new(0.0, 0.0, *n, *n)));
-                }
-            },
-        );
-        for _ in 0..5 {
-            app.update();
-        }
-        let left = alpha(&app, root);
-        assert!(left > 0.0 && left < 1.0, "fading: {left}");
-        let tint = |app: &App| app.world().get::<ImageNode>(root).unwrap().color;
-        assert_eq!(tint(&app), faded(RED, left), "dimmed once");
-        app.world_mut().entity_mut(root).remove::<FadeOut>();
-        app.update();
-        assert_eq!(tint(&app), RED, "put back");
     }
 
     /// When, in a fade over two nodes, a game's observer despawns one.
@@ -2182,7 +1359,13 @@ mod tests {
             let mut app = app();
             let world = app.world_mut();
             let root = world.spawn(Node::default()).id();
-            let keys = || (TabIndex(1), BackgroundColor(Color::WHITE), ChildOf(root));
+            let keys = || {
+                (
+                    TabIndex(1),
+                    Paint(BackgroundColor(Color::WHITE)),
+                    ChildOf(root),
+                )
+            };
             let gone = world.spawn(keys()).id();
             let kept = world.spawn(keys()).id();
             let observe = |world: &mut World| match when {
@@ -2227,21 +1410,19 @@ mod tests {
         }
     }
 
-    /// Spawns a node under a white root, with every colour of a component
-    /// that is a colour and nothing else white, and has the root fade out
-    /// for a while: the node is half dimmed. Gives the root and the node.
+    /// Spawns a node painted white under a white root, and has the root
+    /// fade out for a while: the node is half dimmed. Gives the root and
+    /// the node.
     fn half_faded(app: &mut App) -> (Entity, Entity) {
-        let white = Color::WHITE;
         let root = app
             .world_mut()
-            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .spawn((Node::default(), Paint(BackgroundColor(Color::WHITE))))
             .id();
         let node = app
             .world_mut()
             .spawn((
-                (Node::default(), BackgroundColor(white), OuterColor(white)),
-                (TextColor(white), TextBackgroundColor(white)),
-                (StrikethroughColor(white), UnderlineColor(white)),
+                Node::default(),
+                Paint(BackgroundColor(Color::WHITE)),
                 ChildOf(root),
             ))
             .id();
@@ -2258,16 +1439,16 @@ mod tests {
     }
 
     /// A copy of a node under a fade is the node as the game set it, to
-    /// the fade as to every other holder: one under no fade has its own
-    /// colours, and takes the pointer as the game had it; one under the
-    /// same fade is dimmed as the node is, and has its colours back with
-    /// it; a copy of the faded root fades anew, and has its colours back
-    /// once its fade is taken away.
+    /// the fade as to every other holder: one under no fade is drawn in
+    /// its paint, and takes the pointer as the game had it; one under the
+    /// same fade is dimmed as the node is, and drawn in full with it; a
+    /// copy of the faded root fades anew, and is drawn in full once its
+    /// fade is taken away.
     ///
-    /// Wrong answers: the copy's colours, as the clone wrote them, dimmed,
-    /// taken for the game's (ruled out by full alpha after, of each); and
-    /// a copy under the fade dimmed again from there (ruled out by the
-    /// copy's alpha the node's).
+    /// Wrong answers: the copy taken for faded, as the clone found the
+    /// node, though it is under no fade (ruled out by its paint drawn in
+    /// full, and no `Faded`); and a copy under the fade dimmed again from
+    /// there (ruled out by the copy's alpha the node's).
     #[test]
     fn a_copy_of_a_faded_node_is_the_node_as_the_game_set_it() {
         let mut app = app();
@@ -2304,50 +1485,5 @@ mod tests {
         ] {
             assert_eq!(alpha(&app, entity), 1.0, "{at}: back");
         }
-    }
-
-    /// Each colour of a faded node that is a colour and nothing else, the
-    /// game wrote since the fade last painted it, even just as the fade
-    /// left it, is the copy's as it is the node's: what both have once
-    /// the fade is taken away.
-    ///
-    /// Wrong answer: the copy's colour, as the clone wrote it just as the
-    /// fade left the node's, taken for the fade's, so that the copy has
-    /// the node's white back (ruled out by each of the copy's colours the
-    /// node's: its background, outer colour, text, text background,
-    /// strikethrough and underline).
-    #[test]
-    fn a_colour_written_just_before_a_faded_node_is_copied_is_the_copys() {
-        let mut app = app();
-        let (root, node) = half_faded(&mut app);
-        let colours = |app: &App, entity: Entity| {
-            let node = app.world().entity(entity);
-            [
-                node.get::<BackgroundColor>().unwrap().0,
-                node.get::<OuterColor>().unwrap().0,
-                node.get::<TextColor>().unwrap().0,
-                node.get::<TextBackgroundColor>().unwrap().0,
-                node.get::<StrikethroughColor>().unwrap().0,
-                node.get::<UnderlineColor>().unwrap().0,
-            ]
-        };
-        let written = colours(&app, node);
-        let mut entity = app.world_mut().entity_mut(node);
-        entity.get_mut::<BackgroundColor>().unwrap().0 = written[0];
-        entity.get_mut::<OuterColor>().unwrap().0 = written[1];
-        entity.get_mut::<TextColor>().unwrap().0 = written[2];
-        entity.get_mut::<TextBackgroundColor>().unwrap().0 = written[3];
-        entity.get_mut::<StrikethroughColor>().unwrap().0 = written[4];
-        entity.get_mut::<UnderlineColor>().unwrap().0 = written[5];
-        let copy = app
-            .world_mut()
-            .entity_mut(node)
-            .clone_and_spawn_with_opt_out(|builder| {
-                builder.deny::<ChildOf>();
-            });
-        app.world_mut().entity_mut(root).remove::<FadeOut>();
-        app.update();
-        assert_eq!(colours(&app, node), written, "the node's writes");
-        assert_eq!(colours(&app, copy), written, "the copy's, as the node's");
     }
 }

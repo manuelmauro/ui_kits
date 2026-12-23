@@ -509,10 +509,9 @@ mod tests {
     /// so under a fade around its area it is dimmed once, by the fade's
     /// share, as the light changes and as it holds. Nothing is warned of.
     ///
-    /// Wrong answer: the glow written as a raw gradient, which the fade
-    /// dims only for as long as it tracks raw colours, and which is the
-    /// game's to write over (ruled out by the paint, the light undimmed,
-    /// and the gradient drawn from it).
+    /// Wrong answer: the glow written as a raw gradient, which no fade
+    /// dims, and which is the game's to write over (ruled out by the
+    /// paint, the light undimmed, and the gradient drawn from it).
     #[test]
     fn a_glow_is_drawn_from_its_paint_dimmed_once_under_a_fade() {
         let mut app = ui_testkit::layout_app(400, 800, crate::HeadlessUiPlugin);
@@ -524,7 +523,7 @@ mod tests {
         app.insert_resource(OverscrollGlow(color));
         let root = app
             .world_mut()
-            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .spawn((Node::default(), Paint(BackgroundColor(Color::WHITE))))
             .id();
         let area = app
             .world_mut()

@@ -16,7 +16,7 @@ use headless_ui::{
     headless::{Choice, Dropdown},
     interaction::VisualState,
     overscroll::EdgeGlow,
-    paint::InkIcon,
+    paint::{ImageTint, InkIcon, Paint},
     safe_area::SafeAreaRoot,
     scroll::Scroll,
 };
@@ -381,7 +381,7 @@ fn an_icon_eases_without_layout() {
     }
 }
 
-/// A screen fades, its images too, without being laid out again.
+/// A screen fades, its painted images too, without being laid out again.
 ///
 /// Wrong answers: as for an icon that eases.
 #[test]
@@ -390,7 +390,11 @@ fn a_screen_fades_without_layout() {
         let root = one::<SafeAreaRoot>(&mut app);
         let icon = app
             .world_mut()
-            .spawn((ImageNode::default(), ChildOf(root)))
+            .spawn((
+                ImageNode::default(),
+                Paint(ImageTint(Color::WHITE)),
+                ChildOf(root),
+            ))
             .id();
         frames(&mut app, IN_PLACE);
         let fade = FadeOut::new(1.0, AfterFade::Stay);

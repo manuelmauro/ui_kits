@@ -228,6 +228,7 @@ impl UiTree<'_, '_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::paint::Paint;
     use bevy::ecs::system::RunSystemOnce;
 
     /// A node with a child holding a popup, whose part holds a popup of
@@ -328,7 +329,7 @@ mod tests {
 
     fn node(app: &mut App) -> Entity {
         app.world_mut()
-            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .spawn((Node::default(), Paint(BackgroundColor(Color::WHITE))))
             .id()
     }
 
@@ -368,7 +369,7 @@ mod tests {
             .world_mut()
             .spawn((
                 Node::default(),
-                BackgroundColor(Color::WHITE),
+                Paint(BackgroundColor(Color::WHITE)),
                 PopupOf(owner),
                 ChildOf(screen),
             ))
@@ -408,7 +409,7 @@ mod tests {
             .world_mut()
             .spawn((
                 Node::default(),
-                BackgroundColor(Color::WHITE),
+                Paint(BackgroundColor(Color::WHITE)),
                 ChildOf(screen),
             ))
             .id();
@@ -417,7 +418,7 @@ mod tests {
             .world_mut()
             .spawn((
                 Node::default(),
-                BackgroundColor(Color::WHITE),
+                Paint(BackgroundColor(Color::WHITE)),
                 PopupOf(owner),
                 ChildOf(host),
             ))
@@ -451,7 +452,7 @@ mod tests {
             .world_mut()
             .spawn((
                 Node::default(),
-                BackgroundColor(Color::WHITE),
+                Paint(BackgroundColor(Color::WHITE)),
                 ChildOf(popup),
             ))
             .id();
@@ -492,7 +493,7 @@ mod tests {
             .world_mut()
             .spawn((
                 Node::default(),
-                BackgroundColor(Color::WHITE),
+                Paint(BackgroundColor(Color::WHITE)),
                 PopupOf(owner),
             ))
             .id();
@@ -500,7 +501,7 @@ mod tests {
             .world_mut()
             .spawn((
                 Node::default(),
-                BackgroundColor(Color::WHITE),
+                Paint(BackgroundColor(Color::WHITE)),
                 ChildOf(popup),
             ))
             .id();
@@ -508,7 +509,7 @@ mod tests {
             .world_mut()
             .spawn((
                 Node::default(),
-                BackgroundColor(Color::WHITE),
+                Paint(BackgroundColor(Color::WHITE)),
                 ChildOf(part),
             ))
             .id();
@@ -535,7 +536,7 @@ mod tests {
             .world_mut()
             .spawn((
                 Node::default(),
-                BackgroundColor(Color::WHITE),
+                Paint(BackgroundColor(Color::WHITE)),
                 ChildOf(screen),
             ))
             .id();
@@ -544,7 +545,7 @@ mod tests {
             .world_mut()
             .spawn((
                 Node::default(),
-                BackgroundColor(Color::WHITE),
+                Paint(BackgroundColor(Color::WHITE)),
                 PopupOf(owner),
             ))
             .id();
@@ -590,7 +591,7 @@ mod tests {
             .world_mut()
             .spawn((
                 Node::default(),
-                BackgroundColor(Color::WHITE),
+                Paint(BackgroundColor(Color::WHITE)),
                 ChildOf(between),
             ))
             .id();
@@ -598,7 +599,7 @@ mod tests {
             .world_mut()
             .spawn((
                 Node::default(),
-                BackgroundColor(Color::WHITE),
+                Paint(BackgroundColor(Color::WHITE)),
                 PopupOf(owner),
             ))
             .id();
@@ -610,7 +611,7 @@ mod tests {
             .world_mut()
             .spawn((
                 Node::default(),
-                BackgroundColor(Color::WHITE),
+                Paint(BackgroundColor(Color::WHITE)),
                 PopupOf(part),
             ))
             .id();

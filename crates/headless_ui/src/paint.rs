@@ -363,8 +363,8 @@ pub(crate) fn paint_newcomers(
 ///   is no image to give. A tint's paint on a node with no image draws
 ///   nothing, and waits: an image that comes is drawn in it.
 /// - **Taking the paint away** leaves the node its paint, undimmed, drawn
-///   into its target as a colour of its own from then on: under a fade,
-///   the fade dims its colours from there, and puts them back in full.
+///   into its target as a colour of its own from then on, which no fade
+///   dims: under a fade too, it is in full.
 /// - **An outline** (`Paint<Outline>`) is laid out from its paint's width
 ///   and offset in
 ///   [`UiPhase::BeforeLayout`](crate::schedule::UiPhase::BeforeLayout), so
@@ -376,8 +376,10 @@ pub(crate) fn paint_newcomers(
 ///   [`FocusIndicator`](crate::focus::FocusIndicator)).
 ///
 /// The components a node can be painted in are the implementors of
-/// [`Paintable`]; the fade dims every other as it finds it, as it does a
-/// paintable component a node has without its paint.
+/// [`Paintable`]. A fade dims only what the kit draws: every other
+/// colour, and a paintable component a node has without its paint, is
+/// the game's, drawn as it is under a fade (a debug build warns of one
+/// that shows, see [`FadeOut`](crate::anim::FadeOut)).
 #[derive(Reflect, Clone, Copy, Debug, Default, PartialEq)]
 #[reflect(Component, Clone, Default, PartialEq, Debug)]
 pub struct Paint<C: Paintable>(pub C);
@@ -548,8 +550,8 @@ pub(crate) mod sealed {
     }
 
     /// The colours Bevy's UI draws from a component, and nothing else of
-    /// it: one description of them, which the fade dims and the kit draws
-    /// a paint's into.
+    /// it: one description of them, which the kit draws a paint's into,
+    /// dimmed by the fades' share.
     pub trait Colours {
         /// Hands each of them to `draw`, in an order that holds while the
         /// component keeps its shape, with the colour in the same place of
@@ -751,7 +753,7 @@ mod tests {
     fn scene(app: &mut App) -> Scene {
         let world = app.world_mut();
         let root = world
-            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .spawn((Node::default(), Paint(BackgroundColor(Color::WHITE))))
             .id();
         let widget = world
             .spawn((Node::default(), ContentInk::default(), ChildOf(root)))
@@ -792,8 +794,10 @@ mod tests {
     /// with a paint of its own alike. The ink covers the paint and leaves
     /// it as it is, so a paint the game writes there is kept, not drawn,
     /// whenever the ink changes. Text under `OwnTextColor` keeps what it
-    /// has, a paint or a raw colour, which is given no paint. The kit's
-    /// writes warn of nothing.
+    /// has, a paint, dimmed, or a raw colour, which is given no paint and
+    /// is the game's, which no fade dims. The kit's writes warn of
+    /// nothing; the raw text under `OwnTextColor` is warned of once, as a
+    /// colour no fade dims.
     ///
     /// Wrong answers: the painter writing the used `TextColor`, which the
     /// derivation undoes on a painted text and warns of (ruled out by the
@@ -801,9 +805,11 @@ mod tests {
     /// over (ruled out by the paint kept, red, and the game's violet
     /// kept); only painted text inked (ruled out by the raw one);
     /// `OwnTextColor` stopping the colour but not the ink (ruled out by
-    /// the raw text under it with no paint, drawn blue); and the fade
-    /// dimming the ink twice (ruled out by the share of the white root's
-    /// alpha, exactly).
+    /// the raw text under it with no paint, drawn blue); the fade dimming
+    /// the ink twice (ruled out by the share of the white root's alpha,
+    /// exactly); and an inked raw text taken for a raw colour under the
+    /// fade (ruled out by the one warning, of the text under
+    /// `OwnTextColor`).
     #[test]
     fn a_widgets_ink_covers_the_text_under_it_unless_it_keeps_its_own() {
         let (mut app, warnings) = look_app();
@@ -836,18 +842,40 @@ mod tests {
         app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
             std::time::Duration::from_millis(100),
         ));
+        let mut heard = Vec::new();
         for _ in 0..3 {
-            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            heard.extend(warnings.in_a_frame(&mut app));
         }
         app.insert_resource(Look(ink(RED)));
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        heard.extend(warnings.in_a_frame(&mut app));
+        assert_raw_warned(heard, &[s.boxed_raw]);
         let left = glyphs_of_root(&app, s.root);
         let faded = |c: Color| faded(c, left);
         for text in [s.raw, s.painted] {
             assert_eq!(glyphs(&app, text), faded(RED), "dimmed once");
         }
         assert_eq!(glyphs(&app, s.boxed_painted), faded(GREEN), "its own");
-        assert_eq!(glyphs(&app, s.boxed_raw), faded(BLUE), "raw, dimmed");
+        assert_eq!(glyphs(&app, s.boxed_raw), BLUE, "raw, not dimmed");
+    }
+
+    /// That what was `heard` is a warning of each of `raw`, once, as a node
+    /// under a fade with a colour of its own, in a debug build; nothing in
+    /// a release build.
+    fn assert_raw_warned(heard: Vec<String>, raw: &[Entity]) {
+        #[cfg(debug_assertions)]
+        {
+            assert_eq!(heard.len(), raw.len(), "{heard:?}");
+            for node in raw {
+                let warning = format!("{node}: it is under a fade");
+                let found = heard.iter().filter(|w| w.starts_with(&warning));
+                assert_eq!(found.count(), 1, "{node}: {heard:?}");
+            }
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            let _ = raw;
+            assert_eq!(heard, Vec::<String>::new());
+        }
     }
 
     /// The share of its alpha the fades leave the white `root`.
@@ -859,16 +887,16 @@ mod tests {
 
     /// A text that leaves its widget, under a fade, takes the ink back
     /// off: a raw one is left the ink, undimmed, as a colour of its own,
-    /// which the fade dims once and puts back in full, and which the game
-    /// writes as it likes from then on; one with a paint of its own is
-    /// drawn from that paint again. Neither warns.
+    /// which no fade dims, and which the game writes as it likes from then
+    /// on; one with a paint of its own is drawn from that paint again. No
+    /// write is warned of; the raw one is warned of once, as a colour no
+    /// fade dims.
     ///
     /// Wrong answers: the ink left on the text, as a paint (ruled out by
     /// none on the raw one, and the game's write to it kept) or as what
     /// it is drawn in (ruled out by the painted one in its red); the raw
-    /// one left its colour as last drawn, dimmed, which the fade dims
-    /// again and puts back dimmed (ruled out by the ink exactly the
-    /// root's share, and in full after).
+    /// one left its colour as last drawn, dimmed, for good (ruled out by
+    /// the ink in full, under the fade and after).
     #[test]
     fn a_text_leaving_its_widget_takes_the_ink_back_off() {
         let (mut app, warnings) = look_app();
@@ -889,16 +917,15 @@ mod tests {
         for text in [s.raw, s.painted] {
             app.world_mut().entity_mut(text).insert(ChildOf(plain));
         }
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        assert_raw_warned(warnings.in_a_frame(&mut app), &[s.raw]);
         let left = glyphs_of_root(&app, s.root);
-        let faded = |c: Color| faded(c, left);
         assert_eq!(paint_of(&app, s.raw), None, "no paint left");
-        assert_eq!(glyphs(&app, s.raw), faded(GOLD), "the ink, dimmed once");
-        assert_eq!(glyphs(&app, s.painted), faded(RED), "its own paint");
+        assert_eq!(glyphs(&app, s.raw), GOLD, "the ink, in full");
+        assert_eq!(glyphs(&app, s.painted), faded(RED, left), "its own paint");
         assert_eq!(paint_of(&app, s.painted), Some(RED));
         app.world_mut().entity_mut(s.root).remove::<FadeOut>();
         assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        assert_eq!(glyphs(&app, s.raw), GOLD, "back in full");
+        assert_eq!(glyphs(&app, s.raw), GOLD, "after");
         assert_eq!(glyphs(&app, s.painted), RED);
         app.world_mut().get_mut::<TextColor>(s.raw).unwrap().0 = VIOLET;
         assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
@@ -1197,7 +1224,7 @@ mod tests {
     fn parts(app: &mut App) -> Parts {
         let world = app.world_mut();
         let root = world
-            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .spawn((Node::default(), Paint(BackgroundColor(Color::WHITE))))
             .id();
         let widget = world
             .spawn((Node::default(), ContentInk::default(), ChildOf(root)))
@@ -1263,8 +1290,9 @@ mod tests {
     /// and parts with a paint of their own alike. The ink covers the paint
     /// and leaves it as it is; moved out of the widget, a painted part is
     /// drawn from its paint again, and a raw one is left the ink, undimmed,
-    /// as its own, which the fade dims once and puts back in full. The
-    /// kit's writes warn of nothing.
+    /// as its own, which no fade dims. The kit's writes warn of nothing;
+    /// each raw part moved out is warned of once, as a colour no fade
+    /// dims.
     ///
     /// Wrong answers: the painter writing the used tint and border, which
     /// the derivation undoes on a painted part and warns of (ruled out by
@@ -1272,9 +1300,8 @@ mod tests {
     /// painter writing the game's paint over (ruled out by the paints kept,
     /// and drawn as the parts leave); a part that leaves keeping the ink
     /// (ruled out by the painted ones in their paints); and a raw part left
-    /// its colour as last drawn, dimmed, which the fade dims again and
-    /// puts back dimmed (ruled out by the ink exactly the root's share,
-    /// and in full after).
+    /// its colour as last drawn, dimmed, for good (ruled out by the ink in
+    /// full, under the fade and after).
     #[test]
     fn a_widgets_ink_covers_its_icons_and_marks_over_their_own_paints() {
         let (mut app, warnings) = look_app();
@@ -1323,26 +1350,19 @@ mod tests {
         for part in [p.icon, p.raw_icon, p.mark, p.raw_mark] {
             app.world_mut().entity_mut(part).insert(ChildOf(plain));
         }
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        let heard = warnings.in_a_frame(&mut app);
+        assert_raw_warned(heard, &[p.raw_icon, p.raw_mark]);
         let left = glyphs_of_root(&app, p.root);
         assert_eq!(tint(&app, p.icon), faded(GREEN, left), "its own paint");
         assert_eq!(border(&app, p.mark), faded(RED, left), "its own paint");
-        assert_eq!(
-            tint(&app, p.raw_icon),
-            faded(GOLD, left),
-            "the ink, its own"
-        );
-        assert_eq!(
-            border(&app, p.raw_mark),
-            faded(VIOLET, left),
-            "the ink, its own"
-        );
+        assert_eq!(tint(&app, p.raw_icon), GOLD, "the ink, its own");
+        assert_eq!(border(&app, p.raw_mark), VIOLET, "the ink, its own");
         app.world_mut().entity_mut(p.root).remove::<FadeOut>();
         assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
         assert_eq!(tint(&app, p.icon), GREEN);
         assert_eq!(border(&app, p.mark), RED);
-        assert_eq!(tint(&app, p.raw_icon), GOLD, "back in full");
-        assert_eq!(border(&app, p.raw_mark), VIOLET, "back in full");
+        assert_eq!(tint(&app, p.raw_icon), GOLD, "after");
+        assert_eq!(border(&app, p.raw_mark), VIOLET, "after");
         let _ = p.widget;
     }
 

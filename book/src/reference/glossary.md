@@ -27,7 +27,9 @@ and iOS's and the web's pt. Every size in the kits is in dp at
 `UiScale` 1.
 
 **Fade.** A `FadeOut` on a node: it dims the node and everything under
-it to transparent and makes them inert.
+it to transparent and makes them inert. It dims what the kit draws from
+a `Paint<C>` (or a widget's ink, or a focus ring): a raw colour
+component without its paint is the game's, and stays as it is.
 
 **Fling.** A scroll moving on by itself after a finger lifts while it
 moves, slowing along Android's `OverScroller` spline until it stops or
@@ -98,9 +100,8 @@ under 12 sp.
 colour, optionally with a new alpha (`Tint::TEXT_MUTED.with_alpha(0.5)`).
 
 **Used layer.** The colours Bevy draws, which the kit alone derives
-from each node's `Paint<C>`, the focus ring and the fade, one colour
-component at a time as the used-layer slices land (see
-[which have](../concepts/values-the-game-writes.md#in-slices-the-kit-owns-the-used-layer)).
+from each node's `Paint<C>`, the focus ring and the fade (see
+[Values the game writes](../concepts/values-the-game-writes.md#colours-the-kit-owns-the-used-layer)).
 
 **Visual state.** `VisualState`: idle, hovered, pressed or disabled, as
 the core works it out in every frame for each widget that has one.

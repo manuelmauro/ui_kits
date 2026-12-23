@@ -211,11 +211,11 @@ fn after_the_looks(world: &mut World) {
 /// is drawn; under a fade, the paints dimmed by the fade's share.
 ///
 /// Wrong answers: a skin that writes the colour components as well as, or
-/// instead of, their paints, two writers of one field or a raw colour the
-/// fade dims only while it tracks raw colours (ruled out by each as the
-/// frame before's after the looks); and a painted colour the fade leaves
-/// undimmed (ruled out by each the fade's share of its paint, each frame
-/// it eases back under the fade).
+/// instead of, their paints, or two writers of one field (ruled out by
+/// each as the frame before's after the looks); and a colour the fade
+/// leaves undimmed, a raw one, which no fade dims, or a painted one
+/// (ruled out by each the fade's share of its paint, each frame it eases
+/// back under the fade).
 #[test]
 fn a_skin_paints_its_fill_frame_and_glow_and_the_kit_draws_them() {
     let mut app = support::kit_app();
@@ -243,7 +243,7 @@ fn a_skin_paints_its_fill_frame_and_glow_and_the_kit_draws_them() {
         .world_mut()
         .spawn((
             Node::default(),
-            BackgroundColor(Color::WHITE),
+            neon_ui::paint::Paint(BackgroundColor(Color::WHITE)),
             ChildOf(button),
         ))
         .id();

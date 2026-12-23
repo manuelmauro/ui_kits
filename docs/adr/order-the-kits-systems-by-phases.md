@@ -17,15 +17,16 @@ deciders: [manuelmauro]
 
 Proposed
 
-The accepted ADR `the-kit-owns-the-used-layer` supersedes part of this
-one as its migration slices land: `BeforeLayout` derives the outline, and
-`FinalPaint` every colour, instead of holding them back. Slice 1 has
-landed: `FinalPaint` draws a node's `BackgroundColor` from its
-`Paint<BackgroundColor>` (`used::derive_colours`, before the fades).
-Slice 2 has landed: `BeforeLayout` lays out the outline of every
-painted node and focus indicator from its paint or its ring
-(`used::derive_outlines`), and `FinalPaint` draws its colour; nothing
-holds the outline back any more.
+The accepted ADR `the-kit-owns-the-used-layer` supersedes what two
+phases do, and its slices have all landed: `BeforeLayout` derives the
+outline, and `FinalPaint` every colour, instead of holding them back.
+`BeforeLayout` lays out the outline of every painted node and focus
+indicator from its paint or its ring (`used::derive_outlines`), and
+nothing holds the outline back any more. `FinalPaint` works out each
+faded node's share of the fades around it, draws every colour the kit
+owns from its paint or what covers it, dimmed by that share
+(`used::derive_colours`), and lets go of a node no fade covers any
+more; the fade dims nothing else. The rows and the rules below say so.
 
 ## Context
 
@@ -99,10 +100,10 @@ The phases, in the order they run:
 | `Looks` | `Update`, the kits' last | how widgets show what they now are: skins ease, content is painted, the palette's shared parts are lit, controls are named to screen readers |
 | `Structure` | `PostUpdate`, before `UiSystems::Prepare`, `UiSystems::Stack` and `VisibilityPropagate` | the tree and layout inputs: nodes spawned, despawned or reparented, skins dressed, pages and popups placed, the text scale and safe area applied |
 | `FocusRings` | `PostUpdate`, after `MenuFocusSystem`, before `InputFocusSystems::FocusChangeEvents` and `UiSystems::Layout` | focus that can't stay (under a fade, on a page off the keys) is let go, then each indicator whose ring shows is marked (`focus::Ringed`) |
-| `BeforeLayout` | `PostUpdate`, in `UiSystems::Layout`, before `ui_layout_system` | the last word over what layout reads that the kit derives: outlines laid out from their paint or their focus ring, over anyone else's write |
+| `BeforeLayout` | `PostUpdate`, in `UiSystems::Layout`, before `ui_layout_system` | the last word over what layout reads that the kit derives: each outline the kit owns laid out (its presence, width and offset) from its `Paint<Outline>` or its focus ring, over anyone else's write |
 | *Layout* | Bevy's `ui_layout_system`, in `UiSystems::Layout` | |
 | `AfterLayout` | `PostUpdate`, after `UiSystems::Layout` and `UiSystems::PostLayout`, before `AccessibilitySystems::Update` | writes only for drawing or the accessibility tree, past layout's change detection: pattern layers cut and fitted to their laid-out nodes, a node held hidden from screen readers (`a11y::hide_again`) hidden again |
-| `FinalPaint` | `Last` | painted backgrounds and outlines, and focus rings, drawn from their paint or ring, and the fades: what a frame draws under a fade is dimmed, however late it came |
+| `FinalPaint` | `Last` | every colour the kit owns drawn from its `Paint<C>` or what covers it (a widget's ink, a focus ring), with the share of its alpha the fades around the node leave it, worked out once per faded node; then the fades let go of what no fade covers any more: what a frame paints under a fade is dimmed, however late it came, and a colour with no paint is the game's, drawn as it is |
 | *Extraction* | Bevy's render extraction | |
 
 The rules every phase keeps:
@@ -136,7 +137,7 @@ The rules every phase keeps:
   after it is given its shield, and a skin dressed, a frame late. One
   that writes what layout reads in `PostUpdate`, a node's
   `Paint<Outline>` among it, goes before `UiSystems::Layout`, as Bevy
-  has it. One that colours nodes in `Last` goes before `FinalPaint`.
+  has it. One that paints nodes in `Last` goes before `FinalPaint`.
 
 Five phases were added to the design first agreed (Input, State,
 Behaviour, Looks, Structure, Placement, the fades), and three systems
@@ -188,7 +189,7 @@ fit:
   after visibility propagation, which `Structure` must precede (a
   carousel's pages hide there), so they can't be in `Structure`. A ring is
   an `Outline`, which layout reads, so they can't follow layout either.
-- **`BeforeLayout` inside Bevy's layout set.** A focus ring holds back
+- **`BeforeLayout` inside Bevy's layout set.** A focus ring held back
   the game's own writes to its outline (#55). Held back in `FocusRings`,
   a write from a game system ordered before layout but not against the
   phases could land after the hold, and be laid out: a ring of the

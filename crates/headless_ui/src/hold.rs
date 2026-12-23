@@ -322,7 +322,6 @@ macro_rules! holds_all {
 }
 holds_all!(A, B);
 holds_all!(A, B, C);
-holds_all!(A, B, C, D);
 
 /// What a node's record of one thing held keeps of the node, how it holds
 /// the node and puts back, and how others' writes meanwhile are seen:
@@ -1544,9 +1543,6 @@ type Own<T> = Stand<Whole<T>, T>;
 ///   as the copied node shows it held, and no record of the kit's lands
 ///   with it: the part's stand-in, which the node lacks too, comes with
 ///   it, and lands the copy over that record ([`land_over`]).
-///
-/// The fade's colours have none: they leave the hold for a layer the kit
-/// derives (`the-kit-owns-the-used-layer`, slice 4).
 ///
 /// It requires `P`, so a deny of `P`, which denies what requires it too,
 /// denies it; `InsertMode::Keep` skips it onto a node that has one, as it

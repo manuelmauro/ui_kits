@@ -19,7 +19,7 @@ headless_ui holds everything that doesn't depend on a look:
   in it activate on a tap; and
   `overscroll`, the glow at an edge pulled past its end;
 - **fades**: `FadeOut`, which fades a node and everything under it,
-  whatever its look;
+  whatever its look, from their paints;
 - **popups**: `PopupOf`, a layer over the window that is a UI root of its
   own and still belongs under the node it is for;
 - **focus rings**, the **safe area**, the **window classes** of
@@ -111,7 +111,7 @@ the colour it is drawn in: a text as its `Inked<TextColor>`, an icon as
 its `Inked<ImageTint>` and a mark as its `Inked<BorderColor>`, which the
 kit draws
 over the part's own paint, and takes back as the part leaves (see
-[Values the game writes](values-the-game-writes.md#in-slices-the-kit-owns-the-used-layer)).
+[Values the game writes](values-the-game-writes.md#colours-the-kit-owns-the-used-layer)).
 
 The whole contract between a look and the core has five steps. A kit
 adds `HeadlessUiPlugin` once (more than one kit may: it sets up once),
@@ -125,7 +125,7 @@ them. Then, in each frame, the kit:
 3. writes the widget's fill, frame and shadow as its paints
    (`Paint<BackgroundColor>`, `Paint<BorderColor>`, `Paint<BoxShadow>`,
    which the kit draws: see
-   [Values the game writes](values-the-game-writes.md#in-slices-the-kit-owns-the-used-layer)),
+   [Values the game writes](values-the-game-writes.md#colours-the-kit-owns-the-used-layer)),
    and its `ContentInk`, and paints the content with that ink in the
    same system, as each part's cover (its `Inked<C>`).
 

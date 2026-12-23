@@ -4,7 +4,10 @@
 mod support;
 
 use bevy::{picking::Pickable, prelude::*};
-use neon_ui::anim::{AfterFade, AnimPlugin, FadeOut};
+use neon_ui::{
+    anim::{AfterFade, AnimPlugin, FadeOut},
+    paint::Paint,
+};
 use support::{Align::*, Column, Row, fixed};
 
 fn app() -> App {
@@ -15,7 +18,7 @@ fn app() -> App {
 
 fn white(app: &mut App) -> Entity {
     app.world_mut()
-        .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+        .spawn((Node::default(), Paint(BackgroundColor(Color::WHITE))))
         .id()
 }
 
@@ -85,7 +88,7 @@ fn a_fade_eases_out_and_despawns() {
         .world_mut()
         .spawn((
             Node::default(),
-            BackgroundColor(Color::WHITE),
+            Paint(BackgroundColor(Color::WHITE)),
             ChildOf(outer),
         ))
         .id();
@@ -112,7 +115,7 @@ fn fades_nest_lengthen_and_come_off() {
         .world_mut()
         .spawn((
             Node::default(),
-            BackgroundColor(Color::WHITE),
+            Paint(BackgroundColor(Color::WHITE)),
             ChildOf(outer),
         ))
         .id();

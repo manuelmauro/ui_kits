@@ -763,7 +763,7 @@ fn an_area_with_nothing_in_it_is_not_lit() {
 #[test]
 fn a_glow_fades_with_its_area() {
     let (mut app, area) = pulled(Edge::Top);
-    let fill = BackgroundColor(Color::WHITE);
+    let fill = neon_ui::paint::Paint(BackgroundColor(Color::WHITE));
     let fade = FadeOut::new(0.5, AfterFade::Stay);
     app.world_mut().entity_mut(area).insert((fill, fade));
     let faded = |app: &mut App| {

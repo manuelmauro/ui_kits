@@ -2,7 +2,7 @@
 
 Bevy runs systems in parallel and, unless you say otherwise, in any
 order. A UI can't work like that. A pager turned from code has to be
-turned before its label is written. A fade has to dim what was coloured
+turned before its label is written. A fade has to dim what was painted
 that frame, not the frame before. headless_ui settles this with one
 public set enum, `UiPhase`. Every system of every kit runs in a phase
 of its schedule (in exactly one, except the release of focus under a
@@ -31,7 +31,7 @@ In the order they run in a frame:
 | `BeforeLayout` | `PostUpdate` | Inside Bevy's `UiSystems::Layout`, just before layout reads the nodes. The kit has the last word over what layout reads that it derives: each outline it draws is laid out from its `Paint<Outline>` or its focus ring. |
 | *layout* | `PostUpdate` | Bevy's `ui_layout_system`. |
 | `AfterLayout` | `PostUpdate` | After layout and Bevy's post-layout work, before the accessibility tree is built. Only what is drawn or read by screen readers is written here: pattern layers are fitted to their nodes, and nodes held hidden from screen readers stay hidden. |
-| `FinalPaint` | `Last` | The kit draws painted colours and focus rings from their paint or ring, dimmed under a fade, and the fades hold `Pickable` again. Then the fades dim what else the frame draws, however late in the frame it was coloured. |
+| `FinalPaint` | `Last` | The fades' share of each faded node is worked out, and the kit draws every colour it owns from its paint, ink or ring, dimmed by that share, however late in the frame it was painted. The fades hold `Pickable` again, and let go of what no fade covers any more. |
 
 `UiPhase`'s API docs give the Bevy sets each phase is ordered against.
 A [reference page](../contributing/planned-pages.md#uiphase) for them is
@@ -79,45 +79,37 @@ Three more cases are rarer:
 - **It writes what layout reads in `PostUpdate`**, a node's
   `Paint<Outline>` included: put it before Bevy's `UiSystems::Layout`, as
   Bevy itself requires.
-- **It colours nodes in `Last`**: put it `.before(UiPhase::FinalPaint)`,
-  so a fade dims the colour in the frame that draws it.
+- **It paints nodes in `Last`**: put it `.before(UiPhase::FinalPaint)`,
+  so a paint is drawn, and a fade dims it, in the frame that draws it.
 
 A system that isn't ordered against any of them may run on either side
 of any phase in its schedule, and that can change from frame to frame.
 If the order matters to you, state it.
 
-## What changes slice by slice
+## What the kit derives, and where
 
-The accepted decision
-[The kit owns the used layer](https://github.com/manuelmauro/ui_kits/blob/main/docs/adr/the-kit-owns-the-used-layer.md)
-changes what two phases do, slice by slice:
+Following the accepted decision
+[The kit owns the used layer](https://github.com/manuelmauro/ui_kits/blob/main/docs/adr/the-kit-owns-the-used-layer.md),
+two phases derive what Bevy draws, rather than holding back your writes:
 
-- From slice 1 on, `FinalPaint` draws a node's `BackgroundColor` from
-  its `Paint<BackgroundColor>`, before the fades dim it, and from slice
-  3 on a text's `TextColor` from its widget's ink (`Inked<TextColor>`) or its
-  `Paint<TextColor>`, and from slice 4a on a node's outer and border
-  colours, gradients and shadow, and a text's shadow, strikethrough and
-  underline, from their paints. From slice 4b on it also draws a text's
-  background, its cursor's style and an image's or inline image's tint
-  from theirs. A tint is drawn without laying the image out, and an
-  inline image's size is left to the game, as layout reads it before
-  `FinalPaint`. By slice 4's end it
-  derives every colour from `Paint<C>` and the fade, instead of the fade
-  dimming over the game's colours.
-- From slice 2 on, `BeforeLayout` *derives* a node's outline (its
-  width and offset) from the focus ring or a `Paint<Outline>`, instead
-  of holding back the game's writes to it, and `FinalPaint` draws its
-  colour.
+- `BeforeLayout` lays out each outline the kit owns (its width and
+  offset) from the focus ring or a `Paint<Outline>`.
+- `FinalPaint` works out each faded node's share of the fades around it,
+  once, then draws every colour the kit owns from its `Paint<C>` or what
+  covers it (a widget's ink, a focus ring), dimmed by that share. A tint
+  is drawn without laying the image out, and an inline image's size is
+  left to you, as layout reads it before `FinalPaint`. A colour with no
+  paint is yours, and no fade dims it.
 
-[The banner on Values the game writes](values-the-game-writes.md#in-slices-the-kit-owns-the-used-layer) says how to tell which
-slices have landed, and what each one means for your code.
+[Values the game writes](values-the-game-writes.md#colours-the-kit-owns-the-used-layer)
+says what that means for your code.
 
 ## Recap
 
 - Every kit system is in a `UiPhase`. Order your systems against the
   phases, not against the kits' systems.
 - Change widgets before `Parts`. Read the kits' results after `Looks`.
-- In `PostUpdate`, spawn kit widgets before `Structure`. In `Last`, colour
+- In `PostUpdate`, spawn kit widgets before `Structure`. In `Last`, paint
   before `FinalPaint`.
 
 ## Next steps

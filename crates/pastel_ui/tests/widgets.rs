@@ -752,7 +752,7 @@ fn sheet(app: &App, widget: Entity, painted: bool) -> [Color; 4] {
 /// moves on in each frame.
 ///
 /// Wrong answers: a skin that writes any one of the colour components
-/// itself, a raw colour the fade dims only while it tracks raw colours,
+/// itself, a raw colour, which no fade dims,
 /// or a pattern's ink written through `ImageRedraw`, its paint left as it
 /// was and drawn over the write (ruled out by each paint moving on in
 /// every frame, apart: the others moving would hide one that stands);
@@ -763,7 +763,10 @@ fn a_skin_paints_its_sheet_and_its_ink_and_the_kit_draws_them() {
     let mut app = app();
     let faded = app
         .world_mut()
-        .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+        .spawn((
+            Node::default(),
+            pastel_ui::paint::Paint(BackgroundColor(Color::WHITE)),
+        ))
         .id();
     let widget = skinned(&mut app, skin::BUTTON_FORWARD, ChildOf(faded));
     frames(&mut app, 3);

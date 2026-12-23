@@ -93,7 +93,8 @@ fn every_kit_system_is_in_one_phase() {
         assert_eq!(misfiled, Vec::<String>::new(), "{kit}");
         for system in [
             "headless_ui::scroll::forget_lost_drags",
-            "headless_ui::anim::fade",
+            "headless_ui::anim::share_fades",
+            "headless_ui::anim::let_go_of_the_unfaded",
             "headless_ui::used::derive_outlines",
             own,
         ] {
