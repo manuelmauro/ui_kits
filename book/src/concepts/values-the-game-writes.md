@@ -166,9 +166,8 @@ Slice by slice:
   you take away is no longer text, and has the ink taken back in that
   frame. The kit settles a text that moved, or whose `OwnTextColor`
   came or went, in `UiPhase::Looks`, so in that frame if you do it
-  before. A raw text that leaves keeps the ink as its
-  own raw colour, yours to write from then on, and fades as before until
-  slice 4.
+  before. A raw text that leaves keeps the ink as its own raw colour,
+  yours to write from then on, and fades as before until slice 4.
   - Text of your own inside a kit widget gets `OwnTextColor` and a
     `Paint<TextColor>`: under `OwnTextColor` the ink never reaches it, and
     a raw text there is given nothing.

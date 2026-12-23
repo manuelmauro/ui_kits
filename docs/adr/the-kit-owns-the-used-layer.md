@@ -1579,10 +1579,10 @@ writes raw colours sees.
        game's writes to it undone and warned of; found in 4c's review,
        fixed after it (`no_longer` for `Text` and `TextSpan`, pinned by
        `a_text_or_span_that_stops_being_one_takes_the_ink_back_off`).
-       And a neon skin
-       that drops its gradient must take the paint and the gradient off
-       together: the paint alone, taken away, leaves its colours as the
-       node's own (slice 1's `unpaint`), so the gradient would stay.
+       And a neon skin that drops its gradient must take the paint and
+       the gradient off together: the paint alone, taken away, leaves
+       its colours as the node's own (slice 1's `unpaint`), so the
+       gradient would stay.
      - **4c's validation run**, base 73e5117 (`origin/main`) against
        the reviewed head (4d74d15), four benchmarks the kits' per-frame
        writers touch, two alternating rounds from separate builds in

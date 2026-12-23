@@ -10,9 +10,9 @@
 //! A text in a widget is drawn in the widget's ink, which the kit gives it
 //! as [`Inked`] and takes back as it leaves: the ink covers the text's
 //! [`Paint<TextColor>`](Paint), if it has one, and leaves it as it is,
-//! and takes back as a node stops being a text or a span too. A game
-//! gives text of its own inside a widget [`OwnTextColor`] and a paint of
-//! its own.
+//! and is taken back, too, as a node stops being a text or a span. A
+//! game gives text of its own inside a widget [`OwnTextColor`] and a
+//! paint of its own.
 //!
 //! So are icons and marks: an icon is tinted in the widget's text ink,
 //! given as an [`Inked<ImageTint>`](Inked), and a mark's border drawn in
@@ -94,8 +94,9 @@ pub struct OwnTextColor;
 /// (losing its `Text` or `TextSpan`, its `InkIcon` or its `InkMark`).
 /// Taken back, it leaves a part with a paint drawn from its paint, and
 /// one without the ink, undimmed, as a raw colour of its own, which the
-/// game writes from then on. It is the kit's: a game reads it, and doesn't write it. A copy of a
-/// part doesn't copy it: the copy is inked where it lands.
+/// game writes from then on. It is the kit's: a game reads it, and
+/// doesn't write it. A copy of a part doesn't copy it: the copy is inked
+/// where it lands.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Reflect)]
 #[component(clone_behavior = Ignore)]
 #[reflect(Component, Clone, PartialEq, Debug)]
