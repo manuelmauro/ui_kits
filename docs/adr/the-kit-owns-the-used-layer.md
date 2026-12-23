@@ -1666,7 +1666,8 @@ raw colours sees.
        components is not faded, and is drawn as the game wrote it. A
        debug build warns once of each such node per stay under a fade
        (`used::warn_of_raw_colours`), as it comes under the fade or as a
-       raw colour is written there, naming every paint to give it
+       raw colour is written there, naming the paints to give it for
+       the raw colours found then
        (`give it Paint<BackgroundColor>, Paint<TextColor> instead`). A
        node is warned of for a component `C` when it is under a fade, has
        `C` and no `Paint<C>`, the kit doesn't own `C` there (no cover,
@@ -1686,7 +1687,10 @@ raw colours sees.
        and a settled fade still marks nothing
        (`a_paint_under_a_settled_fade_is_not_marked_again`).
        `let_go_of_the_unfaded` lets go after the derivation, so a node
-       that came out is drawn in full in that frame.
+       that came out is drawn in full in that frame. A node is marked
+       with its share as it is marked (`mark_faded`, walking up), so one
+       marked after `share_fades`, by a game's system in `Last`, is not
+       taken for one no fade covers (4d's review, below).
      - Red tests, run on the base: a raw-coloured node under a fade is
        not faded and is warned of once
        (`used::tests::a_raw_coloured_node_under_a_fade_is_not_faded_and_is_warned_of_once`,
@@ -1715,8 +1719,47 @@ raw colours sees.
      - Counts: no count changed. `screens`' `a_screen_fades_without_layout`
        fades a painted image now, as a raw one would no longer be dimmed;
        its counts are as they were. The snapshots are unchanged.
-     - Benchmarks are not in this PR's checks; the validation run takes
-       them once.
+     - **4d's review** found the slice had lost a fade put on, or a
+       node spawned or moved under one, by a game's system in `Last`
+       ordered against none of the kit's: the command landed at the
+       sync point after `share_fades`, the node was marked with no
+       share, and `let_go_of_the_unfaded` took that for no fade around
+       it and let go of it in that frame, for good (the base walked up
+       for each node's share as it drew it, so had it). A node is now
+       marked with its share as it is marked (`anim::mark_faded`,
+       `share_in`), pinned by `a_fade_put_on_in_last_fades`,
+       `what_is_spawned_under_a_fade_in_last_fades`,
+       `what_is_spawned_between_the_shares_and_the_draw_fades_in_that_frame`
+       and `a_raw_colour_spawned_under_a_fade_in_last_is_warned_of`
+       (red on the head, green on the base), and `screens`'
+       `an_idle_app_fades_a_screen_faded_late_in_the_frame` now checks the
+       screen is faded and inert, not only that frames are asked for.
+     - **4d's validation run**, base 8b52585 (`origin/main`) against the
+       reviewed code (6d8cda5; later commits change tests and docs
+       only), the four benchmarks 4c ran, two alternating rounds from
+       separate builds in separate checkouts, binaries checked to differ
+       (shasum `6207db8` against `87930ad`), started with no `rustc` of
+       this run's running (load falling from 6 to 4). Criterion medians
+       in µs, least of two:
+
+       | Bench | Base | Head | Change | Base rounds | Head rounds |
+       |---|---|---|---|---|---|
+       | `easing/neon/100` | 99.7 | 98.6 | -1.1% | 99.8, 99.7 | 98.6, 99.0 |
+       | `easing/pastel/100` | 119.7 | 120.9 | +1.0% | 119.7, 119.7 | 121.7, 120.9 |
+       | `fading/pastel/100` | 166.1 | 101.9 | -38.7% | 167.6, 166.1 | 103.3, 101.9 |
+       | `idle/neon/tea_party` | 24.2 | 23.5 | -3.1% | 24.2, 24.8 | 23.7, 23.5 |
+
+       `easing/neon/100`'s first base rounds (98.5, 101.8) disagreed by
+       3.3%, so it was run again, two more alternating rounds once the
+       machine was quiet again (rounds taken while other builds ran,
+       load 9 to 32, were thrown away); the table has those. Every other
+       pair of rounds agreed within 2.5%. The fade's 18% from 4c is gone, and more: 4c's head ran
+       `fading/pastel/100` at 175.3 µs on its machine and its base at
+       148.3; 4d draws it in 101.9, as each node's share is worked out
+       once a frame and the fade's own loop over raw colours is gone.
+       The eases are within about 1% of the base: what 4c's pastel ease
+       added (the derivation drawing the four paints a skin writes) is
+       in this base too, and 4d leaves it as it was.
      - What this ADR had wrong or left out. "The 14 *fades and comes
        back* tests, each rewritten through `Paint<C>`": the generic
        tests in `used.rs` already run every paintable component under a
