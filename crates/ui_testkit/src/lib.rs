@@ -804,10 +804,11 @@ mod tests {
                 Arc,
                 atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
             },
+            thread::ThreadId,
             time::Instant,
         };
 
-        use bevy::tasks::{ComputeTaskPool, TaskPool};
+        use bevy::tasks::{ComputeTaskPool, Task, TaskPool, TaskPoolBuilder, block_on};
 
         use super::*;
 
@@ -858,29 +859,56 @@ mod tests {
         }
 
         /// The app's warnings are heard from every thread they are logged
-        /// on: a system's in a schedule run on the pool, and a task's the
-        /// app leaves on the pool.
+        /// on: a system's in a schedule run on the pool, a task's the app
+        /// leaves on the pool, and an exclusive system's, which runs on
+        /// the test's own thread. The pool has one thread, the fewest Bevy
+        /// gives it (on two or three cores), so nothing the app does waits
+        /// on the pool from a thread of the pool's.
         ///
-        /// Wrong answer: a listener that hears its own thread, which runs
-        /// neither. Ruled out by: the two warnings beside the one the app
-        /// logs on it.
+        /// Wrong answer: a listener that hears only its own thread, the
+        /// test's. Ruled out by: the pool's warnings beside the exclusive
+        /// system's, each checked to be logged on the thread it says.
         #[test]
         fn the_apps_warnings_are_heard_from_every_thread() {
+            #[derive(Resource)]
+            struct Left(Task<ThreadId>);
             alone(|| {
+                let pool =
+                    ComputeTaskPool::get_or_init(|| TaskPoolBuilder::new().num_threads(1).build());
+                assert_eq!(pool.thread_num(), 1, "the pool the app runs on");
+                let test = std::thread::current().id();
+                let on_the_pool = move || {
+                    assert_ne!(std::thread::current().id(), test, "on the pool");
+                };
                 let mut app = headless_app();
                 let warnings = Warnings::listen();
-                app.add_systems(PreUpdate, || warn!("in PreUpdate"))
-                    .add_systems(Update, || {
-                        warn!("in Update");
-                        let task =
-                            ComputeTaskPool::get().spawn(async { warn!("in a task on the pool") });
-                        while !task.is_finished() {
-                            std::thread::yield_now();
-                        }
+                app.add_systems(PreUpdate, move || {
+                    on_the_pool();
+                    warn!("in PreUpdate");
+                })
+                .add_systems(Update, move |mut commands: Commands| {
+                    on_the_pool();
+                    warn!("in Update");
+                    let task = ComputeTaskPool::get().spawn(async {
+                        warn!("in a task on the pool");
+                        std::thread::current().id()
                     });
+                    commands.insert_resource(Left(task));
+                })
+                .add_systems(Last, move |world: &mut World| {
+                    let Left(task) = world.remove_resource().expect("a task left");
+                    assert_ne!(block_on(task), test, "the task on the pool");
+                    assert_eq!(std::thread::current().id(), test, "on the test's thread");
+                    warn!("on the test's thread");
+                });
                 assert_eq!(
                     warnings.in_a_frame(&mut app),
-                    ["in PreUpdate", "in Update", "in a task on the pool"]
+                    [
+                        "in PreUpdate",
+                        "in Update",
+                        "in a task on the pool",
+                        "on the test's thread"
+                    ]
                 );
             });
         }
