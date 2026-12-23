@@ -60,12 +60,12 @@ pub struct Ink {
 /// gives back is drawn again). Painting stops at an entity that has one:
 /// nested widgets paint their own content.
 ///
-/// Given to a text, an icon or a mark inside another widget, as a kit's
-/// widget put on it brings it, it takes that widget's ink back off it as
-/// it comes, and what is under it, down to nested widgets and
-/// [`OwnTextColor`], takes the new widget's ink (none until its look is
-/// first drawn). Taken away, what it inked, itself included, takes the
-/// ink of the widget around it, or none, in
+/// Given to any node inside another widget, a part of it or a box (a
+/// kit's widget put on the node brings it), it takes that widget's ink
+/// back off the node as it comes, and what is under it, down to nested
+/// widgets and [`OwnTextColor`], takes the new widget's ink (none until
+/// its look is first drawn). Taken away, what it inked, itself included,
+/// takes the ink of the widget around it, or none, in
 /// [`UiPhase::Looks`](crate::schedule::UiPhase::Looks).
 ///
 /// Whoever writes a widget's ink paints the widget's content with it
