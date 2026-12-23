@@ -1020,7 +1020,8 @@ stays proposed: the rest of it is not superseded, so it has no
   dimming over the game's. "One owner per field" holds: the outline's
   geometry belongs to `derive_outlines`, every other field the kit draws
   belongs to `derive_colours`, each `Paint<C>` has one writer per node
-  (the game or the kit's look), and each `Inked<C>` one, the painter.
+  (the game, or the kit's look systems), and each `Inked<C>` one, the
+  painter.
 - **The hold model stays** for keys, locks, taps, picking, the cursor
   and the hidden flag. So does its documentation, and so does #64,
   narrowed. It shrinks to those parts until Bevy gives what #45 asks for.
