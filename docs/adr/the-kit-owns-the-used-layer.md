@@ -939,54 +939,6 @@ code follows them:
   every thread, so a subscriber of the test's thread alone could be left
   out of it, and miss warnings once they came from two phases.
 
-### Migration (done)
-
-Each slice worked end to end, was test-first and passed `just ci`. Until
-4d, the fade kept dimming any colour component a node had without its
-paint, so no slice before it changed what a game that writes raw colours
-saw. The PRs hold each slice's tests, counts and benchmark runs.
-
-- #65: proposed this ADR.
-- #64: narrowed to the held components before it merged (settled
-  question 4).
-- Slice 1, #68: `Paint<C>`, `paint::Paintable`, `used::UsedPlugin` and
-  `derive_colours` in `FinalPaint`, for `BackgroundColor`; neon's skins
-  paint their fill.
-- Slice 2, #71: `Paint<Outline>`, `derive_outlines` in `BeforeLayout`,
-  and `Ringed` as a plain marker; the outline left the hold model
-  (`Holdable for Outline`, `hold_rings_back`, `hold_back::<Outline>`,
-  `Held::hold_at`, `Held::write_over` and `Own<Outline>` went, and
-  `HeldAs::at(T)` holds a constant again); `used::Owner` and
-  `Drawn::written`.
-- Slice 3, #73: `Paint<TextColor>`, and the widget's ink as a cover
-  over it (`Inked`), given and taken back by `ContentPainter` and
-  `paint_newcomers`; both kits' text helpers spawn painted text, and
-  neon's meter paints its text.
-- Slice 4a, #76: `Paint<C>` for the eight bare components, each drawn
-  whole (`used::Rest`).
-- Slice 4b, #77: `Paint<TextBackgroundColor>`, `Paint<TextCursor>`,
-  `Paint<ImageTint>` and `Paint<InlineImageTint>`; `used::UsedValue`;
-  the tint's write judged by value.
-- Slice 4c, #78: the kits write paints, not colours; icons and marks
-  covered as text is, under one generic `Inked<C>`; `derived!` named on
-  two counts.
-- #79: a text or a span that stops being one takes the ink back off
-  (`no_longer::<Text, TextColor>`, `no_longer::<TextSpan, TextColor>`).
-- Slices 4d and 5, #80, the breaking change: `ColourTracks` and
-  `anim/colours.rs` deleted, the fade dims only what the kit draws, the
-  raw-colour warning, each node's share worked out once a frame
-  (`share_fades`, `mark_faded`); `hold-back-what-others-write` and the
-  phases ADR rewritten, and the book.
-- #81: a part made a widget leaves the widget around it
-  (`made_a_widget`), a widget that stops being one is settled
-  (`paint_newcomers`), and each cover command checks the part as it
-  lands (`reached`).
-
-`hold-back-what-others-write` says in its status that its colour and
-outline parts are superseded, and its body no longer describes them. It
-stays proposed: the rest of it is not superseded, so it has no
-`superseded_by`.
-
 ## Consequences
 
 - **Copies, moves, despawns and filtered clones of coloured nodes are
@@ -1046,6 +998,54 @@ stays proposed: the rest of it is not superseded, so it has no
     took `fading/pastel/100` from 166.1 to 101.9 µs (−38.7%) against its
     base, and below what 4c's own run measured for its base (148.3 µs);
     the eases came within about 1% of their base.
+
+## Migration (done)
+
+Each slice worked end to end, was test-first and passed `just ci`. Until
+4d, the fade kept dimming any colour component a node had without its
+paint, so no slice before it changed what a game that writes raw colours
+saw. The PRs hold each slice's tests, counts and benchmark runs.
+
+- #65: proposed this ADR.
+- #64: narrowed to the held components before it merged (settled
+  question 4).
+- Slice 1, #68: `Paint<C>`, `paint::Paintable`, `used::UsedPlugin` and
+  `derive_colours` in `FinalPaint`, for `BackgroundColor`; neon's skins
+  paint their fill.
+- Slice 2, #71: `Paint<Outline>`, `derive_outlines` in `BeforeLayout`,
+  and `Ringed` as a plain marker; the outline left the hold model
+  (`Holdable for Outline`, `hold_rings_back`, `hold_back::<Outline>`,
+  `Held::hold_at`, `Held::write_over` and `Own<Outline>` went, and
+  `HeldAs::at(T)` holds a constant again); `used::Owner` and
+  `Drawn::written`.
+- Slice 3, #73: `Paint<TextColor>`, and the widget's ink as a cover
+  over it (`Inked`), given and taken back by `ContentPainter` and
+  `paint_newcomers`; both kits' text helpers spawn painted text, and
+  neon's meter paints its text.
+- Slice 4a, #76: `Paint<C>` for the eight bare components, each drawn
+  whole (`used::Rest`).
+- Slice 4b, #77: `Paint<TextBackgroundColor>`, `Paint<TextCursor>`,
+  `Paint<ImageTint>` and `Paint<InlineImageTint>`; `used::UsedValue`;
+  the tint's write judged by value.
+- Slice 4c, #78: the kits write paints, not colours; icons and marks
+  covered as text is, under one generic `Inked<C>`; `derived!` named on
+  two counts.
+- #79: a text or a span that stops being one takes the ink back off
+  (`no_longer::<Text, TextColor>`, `no_longer::<TextSpan, TextColor>`).
+- Slices 4d and 5, #80, the breaking change: `ColourTracks` and
+  `anim/colours.rs` deleted, the fade dims only what the kit draws, the
+  raw-colour warning, each node's share worked out once a frame
+  (`share_fades`, `mark_faded`); `hold-back-what-others-write` and the
+  phases ADR rewritten, and the book.
+- #81: a part made a widget leaves the widget around it
+  (`made_a_widget`), a widget that stops being one is settled
+  (`paint_newcomers`), and each cover command checks the part as it
+  lands (`reached`).
+
+`hold-back-what-others-write` says in its status that its colour and
+outline parts are superseded, and its body no longer describes them. It
+stays proposed: the rest of it is not superseded, so it has no
+`superseded_by`.
 
 ## Alternatives considered
 
