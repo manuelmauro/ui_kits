@@ -449,7 +449,14 @@ written.
   (on itself or above); it comes back by being moved in, or by losing
   that `OwnTextColor`. `paint_newcomers` settles each of these in
   `UiPhase::Looks` as the widget is now, whatever the widget's look
-  does: inked, with the ink of the nearest widget above, or not. Taken
+  does: inked, with the ink of the nearest widget above, or not. A node
+  that stops being a text or a span, its `Text` or `TextSpan` taken
+  away, has the ink taken back off in that frame too, by an observer of
+  each (`no_longer::<Text, TextColor>`, `no_longer::<TextSpan,
+  TextColor>`, as for an icon or a mark; slice 3 left the cover on until
+  4c's follow-up): it keeps the `TextColor` Bevy leaves on it and is
+  then a node that merely carries one, the game's, as above. A node both
+  a text and a span, which Bevy warns of, isn't provided for. Taken
   back, a text with a paint is drawn from its paint in that frame; one
   without is left the ink, undimmed, as a raw colour of its own
   (`used::uncover::<C>`, which does the same for an icon's tint and a
@@ -1566,10 +1573,16 @@ writes raw colours sees.
        tint through `ImageRedraw`. `themed` had one use that is no
        colour, pastel's skin transform, which a paint-giving `themed`
        can't serve. "Taken back as the part leaves" left out a part
-       that stays but stops being an icon or a mark. And a neon skin
-       that drops its gradient must take the paint and the gradient off
-       together: the paint alone, taken away, leaves its colours as the
-       node's own (slice 1's `unpaint`), so the gradient would stay.
+       that stays but stops being an icon or a mark, and, since slice 3,
+       a text or a span that stops being one, which kept its
+       `Inked<TextColor>` for good, its colour held at the ink and the
+       game's writes to it undone and warned of; found in 4c's review,
+       fixed after it (`no_longer` for `Text` and `TextSpan`, pinned by
+       `a_text_or_span_that_stops_being_one_takes_the_ink_back_off`).
+       And a neon skin that drops its gradient must take the paint and
+       the gradient off together: the paint alone, taken away, leaves
+       its colours as the node's own (slice 1's `unpaint`), so the
+       gradient would stay.
      - **4c's validation run**, base 73e5117 (`origin/main`) against
        the reviewed head (4d74d15), four benchmarks the kits' per-frame
        writers touch, two alternating rounds from separate builds in
