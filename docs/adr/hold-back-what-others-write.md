@@ -164,7 +164,8 @@ It holds by construction:
   `Whole<T>` for a component (what the node would have without any
   holder, and the tick of the kit's last write), and `HiddenFlag` for
   the flag (whether the node would be hidden without any). `Held<T>` is
-  a component's record, and can say whether the node would have it without one named holder (`Held::has_without`).
+  a component's record, and can say whether the node would have it
+  without one named holder (`Held::has_without`).
 - **A holder** is a component on each node it holds, declared by
   `hold::holder!`, the one way to make one. The macro writes the
   holder's `Component`: the records of what it holds required, from its

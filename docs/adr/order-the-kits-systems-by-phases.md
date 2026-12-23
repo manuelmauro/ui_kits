@@ -137,7 +137,7 @@ The rules every phase keeps:
   after it is given its shield, and a skin dressed, a frame late. One
   that writes what layout reads in `PostUpdate`, a node's
   `Paint<Outline>` among it, goes before `UiSystems::Layout`, as Bevy
-  has it. One that colours nodes in `Last` goes before `FinalPaint`.
+  has it. One that paints nodes in `Last` goes before `FinalPaint`.
 
 Five phases were added to the design first agreed (Input, State,
 Behaviour, Looks, Structure, Placement, the fades), and three systems

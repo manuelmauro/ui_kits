@@ -536,8 +536,12 @@ For a node `n` and a colour component `C` the kit owns there:
      `Outline`. A node that is neither painted nor an indicator is not
      the kit's, and keeps any outline it has.
 3. **Fade:** `left` is the product of `FadeOut::left` over every fade
-   above `n` in the `UiTree`. This is the same product as today's
-   `fade` (`anim::Fades::left`, `anim/mod.rs:356-362`).
+   above `n` in the `UiTree`, `n`'s own included, read from its
+   `anim::Faded` (`Faded::left`). `anim::share_fades` works it out once
+   a frame, before the derivation, and `anim::mark_faded` as a node is
+   marked, so a node marked after `share_fades` (a fade put on, or a
+   node spawned or moved under one, by a game's system in `Last`) has
+   its share in that frame too.
 4. **Used:** each colour of the value from steps 1 and 2 keeps `left` of
    its alpha (`paint::sealed::dim`), and every other field is
    copied as it is (an outline's width and offset in `BeforeLayout`).
@@ -556,7 +560,7 @@ has two systems, one owner per field:
 | System | Phase | Owns | Why there |
 |---|---|---|---|
 | `derive_outlines` | `UiPhase::BeforeLayout` | An `Outline`'s presence, `width` and `offset`, on indicators and on nodes with `Paint<Outline>`. A new `Outline` is inserted with `Color::NONE` | Layout reads the outline's width and offset (`ui_layout_system`). `BeforeLayout` runs after every system ordered before layout (`order-the-kits-systems-by-phases`, the `BeforeLayout` bullet), so a `Paint<Outline>` written before layout is laid out in that frame |
-| `derive_colours::<C>`, one system per paintable `C`, in `used::Derive` | `UiPhase::FinalPaint` | Every colour field of the 15 components, including `Outline::color`. Each writes only `C`'s colours, in place, so the systems share no component and run side by side | Bevy reads colours only to draw them. `FinalPaint` comes after everything that spawns, moves or colours nodes in `Update` and `PostUpdate`, as the fade does today (`crates/headless_ui/src/schedule.rs:121-133`) |
+| `derive_colours::<C>`, one system per paintable `C`, in `used::Derive` | `UiPhase::FinalPaint` | Every colour field of the 15 components, including `Outline::color`. Each writes only `C`'s colours, in place, so the systems share no component and run side by side | Bevy reads colours only to draw them. `FinalPaint` comes after everything that spawns, moves or colours nodes in `Update` and `PostUpdate`, as `UiPhase::FinalPaint`'s doc says (`crates/headless_ui/src/schedule.rs`) |
 
 Two Bevy facts the split rests on, in 0.20.1. Layout reads an
 outline's width and offset every frame (`ui_layout_system`,
@@ -594,7 +598,10 @@ Each faded node's share of the fades around it is worked out once a
 frame, before the derivation, by `anim::share_fades`: it clears every
 `Faded`'s share, then walks down from each fade through what is under
 it (popups too), multiplying the fade's share into each node's, past
-change detection. Every `derive_colours::<C>` reads the share from the
+change detection. A node is marked with its share as it is marked,
+walking up from it, so one marked after `share_fades`, at a sync point
+later in `Last`, is drawn and kept as the fades around it have it, and
+not taken for one no fade covers. Every `derive_colours::<C>` reads the share from the
 node's `Faded` (`Faded::left`), one lookup, where each looked it up
 apart by walking up the tree before slice 4d. A node no fade covers
 any more is still marked `Faded` then, with no share, since the fade
@@ -781,8 +788,9 @@ accepted:
    stay under a fade, and again once it has come out and gone under one
    again; for a colour component the kit doesn't own there (no paint, no
    cover, not an indicator's outline) in a colour that shows, so not the
-   clear background and border Bevy's `Node` brings. Only subtree opacity in Bevy (#45, item 1) would fade
-   such nodes without the kit recording their colours.
+   clear background and border Bevy's `Node` brings. Only subtree
+   opacity in Bevy (#45, item 1) would fade such nodes without the kit
+   recording their colours.
 2. **Detecting a game's write to a used component falls back to debug
    builds only**, if slice 1's benchmarks show an idle cost. Release
    builds are then last-writer-wins. Slice 1 measured

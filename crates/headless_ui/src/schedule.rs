@@ -31,9 +31,10 @@
 //! goes before [`UiPhase::Structure`], where the kits take up the tree.
 //! One that writes what layout reads in `PostUpdate`, a node's
 //! `Paint<Outline>` among it, goes before Bevy's layout
-//! (`UiSystems::Layout`), as Bevy has it. One that colours nodes in `Last`
-//! goes before [`UiPhase::FinalPaint`]. A system ordered against none of them may run
-//! on either side of any phase of its schedule, from frame to frame.
+//! (`UiSystems::Layout`), as Bevy has it. One that paints nodes in `Last`
+//! goes before [`UiPhase::FinalPaint`]. A system ordered against none of
+//! them may run on either side of any phase of its schedule, from frame
+//! to frame.
 
 use bevy::{
     a11y::AccessibilitySystems,
@@ -133,16 +134,15 @@ pub enum UiPhase {
     /// under a fade, over anyone else's write to what the kit draws; and
     /// the fades, which work out each node's share of them before those
     /// colours are drawn, hold back a node's `Pickable` and let go of what
-    /// no fade covers any more, after everything
-    /// `Update` and `PostUpdate` spawn, move or colour: what a fade dims
-    /// is dimmed in the frame
-    /// that draws it, however late in it a node came under the fade or was
+    /// no fade covers any more, after everything `Update` and `PostUpdate`
+    /// spawn, move or colour: what a fade dims is dimmed in the frame that
+    /// draws it, however late in it a node came under the fade or was
     /// given a colour. Bevy's UI and text read those colours only to draw
-    /// them, so dimming them last costs no frame. A
-    /// system that reads one under a fade after `Update`, as bevy_feathers'
-    /// themed icons read their `TextColor` in `PostUpdate`, gets it as it
-    /// stands then: as the fade dimmed it the frame before, or undimmed if
-    /// it was written since.
+    /// them, so dimming them last costs no frame. A system that reads one
+    /// under a fade after `Update`, as bevy_feathers' themed icons read
+    /// their `TextColor` in `PostUpdate`, gets it as it stands then: as the
+    /// fade dimmed it the frame before, or undimmed if it was written
+    /// since.
     FinalPaint,
 }
 

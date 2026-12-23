@@ -9,8 +9,8 @@
 //! colour of the used `C` is the paint's, or the ring's on an indicator
 //! whose ring shows, with the share of its alpha the fades around the
 //! node leave it (all of it with no fade), worked out once a frame for
-//! every derivation to read ([`Faded::left`]); every other field is the paint's, or the ring's. An
-//! indicator with neither has no outline. Nothing the node had is read,
+//! every derivation to read ([`Faded::left`]); every other field is the
+//! paint's, or the ring's. An indicator with neither has no outline. Nothing the node had is read,
 //! so there is nothing to put back. A paint of a tint ([`ImageTint`],
 //! [`InlineImageTint`]) is drawn into its image's tint and nothing else
 //! of it: the rest of the image is the game's. A colour component a node
@@ -27,8 +27,8 @@
 //! - [`derive_colours`], one system per paintable component, in
 //!   [`UiPhase::FinalPaint`], owns every colour, the outline's included:
 //!   after everything that spawns, moves or colours nodes in `Update` and
-//!   `PostUpdate`, since Bevy reads colours only to draw them. It goes over the nodes it draws that are under a fade,
-//!   every frame; those whose paint, `C` or cover changed or came (a
+//!   `PostUpdate`, since Bevy reads colours only to draw them. It goes
+//!   over the nodes it draws that are under a fade, every frame; those whose paint, `C` or cover changed or came (a
 //!   widget's ink, which covers each text, icon and mark in it apart,
 //!   each with an [`Inked`] of its own); those no
 //!   longer covered; and every covered node as what covers them all
@@ -259,8 +259,7 @@ pub(crate) trait UsedValue: Paintable {
 /// `TextColor`, the game's or the kit's to draw: no UI system of Bevy 0.20
 /// reads the layout's change but the extraction (a game's
 /// `Changed<TextLayoutInfo>` sees the mark), and no write check judges it.
-/// The fade marks a raw background so too. Look at this again when Bevy
-/// is upgraded.
+/// Look at this again when Bevy is upgraded.
 impl Paints for TextBackgroundColor {
     type Target = Self;
 
@@ -919,8 +918,8 @@ type Undrawn<'w, 's, C> = (
 /// Draws every node the kit draws `C` on that is under a fade, every one
 /// whose paint or `C` changed, every one covered or uncovered since, and
 /// every covered one as what covers them changes: in its paint or what
-/// covers it, dimmed by the fades' share of it ([`Faded::left`]): its colours and the shape
-/// they are in, but not what layout reads, which [`derive_outlines`]
+/// covers it, dimmed by the fades' share of it ([`Faded::left`]): its
+/// colours and the shape they are in, but not what layout reads, which [`derive_outlines`]
 /// lays out; marked as changed only if any of that changes. A `C`
 /// someone else wrote is written over, and one they took away is given
 /// back, drawn; a debug build warns of the first such write on each node
