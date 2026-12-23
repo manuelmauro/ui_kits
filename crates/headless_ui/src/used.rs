@@ -723,8 +723,7 @@ fn paintable<C: Derived>(app: &mut App) {
 /// tick it drew at in [`Drawn`].
 #[derive(Clone, Copy)]
 enum Writer {
-    /// [`derive_colours`], in [`Derive`] (the fade leaves what the kit
-    /// draws out).
+    /// [`derive_colours`], in [`Derive`], dimmed by the fades' share.
     Colours,
     /// [`derive_outlines`], before layout: for the outline.
     Layout,

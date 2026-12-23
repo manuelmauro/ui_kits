@@ -131,8 +131,9 @@ pub enum UiPhase {
     /// In `Last`: painted nodes drawn in their
     /// [`Paint`](crate::paint::Paint), and focus rings in the ring's, dimmed
     /// under a fade, over anyone else's write to what the kit draws; and
-    /// the fades, which hold back a node's `Pickable`, dim its other
-    /// colours and put back what no fade covers any more, after everything
+    /// the fades, which work out each node's share of them before those
+    /// colours are drawn, hold back a node's `Pickable` and let go of what
+    /// no fade covers any more, after everything
     /// `Update` and `PostUpdate` spawn, move or colour: what a fade dims
     /// is dimmed in the frame
     /// that draws it, however late in it a node came under the fade or was

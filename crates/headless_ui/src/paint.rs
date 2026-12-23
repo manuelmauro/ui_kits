@@ -363,8 +363,8 @@ pub(crate) fn paint_newcomers(
 ///   is no image to give. A tint's paint on a node with no image draws
 ///   nothing, and waits: an image that comes is drawn in it.
 /// - **Taking the paint away** leaves the node its paint, undimmed, drawn
-///   into its target as a colour of its own from then on: under a fade,
-///   the fade dims its colours from there, and puts them back in full.
+///   into its target as a colour of its own from then on, which no fade
+///   dims: under a fade too, it is in full.
 /// - **An outline** (`Paint<Outline>`) is laid out from its paint's width
 ///   and offset in
 ///   [`UiPhase::BeforeLayout`](crate::schedule::UiPhase::BeforeLayout), so
@@ -376,8 +376,10 @@ pub(crate) fn paint_newcomers(
 ///   [`FocusIndicator`](crate::focus::FocusIndicator)).
 ///
 /// The components a node can be painted in are the implementors of
-/// [`Paintable`]; the fade dims every other as it finds it, as it does a
-/// paintable component a node has without its paint.
+/// [`Paintable`]. A fade dims only what the kit draws: every other
+/// colour, and a paintable component a node has without its paint, is
+/// the game's, drawn as it is under a fade (a debug build warns of one
+/// that shows, see [`FadeOut`](crate::anim::FadeOut)).
 #[derive(Reflect, Clone, Copy, Debug, Default, PartialEq)]
 #[reflect(Component, Clone, Default, PartialEq, Debug)]
 pub struct Paint<C: Paintable>(pub C);
@@ -548,8 +550,8 @@ pub(crate) mod sealed {
     }
 
     /// The colours Bevy's UI draws from a component, and nothing else of
-    /// it: one description of them, which the fade dims and the kit draws
-    /// a paint's into.
+    /// it: one description of them, which the kit draws a paint's into,
+    /// dimmed by the fades' share.
     pub trait Colours {
         /// Hands each of them to `draw`, in an order that holds while the
         /// component keeps its shape, with the colour in the same place of
