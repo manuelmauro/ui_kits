@@ -1042,10 +1042,11 @@ mod tests {
     /// undone and warned of (ruled out by no `Inked` on any of the four,
     /// the painted ones in their paints, and the game's violet kept);
     /// the node left reached by the painter, following the look (ruled
-    /// out by the raw ones still gold under the blue look, beside a text
-    /// that stayed one, inked blue); and the ink taken back by putting
-    /// back a colour the node had before it was inked (ruled out by the
-    /// raw text, white before, left gold).
+    /// out by the raw ones still gold under the blue look, beside the two
+    /// texts that stayed ones, their covers blue, the painted one drawn
+    /// blue over its green); and the ink taken back by putting back a
+    /// colour the node had before it was inked (ruled out by the raw
+    /// text, white before, left gold).
     #[test]
     fn a_text_or_span_that_stops_being_one_takes_the_ink_back_off() {
         let (mut app, warnings) = look_app();
@@ -1090,7 +1091,11 @@ mod tests {
 
         app.insert_resource(Look(ink(BLUE)));
         assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        assert_eq!(glyphs(&app, s.boxed_raw), BLUE, "a text still, inked");
+        for text in [s.boxed_raw, s.boxed_painted] {
+            let inked = app.world().get::<Inked<TextColor>>(text);
+            assert_eq!(inked.map(Inked::colour), Some(BLUE), "a text still");
+        }
+        assert_eq!(glyphs(&app, s.boxed_painted), BLUE, "inked, over green");
         for part in [s.raw, raw_span] {
             assert_eq!(glyphs(&app, part), GOLD, "not reached");
         }
