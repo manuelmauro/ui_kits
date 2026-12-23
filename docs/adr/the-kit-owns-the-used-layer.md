@@ -202,6 +202,8 @@ but for three paints of a type of the kit's:
   answer beside `Rest::Drawn` and `Rest::LaidOut` with nothing gained,
   and a write to it would stand.
 
+What holds of the paints:
+
 - **A paint brings its target.** `Paint<C>` requires its target with
   its default, as `#[require(C)]` would (settled question 7). A tint
   brings nothing: an image is more than its tint, and an entity is not
