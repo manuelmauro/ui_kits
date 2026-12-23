@@ -553,7 +553,7 @@ mod tests {
             ))
             .id();
         // White, so its alpha is the fade's share.
-        let white = (Node::default(), BackgroundColor(Color::WHITE));
+        let white = (Node::default(), Paint(BackgroundColor(Color::WHITE)));
         app.world_mut().spawn((white, ChildOf(part)));
         focus(&mut app, Some(widget));
         app.world_mut()

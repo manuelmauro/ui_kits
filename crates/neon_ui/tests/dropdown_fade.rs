@@ -12,6 +12,7 @@ use neon_ui::{
     anim::{AfterFade, FadeOut},
     controls::NeonDropdown,
     headless::{Dropdown, DropdownList, DropdownOption, DropdownPopup, OpenDropdowns},
+    paint::Paint,
     popup::PopupOf,
 };
 use ui_testkit::{frames, layout_app, rect, touch};
@@ -23,14 +24,14 @@ fn app() -> App {
 /// A fade slow enough to be part of the way after a few frames.
 const FADE: FadeOut = FadeOut::new(1.0, AfterFade::Stay);
 
-/// Two screens side by side, each a white fill holding a dropdown, both
+/// Two screens side by side, each a white painted fill holding a dropdown, both
 /// open if `open`; gives the screens and their dropdowns, left first.
 fn two_screens(app: &mut App, open: bool) -> ([Entity; 2], [Entity; 2]) {
     app.world_mut().commands().spawn_scene(bsn! {
         Node { width: percent(100), height: percent(100) }
         Children [
             Node { width: px(200), height: percent(100), padding: UiRect::top(px(40)) }
-            BackgroundColor(Color::WHITE)
+            template(|_| Ok(Paint(BackgroundColor(Color::WHITE))))
             Children [
                 @NeonDropdown { @options: vec!["A".into(), "B".into(), "C".into()] }
                 NeonDropdown { open: {open} }
@@ -38,7 +39,7 @@ fn two_screens(app: &mut App, open: bool) -> ([Entity; 2], [Entity; 2]) {
             ]
             --
             Node { width: px(200), height: percent(100), padding: UiRect::top(px(40)) }
-            BackgroundColor(Color::WHITE)
+            template(|_| Ok(Paint(BackgroundColor(Color::WHITE))))
             Children [
                 @NeonDropdown { @options: vec!["A".into(), "B".into(), "C".into()] }
                 NeonDropdown { open: {open} }

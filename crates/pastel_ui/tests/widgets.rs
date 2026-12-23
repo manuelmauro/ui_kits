@@ -763,7 +763,10 @@ fn a_skin_paints_its_sheet_and_its_ink_and_the_kit_draws_them() {
     let mut app = app();
     let faded = app
         .world_mut()
-        .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+        .spawn((
+            Node::default(),
+            pastel_ui::paint::Paint(BackgroundColor(Color::WHITE)),
+        ))
         .id();
     let widget = skinned(&mut app, skin::BUTTON_FORWARD, ChildOf(faded));
     frames(&mut app, 3);

@@ -243,7 +243,7 @@ fn a_skin_paints_its_fill_frame_and_glow_and_the_kit_draws_them() {
         .world_mut()
         .spawn((
             Node::default(),
-            BackgroundColor(Color::WHITE),
+            neon_ui::paint::Paint(BackgroundColor(Color::WHITE)),
             ChildOf(button),
         ))
         .id();

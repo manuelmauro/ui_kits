@@ -1066,7 +1066,7 @@ fn the_fades_can_be_added_with_the_kit() {
     for mut app in [after, before] {
         let node = app
             .world_mut()
-            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .spawn((Node::default(), Paint(BackgroundColor(Color::WHITE))))
             .id();
         app.world_mut()
             .entity_mut(node)
