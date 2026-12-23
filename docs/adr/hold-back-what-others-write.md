@@ -17,24 +17,22 @@ deciders: [manuelmauro]
 
 Proposed
 
-The accepted ADR `the-kit-owns-the-used-layer` supersedes the colour and
-outline parts of this one, as its migration slices land: the fade's
-colours (`anim::ColourTracks`) and the focus ring's hold of `Outline`
-(`focus::Ringed`). Slice 1 has landed: `ColourTracks` leaves out a
-`BackgroundColor` whose node has its `Paint<BackgroundColor>`, which the
-kit draws instead. Slice 2 has landed: `Outline` is no longer held. The
-kit derives it from the ring and `Paint<Outline>` (`used::derive_outlines`
-and `derive_colours::<Outline>`), `Ringed` is a plain marker, the fade
-leaves out an outline the kit draws, and `Holdable for Outline`,
-`Own<Outline>`, `Held::hold_at` and `Held::write_over` are gone. With the
-ring gone from it, a value held is a constant again (`HeldAs::at(T)`).
-What this ADR said of the outline is taken out below. A write to an
-outline the kit draws is undone by the kit's next derivation, not held,
-and nothing is kept to copy or put back; one limit is left (below).
+Its colour and outline parts are superseded by the accepted ADR
+`the-kit-owns-the-used-layer`, whose slices have all landed: colours and
+the outline are no longer held. The kit derives them from `Paint<C>`,
+the focus ring and the fades' share of a node (`headless_ui::used`), and
+keeps nothing of the node to copy or put back. Slice 2 took the
+outline out (`Holdable for Outline`, `Own<Outline>`, `Held::hold_at`
+and `Held::write_over` went, `Ringed` became a plain marker, and a
+value held is a constant again, `HeldAs::at(T)`); slice 4d took the
+fade's colours out (`anim::ColourTracks`, its record on every faded
+node, and the fade's colour loop went). What this ADR said of either
+is taken out below. A colour component a node has without its paint is
+the game's, and no fade dims it.
 
-Until slice 4 lands, the fade's colours hold as below. They have no
-stand-ins, and their limits with filtered clones are accepted until then
-(that ADR's "What happens to #64").
+The rest stands as proposed: the keys, the locks, the taps, `Pickable`,
+the cursor and the screen readers' hidden flag are held by the model
+below.
 
 ## Context
 
@@ -164,11 +162,9 @@ It holds by construction:
   landing or landed, or holding the node): the count's own, which no
   kind can reach. What it keeps of the node is its kind's (`hold::Kind`):
   `Whole<T>` for a component (what the node would have without any
-  holder, and the tick of the kit's last write),
-  `HiddenFlag` for the flag (whether the node would be hidden without
-  any), and a fade's `ColourTracks` for the colours (each as it would
-  be without the fade). `Held<T>` is a component's record, and can say whether the node
-  would have it without one named holder (`Held::has_without`).
+  holder, and the tick of the kit's last write), and `HiddenFlag` for
+  the flag (whether the node would be hidden without any). `Held<T>` is
+  a component's record, and can say whether the node would have it without one named holder (`Held::has_without`).
 - **A holder** is a component on each node it holds, declared by
   `hold::holder!`, the one way to make one. The macro writes the
   holder's `Component`: the records of what it holds required, from its
@@ -254,9 +250,6 @@ It holds by construction:
   - For the hidden flag, one beside a held node's accessibility node.
     It is needed only where the clone writes no record: under
     `InsertMode::Keep` over a held node, which keeps that node's record.
-  - None for the fade's colours, which leave the hold for a layer the
-    kit derives (`the-kit-owns-the-used-layer`, slice 4). The outline
-    left the hold in that ADR's slice 2, and with it `Own<Outline>`.
 
   A held node has its stand-ins from the first command flush after it
   lands, at which it is held (`hold_now`, `copy_now`): a node cloned
@@ -326,7 +319,7 @@ and the latest is the node's once the last holder lets go:
 | The hidden flag | a new `AccessibilityNode`, or the node shown in place | an `Insert` observer, or its value, before Bevy builds the tree (`hide_again`, in `UiPhase::AfterLayout`, over the nodes whose accessibility node changed) | hidden again |
 
 Each reader of a value held schedules its `hold_back` before it reads
-it: the fade's in `Last` before it dims, the cursor's in `PreUpdate`
+it: the fade's in `Last` before it lets go, the cursor's in `PreUpdate`
 before picking. A value held
 that lets go puts back what was recorded only if the component is still
 as the kit last wrote it: one changed since is a write `hold_back`
@@ -369,7 +362,7 @@ after the node comes so (below):
 | `dropdown::LockedDropdown` | `InteractionDisabled` | the `Dropdown`'s `disabled` is set; a neon dropdown keeps its own in step both ways |
 | `interaction::LooksDisabled` | `EntityCursor`, at "not allowed" | the widget is interactive and looks disabled: locked, unless only the kit's refusals lock it (a drag area's hold, another button's), and then only while it would be locked without them (`looks_disabled`, which the look uses too) |
 | `grip::TapsInDragArea` | `ActivateOnPress`, off; `TapToActivate`, on | the control is inside a drag area, a `Scroll` or a `PageSwipe` (under one by `ChildOf`), and has `ActivateOnPress`, or would without the hold |
-| `anim::Faded` | `Pickable`, at `IGNORE`; the keys; the hidden flag; the colours, dimmed | the node is under a fade |
+| `anim::Faded` | `Pickable`, at `IGNORE`; the keys; the hidden flag | the node is under a fade |
 | `carousel::OnParkedPage` | the keys; the hidden flag | the node, or anything it is under, is a page off the keys (`Parked`) |
 | `a11y::HiddenFromScreenReaders` (public) | the hidden flag | it is on the node |
 
@@ -470,20 +463,6 @@ How each is kept to its rule:
   kit happens not to do. The control is marked (`grip::HoldTakenOff`)
   until the sweep finds it claimed by none; a drag after that holds it
   as any.
-
-The **colours** a fade dims are a thing held too (`anim::ColourTracks`,
-a node's record of them), but their own kind's: what it keeps is
-listed, and others' writes seen, as the fade paints the node each
-frame, multiplied through nested fades, not by observers. A write is
-told by its component's change tick against the tick the fade last
-painted the node at, for a component that is a colour and nothing else,
-and by its value elsewhere. So a copy, a move, a despawn and a let go
-go through the record as for every other kind: a copy's colours, which
-the clone wrote as the fade left the node's, are the fade's own from the
-tick they landed at, and are put back as the copy is let go of. An
-outline the kit draws (on a node with its paint, and on every focus
-indicator) is left out: the kit derives it
-(`the-kit-owns-the-used-layer`, `used::Owner`).
 
 ## Alternatives considered
 
@@ -605,8 +584,7 @@ What a game sees:
   What the clone is told to leave out, by a deny, an opt-in clone that
   doesn't allow it, or `InsertMode::Keep` over what the node has, the
   copy leaves out of what is held as of the rest, held off or not: a
-  copy of a page that denies its tab index has none. The fade's colours
-  are the exception (the limits below).
+  copy of a page that denies its tab index has none.
 - A node the game gives a component the kit can hold (the keys, a lock,
   a tap, a cursor, a picking policy) has a stand-in of it,
   held or not; a held node has one beside its accessibility node. They
@@ -652,14 +630,6 @@ The limits of what a write can be seen as:
   showed it: a copy of a hidden node
   stays hidden once let go of. A copy that isn't a move lands after its
   write.
-- A copy over a node under a fade takes the copied node's colours for
-  its own, and a colour component the clone leaves out, as the fade
-  left it on that node, for the one it fades from. A Keep clone onto a
-  node under a fade writes the colours that node lacks as the copied
-  node's fade left them, and they are recorded dimmed as the node's
-  own. Onto a node no fade holds, it writes them as the game set them. The colours have no
-  stand-ins, so a clone's filter and insert mode see what the fade
-  shows; `the-kit-owns-the-used-layer` removes this in its slice 4.
 - A key a game takes off a held node can't be seen, because the node has
   none, so the one from before comes back. A key that comes with a
   component a game puts on a held node because that component requires
@@ -694,10 +664,7 @@ What it costs:
   one more sparse component, kept by an observer of its part's `Add`
   and `Remove`, which queues work only for a node a record holds, or
   for any node for a whole component's (`fading/*`, `idle/*`,
-  `screen_appears/*` in the benches). A fade puts the
-  colours back from a command as it lets go, through a query of its own,
-  once per node; while it fades, it tells a colour written by its tick,
-  as Bevy's `Changed` does (`fading/*` in the benches).
+  `screen_appears/*` in the benches).
 - A settled screen costs nothing: the parts' checks read a tick and the
   owners' change ticks, the cursor is held by observers, and
   `hide_again` visits only the nodes whose accessibility node changed.

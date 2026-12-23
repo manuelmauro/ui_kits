@@ -18,7 +18,7 @@ deciders: [manuelmauro]
 Accepted. It supersedes the colour and outline parts of
 `hold-back-what-others-write`, and changes what two phases of
 `order-the-kits-systems-by-phases` do (`BeforeLayout`, `FinalPaint`).
-Both of those stay as they are until the slices below land.
+Every slice below has landed, and both say so (slice 5).
 
 Slice 1 has landed: `Paint<BackgroundColor>`, its derivation in
 `FinalPaint` (`headless_ui::used`), and neon's skins painting their fill.
@@ -58,6 +58,18 @@ border are the widget's ink as a cover over the part's own paint
 `Inked<TextColor>`). What it found is written into the slice,
 into "The rule", "The token contract", "Who owns text inside a kit
 widget" and "How the used value is worked out".
+
+Slice 4d has landed, the breaking change: `ColourTracks` and the rest of
+`anim/colours.rs` are gone, and the fade dims only what the kit draws
+from a paint or covers. A raw colour under a fade is the game's, and a
+debug build warns of it once per node and stay. Each faded node's share
+of the fades around it is worked out once a frame, for every derivation
+to read. What it found is written into the slice, into "The rule",
+"Which phase works it out" and settled question 1.
+
+Slice 5 has landed with 4d: `hold-back-what-others-write` says its
+colour and outline parts are superseded, and the phases ADR's
+`BeforeLayout` and `FinalPaint` rows are rewritten.
 
 ## Context
 
@@ -297,9 +309,11 @@ The kit owns `C` on a node in two cases:
 - `C` is `Outline` and the node is a `FocusIndicator` or a
   `FocusWithinIndicator`.
 
-Once slice 4 lands, the kit writes a colour component nowhere else.
-Until then, the fade keeps tracking colour components that have no
-paint, as it does today.
+The kit writes a colour component nowhere else. A colour component a
+node has without its paint, where the kit doesn't own it, is the
+game's, and no fade dims it: a debug build warns once of each node under
+a fade with one in a colour that shows, naming the paints to give it
+(slice 4d).
 
 ### The token contract
 
@@ -555,7 +569,7 @@ Look at both again when Bevy is upgraded.
 
 **What each system goes over in a frame:**
 
-- every node under a fade (as the fade does today, `anim/mod.rs:379-420`);
+- every node under a fade (`anim::Faded`);
 - nodes whose `Paint<C>` or `C` changed;
 - nodes that came out from under a fade;
 - the indicators, when the ring or `FocusRing` changed.
@@ -576,20 +590,29 @@ restyled after layout shows its colour in that frame on every ring, and
 its width and offset from the next, when layout first sees them. A
 `FocusRing` written with the value it had marks no outline.
 
-`derive_colours` runs before the fade's own system in `FinalPaint`
-(`anim::fade`). A node no fade covers any more is still marked `Faded`
-then, since the fade lets go of it only as it runs. So the derivation
-goes over it with the other faded nodes, finds no fade around it, and
-draws it in its paint, in the frame the fade is taken away or the node
-moved out. It needs no list of the nodes that came out.
+Each faded node's share of the fades around it is worked out once a
+frame, before the derivation, by `anim::share_fades`: it clears every
+`Faded`'s share, then walks down from each fade through what is under
+it (popups too), multiplying the fade's share into each node's, past
+change detection. Every `derive_colours::<C>` reads the share from the
+node's `Faded` (`Faded::left`), one lookup, where each looked it up
+apart by walking up the tree before slice 4d. A node no fade covers
+any more is still marked `Faded` then, with no share, since the fade
+lets go of it only after the derivation (`anim::let_go_of_the_unfaded`).
+So the derivation goes over it with the other faded nodes, finds no
+share, and draws it in full, in the frame the fade is taken away or the
+node moved out. It needs no list of the nodes that came out. A settled
+fade writes no `Faded`'s change tick, and the derivation writes a
+colour only where it changes.
 
 **Moved out of the derivation:**
 
 - `update_focus_rings` stays in `FocusRings`. It now puts a marker on and
   off instead of a holder.
 - The fade keeps ticking (`tick_fades`, `Behaviour`), along with what it
-  holds for inertness (`hold_back::<Pickable>` in `FinalPaint`), and lets
-  go of `Faded` where no fade is left.
+  holds for inertness (`hold_back::<Pickable>` in `FinalPaint`), works
+  out each node's share before the derivation (`share_fades`), and lets
+  go of `Faded` where no fade is left, after it.
 - The skins and the painter stay in `Looks` and write `Paint<C>`
   instead of `C`.
 
@@ -739,9 +762,9 @@ The narrowed #64 is benchmarked again before it merges. This ADR doesn't
 claim it costs less: the per-part stand-ins for keys, locks, taps,
 picking and the cursor stay.
 
-The colour defects #64 fixes are on main today. If #64 lands narrowed,
-they stay on main until slice 4 removes `ColourTracks`. If this decision
-is rejected, #64 merges as it is.
+The colour defects #64 fixed stayed on main, #64 narrowed, until slice
+4d removed `ColourTracks`, and with it the colours' record a clone
+could get wrong.
 
 ### Settled questions
 
@@ -754,7 +777,11 @@ accepted:
    fade starts records what the node had, which is the hold, and brings
    back #61's copy defect. Keeping `ColourTracks` for those nodes keeps
    the whole mechanism. Debug builds warn once per such node, naming
-   `Paint<C>`. Only subtree opacity in Bevy (#45, item 1) would fade
+   `Paint<C>`. Slice 4d settled what "once" and "such" mean: once per
+   stay under a fade, and again once it has come out and gone under one
+   again; for a colour component the kit doesn't own there (no paint, no
+   cover, not an indicator's outline) in a colour that shows, so not the
+   clear background and border Bevy's `Node` brings. Only subtree opacity in Bevy (#45, item 1) would fade
    such nodes without the kit recording their colours.
 2. **Detecting a game's write to a used component falls back to debug
    builds only**, if slice 1's benchmarks show an idle cost. Release
@@ -765,7 +792,7 @@ accepted:
    passes this decision's test for leaving the hold. It stays held now
    only to keep the first slices narrow.
 4. **#64 is narrowed first.** The colour defects with filtered clones
-   that it fixes stay on main until slice 4 removes them by design.
+   that it fixes stayed on main until slice 4d removed them by design.
 5. **One generic `Paint<C>`, no role tokens and no surface context.**
    Static themed nodes still don't follow a palette change, as today.
 6. **A clone that denies `Paint<C>` but copies `C` copies the drawn
@@ -807,9 +834,9 @@ accepted:
 
 Each slice works end to end, is test-first, and passes `just ci`. The
 benchmarks below are run before and after on one machine. Until slice
-4, the fade keeps tracking any colour component that a node has without
-its `Paint<C>`. So no slice before the last changes what a game that
-writes raw colours sees.
+4d, the fade kept tracking any colour component that a node had without
+its `Paint<C>`, so no slice before it changed what a game that writes
+raw colours sees.
 
 1. **`Paint<BackgroundColor>`, the fade and the neon skin's fill.**
    - What it delivers: `Paint<C>`; `derive_colours` in `FinalPaint` for
@@ -1616,11 +1643,100 @@ writes raw colours sees.
        either; working each faded node's share out once a frame, for
        every derivation to read, is the measured fix, left to be decided
        with 4d, which takes the fade's own loop away.
+   - **What landed in 4d.**
+     - What goes: `anim/colours.rs` whole (656 lines: `ColourTracks` and
+       its record, the `Painting` resource, `Track`, `Shape`, `Brush`,
+       `Stroke`, the `Canvas` trait, the `Painted` query and its
+       owners); in `anim/mod.rs`, `fade` and `paint`, the `Fades`
+       parameter and its `left`, the `Dimmed` alias and
+       `Record<ColourTracks>` in `Faded`'s holds; in `hold.rs`, the
+       four-thing `Holds` impl, which only `Faded` used. Non-test code:
+       `anim/mod.rs` 449 lines to 415, `used.rs` 1199 to 1330 (the
+       warning and `UsedValue::shows`), so about 560 fewer in all; with
+       the tests, the PR adds about 750 lines and removes about 2170.
+     - What a game sees: a node under a fade coloured only with raw
+       components is not faded, and is drawn as the game wrote it. A
+       debug build warns once of each such node per stay under a fade
+       (`used::warn_of_raw_colours`), as it comes under the fade or as a
+       raw colour is written there, naming every paint to give it
+       (`give it Paint<BackgroundColor>, Paint<TextColor> instead`). A
+       node is warned of for a component `C` when it is under a fade, has
+       `C` and no `Paint<C>`, the kit doesn't own `C` there (no cover,
+       such as a widget's ink, and no mark, such as an indicator's
+       outline), and the colour shows (some alpha above 0,
+       `UsedValue::shows`): the clear background and border Bevy's `Node`
+       brings, which a fade would leave as they are, are not. The
+       warning is debug-only, as the write warnings are, and costs a
+       release build nothing: its systems are not added.
+     - The share, as 4c's run asked: `anim::share_fades`, before
+       `used::Derive`, clears every `Faded`'s share and walks down from
+       each fade, multiplying, past change detection; each derivation
+       reads it from the node's `Faded`. Nested fades, a node moved from
+       one fade to another, spawned late under one, moved out, or whose
+       fade is taken away, are pinned for every paintable component
+       (`used::tests::every_derivation_takes_the_share_of_each_fade_a_node_is_under`),
+       and a settled fade still marks nothing
+       (`a_paint_under_a_settled_fade_is_not_marked_again`).
+       `let_go_of_the_unfaded` lets go after the derivation, so a node
+       that came out is drawn in full in that frame.
+     - Red tests, run on the base: a raw-coloured node under a fade is
+       not faded and is warned of once
+       (`used::tests::a_raw_coloured_node_under_a_fade_is_not_faded_and_is_warned_of_once`,
+       for every paintable component: the base dimmed it, to 0.56 of
+       0.9, and warned of nothing), and is warned of again for each stay
+       (`a_raw_colour_is_warned_of_once_for_each_stay_under_a_fade`).
+       The share test passed on the base, which looked the share up per
+       node and component: it pins the refactor, and fails against a
+       share of the innermost fade only and against a share not cleared
+       for a node that left its fade. `screens`' `paints` now fades
+       every screen of both kits, every root at once, and hears no raw
+       colour warned of.
+     - Tests gone: 29 of `anim/mod.rs`'s 56. Fourteen of the 15 listed
+       (the 15th, `an_outline_written_just_before_the_fade_is_held_back_and_kept`,
+       went with slice 2); the 13 raw "*fades and comes back*" tests and
+       their helpers; `a_clear_texts_background_fades_as_bevy_draws_it`
+       and `an_image_redrawn_under_a_fade_keeps_its_tint_as_the_fade_has_it`,
+       which pinned the fade's raw paths. In `used.rs`,
+       `the_fade_draws_a_painted_texts_background_again_without_a_warning`
+       went: the fade draws nothing, and a painted text background drawn
+       again by its layout is pinned
+       (`a_painted_text_background_is_drawn_again_by_its_layout`). Tests
+       whose raw control faded now check it is left as it is, and warned
+       of (in `used.rs` and `paint.rs`); a paint taken away under a fade
+       leaves its colour in full.
+     - Counts: no count changed. `screens`' `a_screen_fades_without_layout`
+       fades a painted image now, as a raw one would no longer be dimmed;
+       its counts are as they were. The snapshots are unchanged.
+     - Benchmarks are not in this PR's checks; the validation run takes
+       them once.
+     - What this ADR had wrong or left out. "The 14 *fades and comes
+       back* tests, each rewritten through `Paint<C>`": the generic
+       tests in `used.rs` already run every paintable component under a
+       fade through its paint (`a_painted_node_fades_from_its_paint_and_comes_back`),
+       so the raw ones were deleted, not rewritten, and they were 13.
+       Of the 15 tests listed, one had already gone in slice 2. Two more
+       raw-path tests in `anim/mod.rs` and one in `used.rs` went that it
+       didn't list. It left out the tests that gauged a fade by a raw
+       white node's alpha, which were most of the fade's tests and some
+       of `focus`, `popup`, `paint` and the kits' and `screens`' tests:
+       each is painted now. It said a raw node is warned of "once"; what
+       a raw node is, and when once is, it left open (settled question
+       1, now settled). And "one more loop asks one more `Owner` per
+       node" (under "Benchmarks") is the loop 4d takes away.
 5. **The records.**
    - What it delivers: `hold-back-what-others-write` is marked
      superseded in its colour and outline parts, and the phases ADR's
      `BeforeLayout` and `FinalPaint` rows are rewritten. It is docs only,
      and could go with slice 4.
+   - **What landed**, with 4d: `hold-back-what-others-write` says in its
+     status that its colour and outline parts are superseded, and its
+     body no longer describes them (the colours' record kind, the
+     stand-ins it had none of, `Faded`'s colours, the copy limits and
+     costs). It stays proposed: the rest of it is not superseded, so
+     it gets no `superseded_by`. The phases ADR's status, its
+     `BeforeLayout` and `FinalPaint` rows say what the kit derives
+     there, and the book's pages on colours, the schedule and the fade,
+     the glossary and the decisions index say what landed.
 
 ### Benchmarks
 
@@ -1802,8 +1918,8 @@ its `Inked` is inserted.
 - **Games have a contract to follow.** They colour through `Skin` and
   `Paint<C>`, not through Bevy's colour components, on every node a fade
   or a ring may reach. Bevy's own examples and third-party UI crates
-  write raw components. Such nodes under a kit fade don't fade (slice 4
-  onwards), and writing raw components on kit-painted nodes is undone and
+  write raw components. Such nodes under a kit fade don't fade (since
+  slice 4d), and writing raw components on kit-painted nodes is undone and
   warned about. This is the biggest cost, and it is the user-visible
   change.
 - **Text colour across spans.** Each span has its own `TextColor` in
