@@ -878,9 +878,9 @@ mod tests {
         ///
         /// Wrong answer: a listener that hears a process running tests
         /// side by side, every thread's. Ruled out by: the other test's
-        /// warnings, which the app waits for, a second at most, to be
-        /// logged twice while it listens (were the two tests in one
-        /// process, they would be, and heard). The app's own warning
+        /// warnings, which an app in its process waits for, a second at
+        /// most, to be logged twice while it listens, and would hear.
+        /// Alone, there is nothing to wait for. The app's own warning
         /// beside them is heard, so the listener isn't deaf.
         #[test]
         fn another_tests_warnings_are_not_heard() {
@@ -901,13 +901,17 @@ mod tests {
                     }
                 })
             });
+            let other_here = other.is_some();
             alone(|alone| {
                 let mut app = headless_app();
                 let warnings = Warnings::listen(alone);
                 app.add_systems(Update, move || {
                     warn!("the app's own");
                     let (before, start) = (logged.load(SeqCst), Instant::now());
-                    while logged.load(SeqCst) < before + 2 && start.elapsed().as_secs() < 1 {
+                    while other_here
+                        && logged.load(SeqCst) < before + 2
+                        && start.elapsed().as_secs() < 1
+                    {
                         std::thread::yield_now();
                     }
                 });
