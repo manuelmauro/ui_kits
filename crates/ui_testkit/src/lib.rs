@@ -456,10 +456,16 @@ pub fn touch(app: &mut App, phase: TouchPhase, at: Vec2) {
 /// process runs alone.
 const ALONE: &str = "UI_TESTKIT_ALONE";
 
+/// Printed, in a process [`alone`] starts, with the test's name, once the
+/// test has run to its end there.
+const RAN: &str = "ui_testkit::alone ran";
+
 /// Runs `test` in a process of its own: the test binary, started again to
 /// run this test alone, runs `test` in it, with the [`Alone`] that proves
-/// it. The test fails here if it fails there, with what it printed there.
-/// Whatever it does before it calls this runs in both.
+/// it. What it prints there is printed here, so the test harness shows
+/// it as it would the test's own. The test fails here if it fails there,
+/// with what it printed there. Whatever it does before it calls this runs
+/// in both.
 ///
 /// What such a process does is the test's own. One running tests side by
 /// side is no test's: with Bevy's `multi_threaded`, every app's systems
@@ -473,27 +479,41 @@ const ALONE: &str = "UI_TESTKIT_ALONE";
 ///
 /// # Panics
 ///
-/// If the test fails in its process, or isn't run there: it is found by
-/// the name of the thread calling this, which the test harness gives it.
+/// If `test` fails in its process, or isn't run to its end there: the
+/// test is found by the name of the thread calling this, which the test
+/// harness gives it.
 pub fn alone(test: impl FnOnce(Alone)) {
     let thread = std::thread::current();
     let name = thread
         .name()
         .expect("the test is found by its thread's name, the test harness's");
+    let ran = format!("{RAN} {name}\n");
     if std::env::var_os(ALONE).is_some_and(|alone| alone == name) {
         test(Alone(()));
+        print!("{ran}");
         return;
     }
     let run = Command::new(std::env::current_exe().expect("the test binary"))
-        .args([name, "--exact", "--include-ignored", "--test-threads=1"])
+        .args([
+            name,
+            "--exact",
+            "--include-ignored",
+            "--test-threads=1",
+            "--nocapture",
+        ])
         .env(ALONE, name)
         .output()
         .expect("the test binary runs");
-    let printed = String::from_utf8_lossy(&run.stdout) + String::from_utf8_lossy(&run.stderr);
-    assert!(
-        run.status.success() && printed.contains("test result: ok. 1 passed;"),
-        "{name}, run alone:\n{printed}"
+    let (out, err) = (
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr),
     );
+    assert!(
+        run.status.success() && out.contains(&ran),
+        "{name}, run alone:\n{out}{err}"
+    );
+    print!("{out}");
+    eprint!("{err}");
 }
 
 /// What a test is given in the process it runs [`alone`] in, and only
@@ -782,6 +802,57 @@ mod tests {
             message.starts_with("tests::a_failure_alone_fails_the_test, run alone:")
                 && message.contains("failed in its process"),
             "{message}"
+        );
+    }
+
+    /// A test passes alone only if its closure ran to its end in its
+    /// process.
+    ///
+    /// Wrong answers: going by the process's exit, which a process that
+    /// runs no test passes (ruled out by a thread named after no test);
+    /// and by the harness's count of tests passed there, which a test
+    /// that doesn't reach `alone` in its process passes (ruled out by
+    /// this one, which returns before it there).
+    #[test]
+    fn alone_passes_only_a_closure_run_to_its_end() {
+        if std::env::var_os(ALONE).is_some() {
+            return;
+        }
+        let never_run = std::panic::catch_unwind(|| alone(|_| {}));
+        assert!(never_run.is_err(), "the closure never ran in its process");
+        let no_test = std::thread::Builder::new()
+            .name("no such test".into())
+            .spawn(|| std::panic::catch_unwind(|| alone(|_| {})).is_err())
+            .unwrap()
+            .join()
+            .unwrap();
+        assert!(no_test, "its process ran no test");
+    }
+
+    /// Prints in its process, for
+    /// [`what_a_test_prints_alone_is_printed_here`].
+    #[test]
+    fn a_test_that_prints_alone() {
+        alone(|_| println!("printed in its process"));
+    }
+
+    /// What a test prints alone is printed here as well, as if it ran
+    /// here: shown with `--nocapture` though the test passes.
+    ///
+    /// Wrong answer: what the process printed kept for a failure alone.
+    /// Ruled out by: the binary run with `--nocapture` on a passing test
+    /// that prints alone.
+    #[test]
+    fn what_a_test_prints_alone_is_printed_here() {
+        let run = Command::new(std::env::current_exe().expect("the test binary"))
+            .args(["tests::a_test_that_prints_alone", "--exact", "--nocapture"])
+            .env_remove(ALONE)
+            .output()
+            .expect("the test binary runs");
+        let printed = String::from_utf8_lossy(&run.stdout);
+        assert!(
+            run.status.success() && printed.contains("printed in its process"),
+            "{printed}"
         );
     }
 
