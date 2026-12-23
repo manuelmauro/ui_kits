@@ -477,7 +477,13 @@ written.
   and what is under it, down to nested widgets and `OwnTextColor`, is
   settled in the new widget's ink as it comes, none until its look is
   first drawn, as text moved into it would be; its look draws it from
-  then on. A widget that stops being one, its `ContentInk` taken away,
+  then on. A part made a widget before `UiPhase::Looks` is drawn by its
+  look in that frame; one made after shows, for that frame, in its own
+  paint, or the ink left as its own, and what is under it the same,
+  until its look is first drawn in the next. That frame is the accepted
+  cost of taking the ink back as the widget comes, whatever the phase,
+  so that no widget ever carries the cover of the widget around it. A
+  widget that stops being one, its `ContentInk` taken away,
   is settled with what it inked by `paint_newcomers`, in the ink of the
   widget around it or none, a root's too. The painter's commands land
   as the part is then: a cover is inserted, or one taken back left, only
