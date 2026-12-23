@@ -117,6 +117,8 @@ impl Plugin for HeadlessUiPlugin {
                 hold::hold_back::<bevy::picking::cursor::EntityCursor>.in_set(UiPhase::Ready),
             )
             .add_observer(interaction::lock_put_on)
+            .add_observer(paint::no_longer::<Text, TextColor>)
+            .add_observer(paint::no_longer::<TextSpan, TextColor>)
             .add_observer(paint::no_longer::<paint::InkIcon, paint::ImageTint>)
             .add_observer(paint::no_longer::<paint::InkMark, BorderColor>)
             .add_observer(interaction::lock_taken_off)

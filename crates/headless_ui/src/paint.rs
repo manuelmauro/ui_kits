@@ -9,9 +9,10 @@
 //!
 //! A text in a widget is drawn in the widget's ink, which the kit gives it
 //! as [`Inked`] and takes back as it leaves: the ink covers the text's
-//! [`Paint<TextColor>`](Paint), if it has one, and leaves it as it is. A
-//! game gives text of its own inside a widget [`OwnTextColor`] and a
-//! paint of its own.
+//! [`Paint<TextColor>`](Paint), if it has one, and leaves it as it is,
+//! and takes back as a node stops being a text or a span too. A game
+//! gives text of its own inside a widget [`OwnTextColor`] and a paint of
+//! its own.
 //!
 //! So are icons and marks: an icon is tinted in the widget's text ink,
 //! given as an [`Inked<ImageTint>`](Inked), and a mark's border drawn in
@@ -89,10 +90,11 @@ pub struct OwnTextColor;
 /// The kit gives it, by [`ContentPainter`], to each text, span, icon and
 /// mark under a widget, down to nested widgets and [`OwnTextColor`], and
 /// takes it back as the part leaves (moved out, or put under
-/// `OwnTextColor`), or stops being an icon or a mark. Taken back, it leaves
-/// a part with a paint drawn from its paint, and one without the ink,
-/// undimmed, as a raw colour of its own, which the game writes from then
-/// on. It is the kit's: a game reads it, and doesn't write it. A copy of a
+/// `OwnTextColor`), or stops being a text or a span, an icon or a mark
+/// (losing its `Text` or `TextSpan`, its `InkIcon` or its `InkMark`).
+/// Taken back, it leaves a part with a paint drawn from its paint, and
+/// one without the ink, undimmed, as a raw colour of its own, which the
+/// game writes from then on. It is the kit's: a game reads it, and doesn't write it. A copy of a
 /// part doesn't copy it: the copy is inked where it lands.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Reflect)]
 #[component(clone_behavior = Ignore)]
@@ -233,8 +235,9 @@ fn give<C: Paintable, F: QueryFilter>(
 }
 
 /// Takes the ink back off a part that is no longer what the widget inks
-/// its `C` as, `M` (an [`InkIcon`] or an [`InkMark`]): the painter no
-/// longer reaches it.
+/// its `C` as, `M` (a [`Text`] or a [`TextSpan`], an [`InkIcon`] or an
+/// [`InkMark`]): the painter no longer reaches it. A node that is both a
+/// text and a span, which Bevy warns of, isn't provided for.
 pub(crate) fn no_longer<M: Component, C: Paintable>(remove: On<Remove<M>>, mut commands: Commands) {
     commands.entity(remove.entity).try_remove::<Inked<C>>();
 }
@@ -1024,6 +1027,77 @@ mod tests {
         app.world_mut().get_mut::<TextColor>(plain).unwrap().0 = RED;
         assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
         assert_eq!(glyphs(&app, plain), RED, "the game's");
+    }
+
+    /// A text or a span that stops being one, its `Text` or `TextSpan`
+    /// taken away, takes the ink back off in that frame, as an icon or a
+    /// mark that stops being one does: one with a paint is drawn from its
+    /// paint, and a raw one is left the ink, undimmed, as its own
+    /// `TextColor` (which Bevy leaves on it), a node that merely carries a
+    /// `TextColor`, the game's to write from then on. Nothing warns.
+    ///
+    /// Wrong answers: the cover left on a node the painter no longer
+    /// reaches, so it keeps the ink for good and a write to its colour is
+    /// undone and warned of (ruled out by no `Inked` on any of the four,
+    /// the painted ones in their paints, and the game's violet kept);
+    /// the node left reached by the painter, following the look (ruled
+    /// out by the raw ones still gold under the blue look, beside a text
+    /// that stayed one, inked blue); and the ink taken back by putting
+    /// back a colour the node had before it was inked (ruled out by the
+    /// raw text, white before, left gold).
+    #[test]
+    fn a_text_or_span_that_stops_being_one_takes_the_ink_back_off() {
+        let (mut app, warnings) = look_app();
+        let s = scene(&mut app);
+        let world = app.world_mut();
+        let label = world.spawn((Text::new("label"), ChildOf(s.widget))).id();
+        let raw_span = world
+            .spawn((TextSpan::new("raw"), TextColor(BLUE), ChildOf(label)))
+            .id();
+        let painted_span = world
+            .spawn((
+                TextSpan::new("painted"),
+                Paint(TextColor(GREEN)),
+                ChildOf(label),
+            ))
+            .id();
+        app.insert_resource(Look(ink(GOLD)));
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        for text in [s.raw, s.painted, raw_span, painted_span, s.boxed_raw] {
+            assert_eq!(glyphs(&app, text), GOLD, "inked");
+        }
+
+        let world = app.world_mut();
+        for text in [s.raw, s.painted] {
+            world.entity_mut(text).remove::<Text>();
+        }
+        for span in [raw_span, painted_span] {
+            world.entity_mut(span).remove::<TextSpan>();
+        }
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        for part in [s.raw, s.painted, raw_span, painted_span] {
+            assert!(
+                app.world().get::<Inked<TextColor>>(part).is_none(),
+                "no ink on {part}"
+            );
+        }
+        assert_eq!(paint_of(&app, s.raw), None, "no paint");
+        assert_eq!(glyphs(&app, s.raw), GOLD, "the ink, its own");
+        assert_eq!(glyphs(&app, raw_span), GOLD, "the ink, its own");
+        assert_eq!(glyphs(&app, s.painted), RED, "its own paint");
+        assert_eq!(glyphs(&app, painted_span), GREEN, "its own paint");
+
+        app.insert_resource(Look(ink(BLUE)));
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        assert_eq!(glyphs(&app, s.boxed_raw), BLUE, "a text still, inked");
+        for part in [s.raw, raw_span] {
+            assert_eq!(glyphs(&app, part), GOLD, "not reached");
+        }
+        assert_eq!(glyphs(&app, s.painted), RED, "not reached");
+
+        app.world_mut().get_mut::<TextColor>(s.raw).unwrap().0 = VIOLET;
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        assert_eq!(glyphs(&app, s.raw), VIOLET, "the game's to write");
     }
 
     /// A box given `OwnTextColor` as it moves, with what it moved into,
