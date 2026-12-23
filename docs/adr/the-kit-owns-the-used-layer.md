@@ -372,8 +372,8 @@ debug build says so.
   `ImageNodeSize` too, the mark `ImageRedraw` leaves, so a tint written
   through `ImageRedraw`, which moves no tick of the image's, is undone
   in its frame.
-- **A write to a skin's `Paint<C>`** (the third case above) is not
-  detected. The skin writes over it the next time the look eases. This
+- **A write to a skin's `Paint<C>`** (the third bullet of "What a game
+  must not write") is not detected. The skin writes over it the next time the look eases. This
   is documented on each kit's `Skin`.
 
 Why the kit wins, and not something else:
