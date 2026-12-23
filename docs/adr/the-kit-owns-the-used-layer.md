@@ -348,8 +348,9 @@ debug build says so.
   not as the paint or the cover brought it (their requirement, or a
   spawn with them). So `derive_outlines`' writes in `BeforeLayout` are
   the kit's to `derive_colours`, and its writes in `FinalPaint` are the
-  kit's to `derive_outlines`. A raw colour the node had before its paint
-  or cover came is the paint's to draw over, and nothing is said of it.
+  kit's to `derive_outlines`. A raw colour the node had before the kit
+  came to draw it (its paint, its cover or its marks) is the paint's to
+  draw over, and nothing is said of it.
   A write made just before the ring came, to an indicator the kit
   already drew, is still a write. `derive_outlines` marks an outline
   only as it lays it out anew, warning then of a write it lays over; a
@@ -369,10 +370,10 @@ debug build says so.
   `derive_colours` last drew on each node instead, and a tint found
   other than that was written by someone else (`used::Found::Tint`); one
   the kit has drawn nothing on yet, as a paint or an image comes, is the
-  kit's to draw over. The tint drawn is forgotten as the image goes,
-  before any draw of the frame is judged, so an image put in place of a
-  painted one, in that frame or a later one, is drawn over without a
-  warning. The derivation goes over a painted image for a change to its
+  kit's to draw over. The tint drawn is forgotten with the rest as its
+  paint or its cover goes, and as the image goes, before any draw of the
+  frame is judged, so an image put in place of a painted one, in that
+  frame or a later one, is drawn over without a warning. The derivation goes over a painted image for a change to its
   `ImageNodeSize` too, the mark `ImageRedraw` leaves, so a tint written
   through `ImageRedraw`, which moves no tick of the image's, is undone
   in its frame.
