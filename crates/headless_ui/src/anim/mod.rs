@@ -1080,6 +1080,53 @@ mod tests {
         }
     }
 
+    /// What a game spawns under two fading nodes in `Last` after the
+    /// fades' shares are worked out, but before the colours are drawn, is
+    /// drawn as faint as the inner node in that very frame: it is marked
+    /// with the product of both fades' shares.
+    ///
+    /// Wrong answers: a newcomer marked with no share, drawn in full in
+    /// that frame (ruled out by its alpha, the inner node's); one marked
+    /// with the nearest fade's share alone, or the shares summed (ruled
+    /// out by the same, both fades under way, of unlike lengths).
+    #[test]
+    fn what_is_spawned_between_the_shares_and_the_draw_fades_in_that_frame() {
+        let mut app = app();
+        let outer = fading_white_node(&mut app);
+        let inner = app
+            .world_mut()
+            .spawn((
+                Node::default(),
+                Paint(BackgroundColor(Color::WHITE)),
+                ChildOf(outer),
+                FadeOut::new(2.0, AfterFade::Stay),
+            ))
+            .id();
+        app.update();
+        app.update();
+        let (both, alone) = (alpha(&app, inner), alpha(&app, outer));
+        assert!(0.0 < both && both < alone && alone < 1.0, "{both} {alone}");
+        let mut once = true;
+        app.add_systems(
+            Last,
+            (move |mut commands: Commands| {
+                if std::mem::take(&mut once) {
+                    commands.spawn((
+                        Node::default(),
+                        Paint(BackgroundColor(Color::WHITE)),
+                        ChildOf(inner),
+                        Late,
+                    ));
+                }
+            })
+            .after(share_fades)
+            .before(crate::used::Derive),
+        );
+        app.update();
+        let late = single::<Late>(&mut app);
+        faded_with(&app, late, inner, "in its frame");
+    }
+
     /// A paint written under a fade late in a frame, as a kit's look or a
     /// glow may write one after `Update`, is drawn as faint as the fade
     /// makes it, in that frame.
