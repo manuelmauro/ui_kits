@@ -92,15 +92,13 @@ ADR](https://github.com/manuelmauro/ui_kits/blob/main/docs/adr/popups-are-roots-
 
 ### Fades and inert subtrees
 
-`FadeOut`: what it fades (every colour Bevy's UI draws, on the node and
-everything under it, popups included), what it makes inert from its
-first frame (off the pointer, out of the tab order and directional
-navigation, focus let go, hidden from screen readers, as HTML's
-`inert`), how fades inside fades multiply, what removing one puts back,
-and `AfterFade::Stay` against `AfterFade::Despawn`. It will mark which
-parts change when the [used-layer
-slices](https://github.com/manuelmauro/ui_kits/blob/main/docs/adr/the-kit-owns-the-used-layer.md)
-land, when a node coloured only with raw components stops fading.
+`FadeOut`: what it fades (every colour the kit draws from a `Paint<C>`,
+on the node and everything under it, popups included, and not a raw
+colour without its paint, which a debug build warns of), what it makes
+inert from its first frame (off the pointer, out of the tab order and
+directional navigation, focus let go, hidden from screen readers, as
+HTML's `inert`), how fades inside fades multiply, what removing one
+puts back, and `AfterFade::Stay` against `AfterFade::Despawn`.
 
 ### Screen readers
 
@@ -184,9 +182,8 @@ open dropdowns first from a platform Back handler with
 
 Moving between screens with `FadeOut`: fading the old screen while the
 new one spawns, keeping the old one inert as it goes, and what happens
-to focus. It will be revised as the used-layer slices land, since from
-then on a node under a fade fades only if it is coloured through the
-kit.
+to focus, and that a node of the game's fades with the screen only if it
+is coloured through a `Paint<C>`.
 
 ### Window classes and narrow windows
 
