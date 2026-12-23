@@ -415,7 +415,6 @@ pub(crate) fn paint_newcomers(
         RemovedComponents<OwnTextColor>,
         RemovedComponents<ContentInk>,
     ),
-    nodes: Query<()>,
     parents: Query<&ChildOf>,
     widgets: Query<&ContentInk>,
     kept: Query<(), With<OwnTextColor>>,
@@ -458,11 +457,10 @@ pub(crate) fn paint_newcomers(
             settle(entity, &mut painter);
         }
     }
-    // What a widget, a root too, inked is settled as it stops being one.
+    // What a widget, a root too, inked is settled as it stops being one;
+    // one despawned has nothing left to settle, and settles nothing.
     for entity in unmade.read() {
-        if nodes.contains(entity) {
-            settle(entity, &mut painter);
-        }
+        settle(entity, &mut painter);
     }
 }
 
