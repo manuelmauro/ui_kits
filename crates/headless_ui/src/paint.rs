@@ -143,10 +143,6 @@ pub struct InkMark;
 
 type PaintStop = Or<(With<ContentInk>, With<OwnTextColor>)>;
 
-/// What takes a widget's ink: text and spans, and no other node with a
-/// `TextColor`.
-type TextOrSpan = Or<(With<Text>, With<TextSpan>)>;
-
 /// Paints the content of widgets: gives each text and span, each
 /// [`InkIcon`] and each [`InkMark`] its [`Inked`] cover, written only if
 /// it changes, and given to one that has
@@ -161,9 +157,9 @@ type TextOrSpan = Or<(With<Text>, With<TextSpan>)>;
 #[derive(SystemParam)]
 pub struct ContentPainter<'w, 's> {
     children: Query<'w, 's, &'static Children>,
-    texts: Parts<'w, 's, TextColor, TextOrSpan>,
-    icons: Parts<'w, 's, ImageTint, With<InkIcon>>,
-    marks: Parts<'w, 's, BorderColor, With<InkMark>>,
+    texts: Parts<'w, 's, TextColor>,
+    icons: Parts<'w, 's, ImageTint>,
+    marks: Parts<'w, 's, BorderColor>,
     /// Where painting stops: nested widgets paint their own content.
     stops: Query<'w, 's, (), PaintStop>,
     stack: Local<'s, Vec<Entity>>,
@@ -233,14 +229,15 @@ impl ContentPainter<'_, '_> {
     }
 }
 
-/// The parts of a widget whose `C` its ink covers, as `F` says which, and
-/// their ink.
-type Parts<'w, 's, C, F> = Query<'w, 's, Option<&'static mut Inked<C>>, F>;
+/// The parts of a widget whose `C` its ink covers, and their ink.
+type Parts<'w, 's, C> = Query<'w, 's, Option<&'static mut Inked<C>>, <C as Part>::Filter>;
 
-/// What a widget inks the `C` of: a part of it, as [`ContentPainter`]'s
-/// query of them says.
+/// What a widget inks the `C` of: a part of it.
 trait Part: Paintable {
-    /// Whether `node` is such a part.
+    /// Which nodes are such parts, as the painter queries them.
+    type Filter: QueryFilter + 'static;
+
+    /// Whether `node` is such a part, as [`Part::Filter`] says.
     fn is(node: &EntityWorldMut) -> bool;
 
     /// The colour of a widget's `ink` the part's `C` is drawn in.
@@ -248,6 +245,9 @@ trait Part: Paintable {
 }
 
 impl Part for TextColor {
+    /// Text and spans, and no other node with a `TextColor`.
+    type Filter = Or<(With<Text>, With<TextSpan>)>;
+
     fn is(node: &EntityWorldMut) -> bool {
         node.contains::<Text>() || node.contains::<TextSpan>()
     }
@@ -258,6 +258,8 @@ impl Part for TextColor {
 }
 
 impl Part for ImageTint {
+    type Filter = With<InkIcon>;
+
     fn is(node: &EntityWorldMut) -> bool {
         node.contains::<InkIcon>()
     }
@@ -268,6 +270,8 @@ impl Part for ImageTint {
 }
 
 impl Part for BorderColor {
+    type Filter = With<InkMark>;
+
     fn is(node: &EntityWorldMut) -> bool {
         node.contains::<InkMark>()
     }
@@ -325,7 +329,7 @@ fn cover<C: Part>(mut node: EntityWorldMut) {
 /// Takes the ink back off the part `commands` names, if it is one of
 /// `parts` and inked, by a command ([`cover`]) that lands as the part is
 /// then.
-fn take_back<C: Part, F: QueryFilter>(commands: &mut EntityCommands, parts: &Parts<C, F>) {
+fn take_back<C: Part>(commands: &mut EntityCommands, parts: &Parts<C>) {
     if let Ok(Some(_)) = parts.get(commands.id()) {
         commands.queue_silenced(cover::<C>);
     }
@@ -335,7 +339,7 @@ fn take_back<C: Part, F: QueryFilter>(commands: &mut EntityCommands, parts: &Par
 /// `ink`: written over the ink it has only if it differs, or, where it has
 /// none, by a command ([`cover`]) that lands as the part is then, in the
 /// ink its widget has by then.
-fn give<C: Part, F: QueryFilter>(commands: &mut EntityCommands, parts: &mut Parts<C, F>, ink: Ink) {
+fn give<C: Part>(commands: &mut EntityCommands, parts: &mut Parts<C>, ink: Ink) {
     match parts.get_mut(commands.id()) {
         Ok(Some(mut inked)) => {
             inked.set_if_neq(Inked::new(C::of(ink)));
