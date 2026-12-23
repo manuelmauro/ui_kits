@@ -141,7 +141,30 @@ pub struct InkIcon;
 #[reflect(Component, Clone, Default)]
 pub struct InkMark;
 
+/// Where the walk down from a widget stops, as [`ink_above`] stops the
+/// walk up from a part.
 type PaintStop = Or<(With<ContentInk>, With<OwnTextColor>)>;
+
+/// The ink a node takes from what is above it, `ancestors` nearest first:
+/// that of the nearest widget, which `widget` gives the [`ContentInk`] of,
+/// unless one `kept` (given [`OwnTextColor`]) comes first; none in no
+/// widget. The one rule the painter's settling and its commands both
+/// find a part's widget by, as [`PaintStop`] stops the walk down.
+fn ink_above(
+    ancestors: impl IntoIterator<Item = Entity>,
+    widget: impl Fn(Entity) -> Option<Option<Ink>>,
+    kept: impl Fn(Entity) -> bool,
+) -> Option<Ink> {
+    for above in ancestors {
+        if let Some(ink) = widget(above) {
+            return ink;
+        }
+        if kept(above) {
+            return None;
+        }
+    }
+    None
+}
 
 /// Paints the content of widgets: gives each text and span, each
 /// [`InkIcon`] and each [`InkMark`] its [`Inked`] cover, written only if
@@ -290,17 +313,14 @@ fn reached<C: Part>(node: &EntityWorldMut) -> Option<Color> {
         return None;
     }
     let world = node.world();
-    let mut parent = node.get::<ChildOf>().map(ChildOf::parent);
-    while let Some(above) = parent.and_then(|above| world.get_entity(above).ok()) {
-        if let Some(widget) = above.get::<ContentInk>() {
-            return widget.0.map(C::of);
-        }
-        if above.contains::<OwnTextColor>() {
-            return None;
-        }
-        parent = above.get::<ChildOf>().map(ChildOf::parent);
-    }
-    None
+    let parent = |entity| world.get::<ChildOf>(entity).map(ChildOf::parent);
+    let ancestors = std::iter::successors(parent(node.id()), |&above| parent(above));
+    ink_above(
+        ancestors,
+        |above| world.get::<ContentInk>(above).map(|widget| widget.0),
+        |above| world.get::<OwnTextColor>(above).is_some(),
+    )
+    .map(C::of)
 }
 
 /// Covers `node`'s `C` as the part is when the command lands, whatever the
@@ -406,19 +426,15 @@ pub(crate) fn paint_newcomers(
             // A widget's content is its own to paint.
             return;
         }
-        // The ink of the nearest widget above, unless a stop comes first.
-        let mut ink = None;
-        if !kept.contains(entity) {
-            for above in parents.iter_ancestors(entity) {
-                if let Ok(widget) = widgets.get(above) {
-                    ink = widget.0;
-                    break;
-                }
-                if kept.contains(above) {
-                    break;
-                }
-            }
-        }
+        let ink = if kept.contains(entity) {
+            None
+        } else {
+            ink_above(
+                parents.iter_ancestors(entity),
+                |above| widgets.get(above).ok().map(|widget| widget.0),
+                |above| kept.contains(above),
+            )
+        };
         painter.settle(entity, ink);
     };
     for entity in &newcomers {
