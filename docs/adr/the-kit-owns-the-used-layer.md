@@ -604,11 +604,12 @@ Bevy is upgraded.
   (`ui_layout_system`, `bevy_ui-0.20.1/src/layout/mod.rs`), into the
   `ComputedNode`.
 - The UI extraction draws a node again only for a change
-  (`extract_uinode_changes`, `bevy_ui_render-0.20.1/src/lib.rs:439-500`):
-  to each colour component on the node, or, for the two text
-  decorations, on a span too; to `ComputedNode`; to an image's
-  `ImageNode` or `ImageNodeSize`; to a text's `TextColor` or
-  `TextLayoutInfo`. So a derived colour is marked as changed when it
+  (`extract_uinode_changes`, `bevy_ui_render-0.20.1/src/lib.rs:439-503`):
+  to each colour component on the node but `TextBackgroundColor` and
+  `InlineImage`; on a span or an inline image, to its `TextColor`,
+  `TextBackgroundColor`, the two text decorations' colours or
+  `InlineImage`; to `ComputedNode`; to an image's `ImageNode` or
+  `ImageNodeSize`; to a text's `TextLayoutInfo`. So a derived colour is marked as changed when it
   changes, and only then.
 - A `TextBackgroundColor` is drawn again for a change to it only on a
   span. On a text, the derivation marks the text's `TextLayoutInfo` as
