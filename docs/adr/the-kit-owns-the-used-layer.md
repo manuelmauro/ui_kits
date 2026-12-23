@@ -310,11 +310,15 @@ debug build says so.
   run). It works out the used value again from the inputs. If the value
   found differs, it writes the derived one over it. So a write made
   before `FinalPaint` never reaches extraction. A write to an outline's
-  width or offset made before layout is undone in `BeforeLayout`. Taking
-  `C` away is a write too: the derivation gives it back, drawn, through
-  its commands, which land before extraction; `derive_outlines` gives an
-  outline back before layout. A tint's image taken away is not given
-  back.
+  width or offset made before layout is undone in `BeforeLayout`. One
+  made after layout stands on the outline until the next `BeforeLayout`
+  lays it out anew and warns of it: the colours' draw leaves it alone.
+  It is never drawn, as extraction draws the width and offset layout
+  put in the `ComputedNode`, which layout had already worked out from
+  the kit's. Taking `C` away is a write too: the derivation gives it
+  back, drawn, through its commands, which land before extraction;
+  `derive_outlines` gives an outline back before layout. A tint's image
+  taken away is not given back.
 - **After `FinalPaint`.** A write in `Last` after `FinalPaint` is drawn
   for one frame, then overwritten. For an outline, it is drawn in the
   written colour for that frame, at the width and offset the kit laid
