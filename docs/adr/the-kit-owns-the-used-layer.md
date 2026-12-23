@@ -848,10 +848,11 @@ Questions this decision raised, and how they are settled:
    write would stand on some frames and not others, by executor order,
    which is the ambiguity this decision exists to remove. This is a judgment against the question's letter,
    recorded here for the deciders.
-3. **The cursor may move out of the hold model in a later change.** It
-   passes this decision's test for leaving the hold. It stays held only
-   to keep this decision to colours and the outline; moving it is left
-   open.
+3. **The cursor moves out of the hold model in a later slice.** It
+   passes this decision's test for leaving the hold, and was held only
+   to keep the first slices narrow. No slice of this migration moved it,
+   so it is still held (`interaction::LooksDisabled`), and when it moves
+   is left open.
 4. **#64 was narrowed first, and merged narrowed.** Its fixes for held
    components stayed; its colour stand-ins (`Stand<ColourTracks, C>` for
    the 15 colour components, their 30 observers) and `Own<Outline>` did
