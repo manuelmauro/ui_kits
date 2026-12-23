@@ -2,7 +2,8 @@
 //! widget is drawn in is the kit's to derive (the ADR *The kit owns the
 //! used layer*, slice 4c), so a fade dims it from its paint, and a game
 //! colouring its own nodes through the kits' `themed` and `tinted` gets a
-//! paint too.
+//! paint too. A fade dims nothing else since slice 4d, so a screen under
+//! one has no raw colour to warn of.
 
 use bevy::{
     input::touch::TouchPhase,
@@ -11,6 +12,7 @@ use bevy::{
     ui::widget::InlineImage,
 };
 use headless_ui::{
+    anim::{AfterFade, FadeOut},
     focus::{FocusIndicator, FocusWithinIndicator},
     headless::Dropdown,
     overscroll::EdgeGlow,
@@ -213,7 +215,8 @@ fn listened(height: u32, kit: fn(u32) -> App, scene: impl Scene) -> (App, Warnin
 /// widget spawns, as it restyles (a checkbox checked, a bar and dots
 /// moved), as a dropdown opens and an edge glows, and on a game's node
 /// coloured through the kit's `tinted`: so the fade dims each from its
-/// paint, and a raw colour on a screen is the game's own.
+/// paint, and a raw colour on a screen is the game's own. Under a fade
+/// over every root, nothing is warned of as a raw colour no fade dims.
 ///
 /// Wrong answers: any one of the kits' writers left writing a raw colour
 /// (a skin's frame or glow, a pattern layer's ink, a checkbox's box, a
@@ -221,7 +224,8 @@ fn listened(height: u32, kit: fn(u32) -> App, scene: impl Scene) -> (App, Warnin
 /// node with no paint of it, listed by name and node; on one whose paint
 /// came with it (a skin's, or a `themed` node's), undone in its frame and
 /// so never seen, but warned of, in a debug build, and every warning is
-/// heard.
+/// heard; and a part the kit leaves raw, which no fade would dim (an
+/// image's tint, Bevy's white text), warned of as each screen fades.
 #[test]
 fn every_colour_a_kit_draws_on_a_screen_is_a_paint() {
     let neon_extras = bsn! {
@@ -272,10 +276,31 @@ fn check(name: &str, (mut app, warnings): (App, Warnings)) {
     }
     restyle(app);
     assert_eq!(drawn_raw(app), Vec::new(), "{name}, restyled");
-    let written: Vec<String> = warnings
-        .heard()
-        .into_iter()
+    fade_every_root(app);
+    let heard = warnings.heard();
+    let written: Vec<&String> = heard
+        .iter()
         .filter(|w| w.contains(" was written, but "))
         .collect();
-    assert_eq!(written, Vec::<String>::new(), "{name}");
+    assert_eq!(written, Vec::<&String>::new(), "{name}");
+    let raw: Vec<&String> = heard
+        .iter()
+        .filter(|w| w.contains("under a fade"))
+        .collect();
+    assert_eq!(raw, Vec::<&String>::new(), "{name}, faded");
+}
+
+/// Fades every UI root, popups included, part of the way.
+fn fade_every_root(app: &mut App) {
+    let world = app.world_mut();
+    let roots: Vec<Entity> = world
+        .query_filtered::<Entity, (With<Node>, Without<ChildOf>)>()
+        .iter(world)
+        .collect();
+    for root in roots {
+        world
+            .entity_mut(root)
+            .insert(FadeOut::new(1.0, AfterFade::Stay));
+    }
+    frames(app, 3);
 }
