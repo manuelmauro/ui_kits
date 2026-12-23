@@ -858,7 +858,7 @@ mod tests {
     use crate::{
         anim::{AfterFade, FadeOut},
         schedule::UiPhase,
-        used::tests::{BLUE, GREEN, RED, Warnings, faded, glyphs},
+        used::tests::{BLUE, GREEN, RED, Warnings, alone, faded, glyphs},
     };
 
     /// The ink the widgets of [`look`] paint with.
@@ -948,7 +948,7 @@ mod tests {
     fn look_app() -> (App, Warnings) {
         let mut app = ui_testkit::layout_app(400, 800, crate::HeadlessUiPlugin);
         app.add_systems(Update, look.in_set(UiPhase::Looks));
-        let warnings = Warnings::listen(&mut app);
+        let warnings = Warnings::listen();
         (app, warnings)
     }
 
@@ -975,50 +975,52 @@ mod tests {
     /// `OwnTextColor`).
     #[test]
     fn a_widgets_ink_covers_the_text_under_it_unless_it_keeps_its_own() {
-        let (mut app, warnings) = look_app();
-        let s = scene(&mut app);
-        app.world_mut().entity_mut(s.boxed).insert(OwnTextColor);
-        app.insert_resource(Look(ink(GOLD)));
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        for text in [s.raw, s.painted] {
-            assert_eq!(glyphs(&app, text), GOLD, "drawn in the ink");
-        }
-        assert_eq!(paint_of(&app, s.painted), Some(RED), "its paint kept");
-        assert_eq!(paint_of(&app, s.boxed_painted), Some(GREEN), "its own");
-        assert_eq!(glyphs(&app, s.boxed_painted), GREEN);
-        assert_eq!(paint_of(&app, s.boxed_raw), None, "no paint");
-        assert_eq!(glyphs(&app, s.boxed_raw), BLUE);
+        alone(|| {
+            let (mut app, warnings) = look_app();
+            let s = scene(&mut app);
+            app.world_mut().entity_mut(s.boxed).insert(OwnTextColor);
+            app.insert_resource(Look(ink(GOLD)));
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            for text in [s.raw, s.painted] {
+                assert_eq!(glyphs(&app, text), GOLD, "drawn in the ink");
+            }
+            assert_eq!(paint_of(&app, s.painted), Some(RED), "its paint kept");
+            assert_eq!(paint_of(&app, s.boxed_painted), Some(GREEN), "its own");
+            assert_eq!(glyphs(&app, s.boxed_painted), GREEN);
+            assert_eq!(paint_of(&app, s.boxed_raw), None, "no paint");
+            assert_eq!(glyphs(&app, s.boxed_raw), BLUE);
 
-        app.world_mut()
-            .entity_mut(s.painted)
-            .insert(Paint(TextColor(VIOLET)));
-        app.insert_resource(Look(ink(BLUE)));
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        for text in [s.raw, s.painted] {
-            assert_eq!(glyphs(&app, text), BLUE, "the new ink");
-        }
-        assert_eq!(paint_of(&app, s.painted), Some(VIOLET), "the game's");
+            app.world_mut()
+                .entity_mut(s.painted)
+                .insert(Paint(TextColor(VIOLET)));
+            app.insert_resource(Look(ink(BLUE)));
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            for text in [s.raw, s.painted] {
+                assert_eq!(glyphs(&app, text), BLUE, "the new ink");
+            }
+            assert_eq!(paint_of(&app, s.painted), Some(VIOLET), "the game's");
 
-        app.world_mut()
-            .entity_mut(s.root)
-            .insert(FadeOut::new(1.0, AfterFade::Stay));
-        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
-            std::time::Duration::from_millis(100),
-        ));
-        let mut heard = Vec::new();
-        for _ in 0..3 {
+            app.world_mut()
+                .entity_mut(s.root)
+                .insert(FadeOut::new(1.0, AfterFade::Stay));
+            app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_millis(100),
+            ));
+            let mut heard = Vec::new();
+            for _ in 0..3 {
+                heard.extend(warnings.in_a_frame(&mut app));
+            }
+            app.insert_resource(Look(ink(RED)));
             heard.extend(warnings.in_a_frame(&mut app));
-        }
-        app.insert_resource(Look(ink(RED)));
-        heard.extend(warnings.in_a_frame(&mut app));
-        assert_raw_warned(heard, &[s.boxed_raw]);
-        let left = glyphs_of_root(&app, s.root);
-        let faded = |c: Color| faded(c, left);
-        for text in [s.raw, s.painted] {
-            assert_eq!(glyphs(&app, text), faded(RED), "dimmed once");
-        }
-        assert_eq!(glyphs(&app, s.boxed_painted), faded(GREEN), "its own");
-        assert_eq!(glyphs(&app, s.boxed_raw), BLUE, "raw, not dimmed");
+            assert_raw_warned(heard, &[s.boxed_raw]);
+            let left = glyphs_of_root(&app, s.root);
+            let faded = |c: Color| faded(c, left);
+            for text in [s.raw, s.painted] {
+                assert_eq!(glyphs(&app, text), faded(RED), "dimmed once");
+            }
+            assert_eq!(glyphs(&app, s.boxed_painted), faded(GREEN), "its own");
+            assert_eq!(glyphs(&app, s.boxed_raw), BLUE, "raw, not dimmed");
+        });
     }
 
     /// That what was `heard` is a warning of each of `raw`, once, as a node
@@ -1062,37 +1064,39 @@ mod tests {
     /// the ink in full, under the fade and after).
     #[test]
     fn a_text_leaving_its_widget_takes_the_ink_back_off() {
-        let (mut app, warnings) = look_app();
-        let s = scene(&mut app);
-        let plain = app
-            .world_mut()
-            .spawn((Node::default(), ChildOf(s.root)))
-            .id();
-        app.insert_resource(Look(ink(GOLD)));
-        app.update();
-        app.world_mut()
-            .entity_mut(s.root)
-            .insert(FadeOut::new(1.0, AfterFade::Stay));
-        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
-            std::time::Duration::from_millis(100),
-        ));
-        ui_testkit::frames(&mut app, 3);
-        for text in [s.raw, s.painted] {
-            app.world_mut().entity_mut(text).insert(ChildOf(plain));
-        }
-        assert_raw_warned(warnings.in_a_frame(&mut app), &[s.raw]);
-        let left = glyphs_of_root(&app, s.root);
-        assert_eq!(paint_of(&app, s.raw), None, "no paint left");
-        assert_eq!(glyphs(&app, s.raw), GOLD, "the ink, in full");
-        assert_eq!(glyphs(&app, s.painted), faded(RED, left), "its own paint");
-        assert_eq!(paint_of(&app, s.painted), Some(RED));
-        app.world_mut().entity_mut(s.root).remove::<FadeOut>();
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        assert_eq!(glyphs(&app, s.raw), GOLD, "after");
-        assert_eq!(glyphs(&app, s.painted), RED);
-        app.world_mut().get_mut::<TextColor>(s.raw).unwrap().0 = VIOLET;
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        assert_eq!(glyphs(&app, s.raw), VIOLET, "the game's to write");
+        alone(|| {
+            let (mut app, warnings) = look_app();
+            let s = scene(&mut app);
+            let plain = app
+                .world_mut()
+                .spawn((Node::default(), ChildOf(s.root)))
+                .id();
+            app.insert_resource(Look(ink(GOLD)));
+            app.update();
+            app.world_mut()
+                .entity_mut(s.root)
+                .insert(FadeOut::new(1.0, AfterFade::Stay));
+            app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_millis(100),
+            ));
+            ui_testkit::frames(&mut app, 3);
+            for text in [s.raw, s.painted] {
+                app.world_mut().entity_mut(text).insert(ChildOf(plain));
+            }
+            assert_raw_warned(warnings.in_a_frame(&mut app), &[s.raw]);
+            let left = glyphs_of_root(&app, s.root);
+            assert_eq!(paint_of(&app, s.raw), None, "no paint left");
+            assert_eq!(glyphs(&app, s.raw), GOLD, "the ink, in full");
+            assert_eq!(glyphs(&app, s.painted), faded(RED, left), "its own paint");
+            assert_eq!(paint_of(&app, s.painted), Some(RED));
+            app.world_mut().entity_mut(s.root).remove::<FadeOut>();
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            assert_eq!(glyphs(&app, s.raw), GOLD, "after");
+            assert_eq!(glyphs(&app, s.painted), RED);
+            app.world_mut().get_mut::<TextColor>(s.raw).unwrap().0 = VIOLET;
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            assert_eq!(glyphs(&app, s.raw), VIOLET, "the game's to write");
+        });
     }
 
     /// `OwnTextColor` given to a box in a widget takes the ink off the
@@ -1108,30 +1112,32 @@ mod tests {
     /// written blue first, the painted one green).
     #[test]
     fn own_text_colour_given_or_taken_away_settles_the_text_under_it() {
-        let (mut app, warnings) = look_app();
-        let s = scene(&mut app);
-        app.insert_resource(Look(ink(GOLD)));
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        for text in [s.boxed_raw, s.boxed_painted] {
-            assert_eq!(glyphs(&app, text), GOLD, "inked");
-        }
-        app.world_mut().entity_mut(s.boxed).insert(OwnTextColor);
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        assert_eq!(paint_of(&app, s.boxed_raw), None, "no paint");
-        assert_eq!(glyphs(&app, s.boxed_raw), GOLD, "the ink, its own");
-        assert_eq!(glyphs(&app, s.boxed_painted), GREEN, "its own paint");
-        assert_eq!(paint_of(&app, s.boxed_painted), Some(GREEN));
-        app.world_mut().get_mut::<TextColor>(s.boxed_raw).unwrap().0 = BLUE;
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        assert_eq!(glyphs(&app, s.boxed_raw), BLUE, "the game's to write");
+        alone(|| {
+            let (mut app, warnings) = look_app();
+            let s = scene(&mut app);
+            app.insert_resource(Look(ink(GOLD)));
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            for text in [s.boxed_raw, s.boxed_painted] {
+                assert_eq!(glyphs(&app, text), GOLD, "inked");
+            }
+            app.world_mut().entity_mut(s.boxed).insert(OwnTextColor);
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            assert_eq!(paint_of(&app, s.boxed_raw), None, "no paint");
+            assert_eq!(glyphs(&app, s.boxed_raw), GOLD, "the ink, its own");
+            assert_eq!(glyphs(&app, s.boxed_painted), GREEN, "its own paint");
+            assert_eq!(paint_of(&app, s.boxed_painted), Some(GREEN));
+            app.world_mut().get_mut::<TextColor>(s.boxed_raw).unwrap().0 = BLUE;
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            assert_eq!(glyphs(&app, s.boxed_raw), BLUE, "the game's to write");
 
-        app.world_mut().entity_mut(s.boxed).remove::<OwnTextColor>();
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        for text in [s.boxed_raw, s.boxed_painted] {
-            assert_eq!(glyphs(&app, text), GOLD, "inked again");
-        }
-        assert_eq!(paint_of(&app, s.boxed_painted), Some(GREEN), "kept");
-        let _ = s.widget;
+            app.world_mut().entity_mut(s.boxed).remove::<OwnTextColor>();
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            for text in [s.boxed_raw, s.boxed_painted] {
+                assert_eq!(glyphs(&app, text), GOLD, "inked again");
+            }
+            assert_eq!(paint_of(&app, s.boxed_painted), Some(GREEN), "kept");
+            let _ = s.widget;
+        });
     }
 
     /// A game's write to the `TextColor` of a text a widget inks is undone
@@ -1144,22 +1150,24 @@ mod tests {
     /// `OwnTextColor`).
     #[test]
     fn a_write_to_an_inked_texts_colour_says_to_keep_its_own() {
-        let (mut app, warnings) = look_app();
-        let s = scene(&mut app);
-        app.insert_resource(Look(ink(GOLD)));
-        app.update();
-        app.world_mut().get_mut::<TextColor>(s.raw).unwrap().0 = VIOLET;
-        let warned = warnings.in_a_frame(&mut app);
-        assert_eq!(glyphs(&app, s.raw), GOLD, "undone");
-        #[cfg(debug_assertions)]
-        {
-            assert_eq!(warned.len(), 1, "{warned:?}");
-            assert!(warned[0].contains(&format!("{}", s.raw)), "{warned:?}");
-            assert!(warned[0].contains("OwnTextColor"), "{warned:?}");
-            assert!(warned[0].contains("Paint<TextColor>"), "{warned:?}");
-        }
-        #[cfg(not(debug_assertions))]
-        assert_eq!(warned, Vec::<String>::new());
+        alone(|| {
+            let (mut app, warnings) = look_app();
+            let s = scene(&mut app);
+            app.insert_resource(Look(ink(GOLD)));
+            app.update();
+            app.world_mut().get_mut::<TextColor>(s.raw).unwrap().0 = VIOLET;
+            let warned = warnings.in_a_frame(&mut app);
+            assert_eq!(glyphs(&app, s.raw), GOLD, "undone");
+            #[cfg(debug_assertions)]
+            {
+                assert_eq!(warned.len(), 1, "{warned:?}");
+                assert!(warned[0].contains(&format!("{}", s.raw)), "{warned:?}");
+                assert!(warned[0].contains("OwnTextColor"), "{warned:?}");
+                assert!(warned[0].contains("Paint<TextColor>"), "{warned:?}");
+            }
+            #[cfg(not(debug_assertions))]
+            assert_eq!(warned, Vec::<String>::new());
+        });
     }
 
     /// A text spawned into a settled widget in the frame the widget moves
@@ -1171,25 +1179,27 @@ mod tests {
     /// (ruled out by the new text inked, beside the moved box's).
     #[test]
     fn a_text_spawned_into_a_widget_as_it_moves_is_inked() {
-        let (mut app, warnings) = look_app();
-        let s = scene(&mut app);
-        let elsewhere = app.world_mut().spawn(Node::default()).id();
-        app.insert_resource(Look(ink(GOLD)));
-        app.update();
-        let world = app.world_mut();
-        world.entity_mut(s.widget).insert(ChildOf(elsewhere));
-        let new = world
-            .spawn((Text::new("new"), TextColor(Color::WHITE), ChildOf(s.widget)))
-            .id();
-        let boxed = world.spawn((Node::default(), ChildOf(elsewhere))).id();
-        let inner = world
-            .spawn((Text::new("inner"), TextColor(Color::WHITE), ChildOf(boxed)))
-            .id();
-        world.entity_mut(boxed).insert(ChildOf(s.widget));
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        for text in [new, inner, s.raw] {
-            assert_eq!(glyphs(&app, text), GOLD, "inked");
-        }
+        alone(|| {
+            let (mut app, warnings) = look_app();
+            let s = scene(&mut app);
+            let elsewhere = app.world_mut().spawn(Node::default()).id();
+            app.insert_resource(Look(ink(GOLD)));
+            app.update();
+            let world = app.world_mut();
+            world.entity_mut(s.widget).insert(ChildOf(elsewhere));
+            let new = world
+                .spawn((Text::new("new"), TextColor(Color::WHITE), ChildOf(s.widget)))
+                .id();
+            let boxed = world.spawn((Node::default(), ChildOf(elsewhere))).id();
+            let inner = world
+                .spawn((Text::new("inner"), TextColor(Color::WHITE), ChildOf(boxed)))
+                .id();
+            world.entity_mut(boxed).insert(ChildOf(s.widget));
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            for text in [new, inner, s.raw] {
+                assert_eq!(glyphs(&app, text), GOLD, "inked");
+            }
+        });
     }
 
     /// Only text and spans are inked: a node under a widget that has a
@@ -1202,22 +1212,24 @@ mod tests {
     /// keeping its blue, and then the game's red, with no ink on it).
     #[test]
     fn only_text_and_spans_take_the_ink() {
-        let (mut app, warnings) = look_app();
-        let s = scene(&mut app);
-        let plain = app
-            .world_mut()
-            .spawn((Node::default(), TextColor(BLUE), ChildOf(s.widget)))
-            .id();
-        app.insert_resource(Look(ink(GOLD)));
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        assert_eq!(glyphs(&app, s.raw), GOLD, "the text, inked");
-        assert!(
-            app.world().get::<Inked<TextColor>>(plain).is_none(),
-            "no ink"
-        );
-        app.world_mut().get_mut::<TextColor>(plain).unwrap().0 = RED;
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        assert_eq!(glyphs(&app, plain), RED, "the game's");
+        alone(|| {
+            let (mut app, warnings) = look_app();
+            let s = scene(&mut app);
+            let plain = app
+                .world_mut()
+                .spawn((Node::default(), TextColor(BLUE), ChildOf(s.widget)))
+                .id();
+            app.insert_resource(Look(ink(GOLD)));
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            assert_eq!(glyphs(&app, s.raw), GOLD, "the text, inked");
+            assert!(
+                app.world().get::<Inked<TextColor>>(plain).is_none(),
+                "no ink"
+            );
+            app.world_mut().get_mut::<TextColor>(plain).unwrap().0 = RED;
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            assert_eq!(glyphs(&app, plain), RED, "the game's");
+        });
     }
 
     /// A text or a span that stops being one, its `Text` or `TextSpan`
@@ -1239,61 +1251,63 @@ mod tests {
     /// text, white before, left gold).
     #[test]
     fn a_text_or_span_that_stops_being_one_takes_the_ink_back_off() {
-        let (mut app, warnings) = look_app();
-        let s = scene(&mut app);
-        let world = app.world_mut();
-        let label = world.spawn((Text::new("label"), ChildOf(s.widget))).id();
-        let raw_span = world
-            .spawn((TextSpan::new("raw"), TextColor(BLUE), ChildOf(label)))
-            .id();
-        let painted_span = world
-            .spawn((
-                TextSpan::new("painted"),
-                Paint(TextColor(GREEN)),
-                ChildOf(label),
-            ))
-            .id();
-        app.insert_resource(Look(ink(GOLD)));
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        for text in [s.raw, s.painted, raw_span, painted_span, s.boxed_raw] {
-            assert_eq!(glyphs(&app, text), GOLD, "inked");
-        }
+        alone(|| {
+            let (mut app, warnings) = look_app();
+            let s = scene(&mut app);
+            let world = app.world_mut();
+            let label = world.spawn((Text::new("label"), ChildOf(s.widget))).id();
+            let raw_span = world
+                .spawn((TextSpan::new("raw"), TextColor(BLUE), ChildOf(label)))
+                .id();
+            let painted_span = world
+                .spawn((
+                    TextSpan::new("painted"),
+                    Paint(TextColor(GREEN)),
+                    ChildOf(label),
+                ))
+                .id();
+            app.insert_resource(Look(ink(GOLD)));
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            for text in [s.raw, s.painted, raw_span, painted_span, s.boxed_raw] {
+                assert_eq!(glyphs(&app, text), GOLD, "inked");
+            }
 
-        let world = app.world_mut();
-        for text in [s.raw, s.painted] {
-            world.entity_mut(text).remove::<Text>();
-        }
-        for span in [raw_span, painted_span] {
-            world.entity_mut(span).remove::<TextSpan>();
-        }
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        for part in [s.raw, s.painted, raw_span, painted_span] {
-            assert!(
-                app.world().get::<Inked<TextColor>>(part).is_none(),
-                "no ink on {part}"
-            );
-        }
-        assert_eq!(paint_of(&app, s.raw), None, "no paint");
-        assert_eq!(glyphs(&app, s.raw), GOLD, "the ink, its own");
-        assert_eq!(glyphs(&app, raw_span), GOLD, "the ink, its own");
-        assert_eq!(glyphs(&app, s.painted), RED, "its own paint");
-        assert_eq!(glyphs(&app, painted_span), GREEN, "its own paint");
+            let world = app.world_mut();
+            for text in [s.raw, s.painted] {
+                world.entity_mut(text).remove::<Text>();
+            }
+            for span in [raw_span, painted_span] {
+                world.entity_mut(span).remove::<TextSpan>();
+            }
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            for part in [s.raw, s.painted, raw_span, painted_span] {
+                assert!(
+                    app.world().get::<Inked<TextColor>>(part).is_none(),
+                    "no ink on {part}"
+                );
+            }
+            assert_eq!(paint_of(&app, s.raw), None, "no paint");
+            assert_eq!(glyphs(&app, s.raw), GOLD, "the ink, its own");
+            assert_eq!(glyphs(&app, raw_span), GOLD, "the ink, its own");
+            assert_eq!(glyphs(&app, s.painted), RED, "its own paint");
+            assert_eq!(glyphs(&app, painted_span), GREEN, "its own paint");
 
-        app.insert_resource(Look(ink(BLUE)));
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        for text in [s.boxed_raw, s.boxed_painted] {
-            let inked = app.world().get::<Inked<TextColor>>(text);
-            assert_eq!(inked.map(Inked::colour), Some(BLUE), "a text still");
-        }
-        assert_eq!(glyphs(&app, s.boxed_painted), BLUE, "inked, over green");
-        for part in [s.raw, raw_span] {
-            assert_eq!(glyphs(&app, part), GOLD, "not reached");
-        }
-        assert_eq!(glyphs(&app, s.painted), RED, "not reached");
+            app.insert_resource(Look(ink(BLUE)));
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            for text in [s.boxed_raw, s.boxed_painted] {
+                let inked = app.world().get::<Inked<TextColor>>(text);
+                assert_eq!(inked.map(Inked::colour), Some(BLUE), "a text still");
+            }
+            assert_eq!(glyphs(&app, s.boxed_painted), BLUE, "inked, over green");
+            for part in [s.raw, raw_span] {
+                assert_eq!(glyphs(&app, part), GOLD, "not reached");
+            }
+            assert_eq!(glyphs(&app, s.painted), RED, "not reached");
 
-        app.world_mut().get_mut::<TextColor>(s.raw).unwrap().0 = VIOLET;
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        assert_eq!(glyphs(&app, s.raw), VIOLET, "the game's to write");
+            app.world_mut().get_mut::<TextColor>(s.raw).unwrap().0 = VIOLET;
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            assert_eq!(glyphs(&app, s.raw), VIOLET, "the game's to write");
+        });
     }
 
     /// A node in a widget that becomes a text or a span again, its `Text`
@@ -1307,44 +1321,46 @@ mod tests {
     /// the painted one's red and the span's green paints).
     #[test]
     fn a_node_that_becomes_text_again_is_inked_again() {
-        let (mut app, warnings) = look_app();
-        let s = scene(&mut app);
-        let span = app
-            .world_mut()
-            .spawn((
-                TextSpan::new("span"),
-                Paint(TextColor(GREEN)),
-                ChildOf(s.painted),
-            ))
-            .id();
-        app.insert_resource(Look(ink(GOLD)));
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        alone(|| {
+            let (mut app, warnings) = look_app();
+            let s = scene(&mut app);
+            let span = app
+                .world_mut()
+                .spawn((
+                    TextSpan::new("span"),
+                    Paint(TextColor(GREEN)),
+                    ChildOf(s.painted),
+                ))
+                .id();
+            app.insert_resource(Look(ink(GOLD)));
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
 
-        // In a later frame.
-        app.world_mut().entity_mut(s.raw).remove::<Text>();
-        app.world_mut().entity_mut(span).remove::<TextSpan>();
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        app.world_mut().get_mut::<TextColor>(s.raw).unwrap().0 = VIOLET;
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        assert_eq!(glyphs(&app, s.raw), VIOLET, "not text, the game's");
-        assert_eq!(glyphs(&app, span), GREEN, "not a span, its paint");
-        app.world_mut().entity_mut(s.raw).insert(Text::new("again"));
-        app.world_mut()
-            .entity_mut(span)
-            .insert(TextSpan::new("again"));
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        assert_eq!(glyphs(&app, s.raw), GOLD, "inked again");
-        assert_eq!(glyphs(&app, span), GOLD, "inked again");
+            // In a later frame.
+            app.world_mut().entity_mut(s.raw).remove::<Text>();
+            app.world_mut().entity_mut(span).remove::<TextSpan>();
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            app.world_mut().get_mut::<TextColor>(s.raw).unwrap().0 = VIOLET;
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            assert_eq!(glyphs(&app, s.raw), VIOLET, "not text, the game's");
+            assert_eq!(glyphs(&app, span), GREEN, "not a span, its paint");
+            app.world_mut().entity_mut(s.raw).insert(Text::new("again"));
+            app.world_mut()
+                .entity_mut(span)
+                .insert(TextSpan::new("again"));
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            assert_eq!(glyphs(&app, s.raw), GOLD, "inked again");
+            assert_eq!(glyphs(&app, span), GOLD, "inked again");
 
-        // In the same frame.
-        let world = app.world_mut();
-        world.entity_mut(s.painted).remove::<Text>();
-        world.entity_mut(s.painted).insert(Text::new("back"));
-        world.entity_mut(span).remove::<TextSpan>();
-        world.entity_mut(span).insert(TextSpan::new("back"));
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        assert_eq!(glyphs(&app, s.painted), GOLD, "inked again, not red");
-        assert_eq!(glyphs(&app, span), GOLD, "inked again, not green");
+            // In the same frame.
+            let world = app.world_mut();
+            world.entity_mut(s.painted).remove::<Text>();
+            world.entity_mut(s.painted).insert(Text::new("back"));
+            world.entity_mut(span).remove::<TextSpan>();
+            world.entity_mut(span).insert(TextSpan::new("back"));
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            assert_eq!(glyphs(&app, s.painted), GOLD, "inked again, not red");
+            assert_eq!(glyphs(&app, span), GOLD, "inked again, not green");
+        });
     }
 
     /// A box given `OwnTextColor` as it moves, with what it moved into,
@@ -1356,21 +1372,23 @@ mod tests {
     /// with the ink as its own).
     #[test]
     fn a_box_kept_as_it_moves_takes_the_ink_off_its_text() {
-        let (mut app, warnings) = look_app();
-        let s = scene(&mut app);
-        app.insert_resource(Look(ink(GOLD)));
-        app.update();
-        let world = app.world_mut();
-        let wrapper = world.spawn((Node::default(), ChildOf(s.widget))).id();
-        world
-            .entity_mut(s.boxed)
-            .insert((ChildOf(wrapper), OwnTextColor));
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        assert!(
-            app.world().get::<Inked<TextColor>>(s.boxed_raw).is_none(),
-            "no ink"
-        );
-        assert_eq!(glyphs(&app, s.boxed_painted), GREEN, "its own paint");
+        alone(|| {
+            let (mut app, warnings) = look_app();
+            let s = scene(&mut app);
+            app.insert_resource(Look(ink(GOLD)));
+            app.update();
+            let world = app.world_mut();
+            let wrapper = world.spawn((Node::default(), ChildOf(s.widget))).id();
+            world
+                .entity_mut(s.boxed)
+                .insert((ChildOf(wrapper), OwnTextColor));
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            assert!(
+                app.world().get::<Inked<TextColor>>(s.boxed_raw).is_none(),
+                "no ink"
+            );
+            assert_eq!(glyphs(&app, s.boxed_painted), GREEN, "its own paint");
+        });
     }
 
     /// A widget with an icon and a mark painted the game's own, and a raw
@@ -1467,66 +1485,68 @@ mod tests {
     /// full, under the fade and after).
     #[test]
     fn a_widgets_ink_covers_its_icons_and_marks_over_their_own_paints() {
-        let (mut app, warnings) = look_app();
-        let p = parts(&mut app);
-        app.insert_resource(Look(part_ink()));
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        for icon in [p.icon, p.raw_icon] {
-            assert_eq!(tint(&app, icon), GOLD, "tinted in the ink");
-        }
-        for mark in [p.mark, p.raw_mark] {
-            assert_eq!(border(&app, mark), VIOLET, "drawn in the ink");
-        }
-        let world = app.world();
-        let inked = |part| world.get::<Inked<ImageTint>>(part).map(Inked::colour);
-        assert_eq!(inked(p.icon), Some(GOLD), "its ink, read");
-        let inked = |part| world.get::<Inked<BorderColor>>(part).map(Inked::colour);
-        assert_eq!(inked(p.mark), Some(VIOLET), "its ink, read");
-        assert_eq!(world.get::<Paint<ImageTint>>(p.icon).unwrap().0.0, GREEN);
-        assert_eq!(
-            world.get::<Paint<BorderColor>>(p.mark).unwrap().0,
-            BorderColor::all(RED),
-            "its paint kept"
-        );
-
-        app.world_mut()
-            .entity_mut(p.root)
-            .insert(FadeOut::new(1.0, AfterFade::Stay));
-        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
-            std::time::Duration::from_millis(100),
-        ));
-        for _ in 0..3 {
+        alone(|| {
+            let (mut app, warnings) = look_app();
+            let p = parts(&mut app);
+            app.insert_resource(Look(part_ink()));
             assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        }
-        let left = glyphs_of_root(&app, p.root);
-        for icon in [p.icon, p.raw_icon] {
-            assert_eq!(tint(&app, icon), faded(GOLD, left), "dimmed once");
-        }
-        for mark in [p.mark, p.raw_mark] {
-            assert_eq!(border(&app, mark), faded(VIOLET, left), "dimmed once");
-        }
+            for icon in [p.icon, p.raw_icon] {
+                assert_eq!(tint(&app, icon), GOLD, "tinted in the ink");
+            }
+            for mark in [p.mark, p.raw_mark] {
+                assert_eq!(border(&app, mark), VIOLET, "drawn in the ink");
+            }
+            let world = app.world();
+            let inked = |part| world.get::<Inked<ImageTint>>(part).map(Inked::colour);
+            assert_eq!(inked(p.icon), Some(GOLD), "its ink, read");
+            let inked = |part| world.get::<Inked<BorderColor>>(part).map(Inked::colour);
+            assert_eq!(inked(p.mark), Some(VIOLET), "its ink, read");
+            assert_eq!(world.get::<Paint<ImageTint>>(p.icon).unwrap().0.0, GREEN);
+            assert_eq!(
+                world.get::<Paint<BorderColor>>(p.mark).unwrap().0,
+                BorderColor::all(RED),
+                "its paint kept"
+            );
 
-        let plain = app
-            .world_mut()
-            .spawn((Node::default(), ChildOf(p.root)))
-            .id();
-        for part in [p.icon, p.raw_icon, p.mark, p.raw_mark] {
-            app.world_mut().entity_mut(part).insert(ChildOf(plain));
-        }
-        let heard = warnings.in_a_frame(&mut app);
-        assert_raw_warned(heard, &[p.raw_icon, p.raw_mark]);
-        let left = glyphs_of_root(&app, p.root);
-        assert_eq!(tint(&app, p.icon), faded(GREEN, left), "its own paint");
-        assert_eq!(border(&app, p.mark), faded(RED, left), "its own paint");
-        assert_eq!(tint(&app, p.raw_icon), GOLD, "the ink, its own");
-        assert_eq!(border(&app, p.raw_mark), VIOLET, "the ink, its own");
-        app.world_mut().entity_mut(p.root).remove::<FadeOut>();
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        assert_eq!(tint(&app, p.icon), GREEN);
-        assert_eq!(border(&app, p.mark), RED);
-        assert_eq!(tint(&app, p.raw_icon), GOLD, "after");
-        assert_eq!(border(&app, p.raw_mark), VIOLET, "after");
-        let _ = p.widget;
+            app.world_mut()
+                .entity_mut(p.root)
+                .insert(FadeOut::new(1.0, AfterFade::Stay));
+            app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_millis(100),
+            ));
+            for _ in 0..3 {
+                assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            }
+            let left = glyphs_of_root(&app, p.root);
+            for icon in [p.icon, p.raw_icon] {
+                assert_eq!(tint(&app, icon), faded(GOLD, left), "dimmed once");
+            }
+            for mark in [p.mark, p.raw_mark] {
+                assert_eq!(border(&app, mark), faded(VIOLET, left), "dimmed once");
+            }
+
+            let plain = app
+                .world_mut()
+                .spawn((Node::default(), ChildOf(p.root)))
+                .id();
+            for part in [p.icon, p.raw_icon, p.mark, p.raw_mark] {
+                app.world_mut().entity_mut(part).insert(ChildOf(plain));
+            }
+            let heard = warnings.in_a_frame(&mut app);
+            assert_raw_warned(heard, &[p.raw_icon, p.raw_mark]);
+            let left = glyphs_of_root(&app, p.root);
+            assert_eq!(tint(&app, p.icon), faded(GREEN, left), "its own paint");
+            assert_eq!(border(&app, p.mark), faded(RED, left), "its own paint");
+            assert_eq!(tint(&app, p.raw_icon), GOLD, "the ink, its own");
+            assert_eq!(border(&app, p.raw_mark), VIOLET, "the ink, its own");
+            app.world_mut().entity_mut(p.root).remove::<FadeOut>();
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            assert_eq!(tint(&app, p.icon), GREEN);
+            assert_eq!(border(&app, p.mark), RED);
+            assert_eq!(tint(&app, p.raw_icon), GOLD, "after");
+            assert_eq!(border(&app, p.raw_mark), VIOLET, "after");
+            let _ = p.widget;
+        });
     }
 
     /// An icon or a mark that stops being one, its `InkIcon` or `InkMark`
@@ -1541,48 +1561,50 @@ mod tests {
     /// frame).
     #[test]
     fn a_part_that_stops_being_an_icon_or_a_mark_takes_the_ink_back_off() {
-        let (mut app, warnings) = look_app();
-        let p = parts(&mut app);
-        let kept = app
-            .world_mut()
-            .spawn((Node::default(), OwnTextColor, ChildOf(p.widget)))
-            .id();
-        let kept_icon = app
-            .world_mut()
-            .spawn((
-                ImageNode::default(),
-                InkIcon,
-                Paint(ImageTint(BLUE)),
-                ChildOf(kept),
-            ))
-            .id();
-        let kept_mark = app
-            .world_mut()
-            .spawn((
-                Node::default(),
-                InkMark,
-                Paint(BorderColor::all(GREEN)),
-                ChildOf(kept),
-            ))
-            .id();
-        app.insert_resource(Look(part_ink()));
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        assert_eq!(tint(&app, kept_icon), BLUE, "kept");
-        assert_eq!(border(&app, kept_mark), GREEN, "kept");
-        assert_eq!(tint(&app, p.icon), GOLD);
-        app.world_mut().entity_mut(p.icon).remove::<InkIcon>();
-        app.world_mut().entity_mut(p.mark).remove::<InkMark>();
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        assert_eq!(tint(&app, p.icon), GREEN, "its own paint");
-        assert_eq!(border(&app, p.mark), RED, "its own paint");
-        assert!(
-            app.world().get::<Inked<ImageTint>>(p.icon).is_none(),
-            "no ink"
-        );
-        assert!(
-            app.world().get::<Inked<BorderColor>>(p.mark).is_none(),
-            "no ink"
-        );
+        alone(|| {
+            let (mut app, warnings) = look_app();
+            let p = parts(&mut app);
+            let kept = app
+                .world_mut()
+                .spawn((Node::default(), OwnTextColor, ChildOf(p.widget)))
+                .id();
+            let kept_icon = app
+                .world_mut()
+                .spawn((
+                    ImageNode::default(),
+                    InkIcon,
+                    Paint(ImageTint(BLUE)),
+                    ChildOf(kept),
+                ))
+                .id();
+            let kept_mark = app
+                .world_mut()
+                .spawn((
+                    Node::default(),
+                    InkMark,
+                    Paint(BorderColor::all(GREEN)),
+                    ChildOf(kept),
+                ))
+                .id();
+            app.insert_resource(Look(part_ink()));
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            assert_eq!(tint(&app, kept_icon), BLUE, "kept");
+            assert_eq!(border(&app, kept_mark), GREEN, "kept");
+            assert_eq!(tint(&app, p.icon), GOLD);
+            app.world_mut().entity_mut(p.icon).remove::<InkIcon>();
+            app.world_mut().entity_mut(p.mark).remove::<InkMark>();
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            assert_eq!(tint(&app, p.icon), GREEN, "its own paint");
+            assert_eq!(border(&app, p.mark), RED, "its own paint");
+            assert!(
+                app.world().get::<Inked<ImageTint>>(p.icon).is_none(),
+                "no ink"
+            );
+            assert!(
+                app.world().get::<Inked<BorderColor>>(p.mark).is_none(),
+                "no ink"
+            );
+        });
     }
 
     /// A game's write to an inked icon's tint or an inked mark's border is
@@ -1594,35 +1616,37 @@ mod tests {
     /// (ruled out by the warnings naming `OwnTextColor`).
     #[test]
     fn a_write_to_an_inked_parts_colour_says_to_keep_its_own() {
-        let (mut app, warnings) = look_app();
-        let p = parts(&mut app);
-        app.insert_resource(Look(part_ink()));
-        app.update();
-        app.world_mut()
-            .get_mut::<ImageNode>(p.raw_icon)
-            .unwrap()
-            .color = RED;
-        *app.world_mut().get_mut::<BorderColor>(p.raw_mark).unwrap() = BorderColor::all(RED);
-        let warned = warnings.in_a_frame(&mut app);
-        assert_eq!(tint(&app, p.raw_icon), GOLD, "undone");
-        assert_eq!(border(&app, p.raw_mark), VIOLET, "undone");
-        #[cfg(debug_assertions)]
-        {
-            assert_eq!(warned.len(), 2, "{warned:?}");
-            for (part, paint) in [
-                (p.raw_icon, "Paint<ImageTint>"),
-                (p.raw_mark, "Paint<BorderColor>"),
-            ] {
-                let said = warned
-                    .iter()
-                    .find(|w| w.contains(&format!("{part}:")))
-                    .unwrap_or_else(|| panic!("{part} warned of: {warned:?}"));
-                assert!(said.contains("OwnTextColor"), "{said}");
-                assert!(said.contains(paint), "{said}");
+        alone(|| {
+            let (mut app, warnings) = look_app();
+            let p = parts(&mut app);
+            app.insert_resource(Look(part_ink()));
+            app.update();
+            app.world_mut()
+                .get_mut::<ImageNode>(p.raw_icon)
+                .unwrap()
+                .color = RED;
+            *app.world_mut().get_mut::<BorderColor>(p.raw_mark).unwrap() = BorderColor::all(RED);
+            let warned = warnings.in_a_frame(&mut app);
+            assert_eq!(tint(&app, p.raw_icon), GOLD, "undone");
+            assert_eq!(border(&app, p.raw_mark), VIOLET, "undone");
+            #[cfg(debug_assertions)]
+            {
+                assert_eq!(warned.len(), 2, "{warned:?}");
+                for (part, paint) in [
+                    (p.raw_icon, "Paint<ImageTint>"),
+                    (p.raw_mark, "Paint<BorderColor>"),
+                ] {
+                    let said = warned
+                        .iter()
+                        .find(|w| w.contains(&format!("{part}:")))
+                        .unwrap_or_else(|| panic!("{part} warned of: {warned:?}"));
+                    assert!(said.contains("OwnTextColor"), "{said}");
+                    assert!(said.contains(paint), "{said}");
+                }
             }
-        }
-        #[cfg(not(debug_assertions))]
-        assert_eq!(warned, Vec::<String>::new());
+            #[cfg(not(debug_assertions))]
+            assert_eq!(warned, Vec::<String>::new());
+        });
     }
 
     /// A raw text, icon and mark moved out of their widget, written by the
@@ -1636,33 +1660,35 @@ mod tests {
     /// out by no warning).
     #[test]
     fn a_raw_part_written_out_of_its_widget_and_moved_back_is_warned_of_nothing() {
-        let (mut app, warnings) = look_app();
-        let p = parts(&mut app);
-        let text = app
-            .world_mut()
-            .spawn((Text::new("raw"), TextColor(BLUE), ChildOf(p.widget)))
-            .id();
-        app.insert_resource(Look(part_ink()));
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        let plain = app
-            .world_mut()
-            .spawn((Node::default(), ChildOf(p.root)))
-            .id();
-        let raw = [text, p.raw_icon, p.raw_mark];
-        for part in raw {
-            app.world_mut().entity_mut(part).insert(ChildOf(plain));
-        }
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        write_raw(&mut app, raw, RED);
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        assert_eq!(tint(&app, p.raw_icon), RED, "the game's");
-        for part in raw {
-            app.world_mut().entity_mut(part).insert(ChildOf(p.widget));
-        }
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        assert_eq!(glyphs(&app, text), GOLD, "inked again");
-        assert_eq!(tint(&app, p.raw_icon), GOLD, "inked again");
-        assert_eq!(border(&app, p.raw_mark), VIOLET, "inked again");
+        alone(|| {
+            let (mut app, warnings) = look_app();
+            let p = parts(&mut app);
+            let text = app
+                .world_mut()
+                .spawn((Text::new("raw"), TextColor(BLUE), ChildOf(p.widget)))
+                .id();
+            app.insert_resource(Look(part_ink()));
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            let plain = app
+                .world_mut()
+                .spawn((Node::default(), ChildOf(p.root)))
+                .id();
+            let raw = [text, p.raw_icon, p.raw_mark];
+            for part in raw {
+                app.world_mut().entity_mut(part).insert(ChildOf(plain));
+            }
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            write_raw(&mut app, raw, RED);
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            assert_eq!(tint(&app, p.raw_icon), RED, "the game's");
+            for part in raw {
+                app.world_mut().entity_mut(part).insert(ChildOf(p.widget));
+            }
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            assert_eq!(glyphs(&app, text), GOLD, "inked again");
+            assert_eq!(tint(&app, p.raw_icon), GOLD, "inked again");
+            assert_eq!(border(&app, p.raw_mark), VIOLET, "inked again");
+        });
     }
 
     /// Writes `colour` raw on a text, an icon and a mark, as the game
@@ -1684,42 +1710,44 @@ mod tests {
     /// comes back (ruled out by a warning for each, the second time in).
     #[test]
     fn a_raw_part_warned_of_is_warned_of_again_once_back_in_its_widget() {
-        let (mut app, warnings) = look_app();
-        let p = parts(&mut app);
-        let text = app
-            .world_mut()
-            .spawn((Text::new("raw"), TextColor(BLUE), ChildOf(p.widget)))
-            .id();
-        let raw = [text, p.raw_icon, p.raw_mark];
-        app.insert_resource(Look(part_ink()));
-        app.update();
-        let plain = app
-            .world_mut()
-            .spawn((Node::default(), ChildOf(p.root)))
-            .id();
-        let mut warned = Vec::new();
-        for _ in 0..2 {
-            write_raw(&mut app, raw, RED);
-            warned.push(warnings.in_a_frame(&mut app));
-            for part in raw {
-                app.world_mut().entity_mut(part).insert(ChildOf(plain));
-            }
+        alone(|| {
+            let (mut app, warnings) = look_app();
+            let p = parts(&mut app);
+            let text = app
+                .world_mut()
+                .spawn((Text::new("raw"), TextColor(BLUE), ChildOf(p.widget)))
+                .id();
+            let raw = [text, p.raw_icon, p.raw_mark];
+            app.insert_resource(Look(part_ink()));
             app.update();
-            for part in raw {
-                app.world_mut().entity_mut(part).insert(ChildOf(p.widget));
+            let plain = app
+                .world_mut()
+                .spawn((Node::default(), ChildOf(p.root)))
+                .id();
+            let mut warned = Vec::new();
+            for _ in 0..2 {
+                write_raw(&mut app, raw, RED);
+                warned.push(warnings.in_a_frame(&mut app));
+                for part in raw {
+                    app.world_mut().entity_mut(part).insert(ChildOf(plain));
+                }
+                app.update();
+                for part in raw {
+                    app.world_mut().entity_mut(part).insert(ChildOf(p.widget));
+                }
+                app.update();
             }
-            app.update();
-        }
-        #[cfg(debug_assertions)]
-        for (stay, warned) in warned.iter().enumerate() {
-            assert_eq!(warned.len(), 3, "stay {stay}: {warned:?}");
-            for part in raw {
-                let named = format!("{part}:");
-                assert!(warned.iter().any(|w| w.contains(&named)), "{warned:?}");
+            #[cfg(debug_assertions)]
+            for (stay, warned) in warned.iter().enumerate() {
+                assert_eq!(warned.len(), 3, "stay {stay}: {warned:?}");
+                for part in raw {
+                    let named = format!("{part}:");
+                    assert!(warned.iter().any(|w| w.contains(&named)), "{warned:?}");
+                }
             }
-        }
-        #[cfg(not(debug_assertions))]
-        assert!(warned.iter().all(Vec::is_empty), "{warned:?}");
+            #[cfg(not(debug_assertions))]
+            assert!(warned.iter().all(Vec::is_empty), "{warned:?}");
+        });
     }
 
     /// A text, an icon and a mark in a widget that are made widgets
@@ -1743,64 +1771,66 @@ mod tests {
     /// it still inks (ruled out by its raw icon, mark and boxed text).
     #[test]
     fn a_part_made_a_widget_takes_the_ink_of_the_widget_around_it_back_off() {
-        let (mut app, warnings) = look_app();
-        let p = parts(&mut app);
-        let s = scene(&mut app);
-        let world = app.world_mut();
-        let violet_span = world
-            .spawn((
-                TextSpan::new("violet"),
-                Paint(TextColor(VIOLET)),
-                ChildOf(s.painted),
-            ))
-            .id();
-        let green_span = world
-            .spawn((
-                TextSpan::new("green"),
-                Paint(TextColor(GREEN)),
-                ChildOf(s.raw),
-            ))
-            .id();
-        app.insert_resource(Look(part_ink()));
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        for text in [s.painted, s.raw, violet_span, green_span] {
-            assert_eq!(glyphs(&app, text), GOLD, "inked by the widget around");
-        }
-        assert_eq!(border(&app, p.mark), VIOLET, "inked by the widget around");
+        alone(|| {
+            let (mut app, warnings) = look_app();
+            let p = parts(&mut app);
+            let s = scene(&mut app);
+            let world = app.world_mut();
+            let violet_span = world
+                .spawn((
+                    TextSpan::new("violet"),
+                    Paint(TextColor(VIOLET)),
+                    ChildOf(s.painted),
+                ))
+                .id();
+            let green_span = world
+                .spawn((
+                    TextSpan::new("green"),
+                    Paint(TextColor(GREEN)),
+                    ChildOf(s.raw),
+                ))
+                .id();
+            app.insert_resource(Look(part_ink()));
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            for text in [s.painted, s.raw, violet_span, green_span] {
+                assert_eq!(glyphs(&app, text), GOLD, "inked by the widget around");
+            }
+            assert_eq!(border(&app, p.mark), VIOLET, "inked by the widget around");
 
-        let world = app.world_mut();
-        for part in [p.mark, p.icon, s.painted] {
+            let world = app.world_mut();
+            for part in [p.mark, p.icon, s.painted] {
+                world
+                    .entity_mut(part)
+                    .insert((ContentInk::default(), Unlooked));
+            }
+            let new = ContentInk(Some(ink(BLUE)));
+            world.entity_mut(s.raw).insert((new, Unlooked));
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            let world = app.world();
+            assert!(world.get::<Inked<BorderColor>>(p.mark).is_none(), "mark");
+            assert!(world.get::<Inked<ImageTint>>(p.icon).is_none(), "icon");
+            for text in [s.painted, s.raw, violet_span] {
+                assert!(world.get::<Inked<TextColor>>(text).is_none(), "{text}");
+            }
+            assert_eq!(border(&app, p.mark), RED, "its own paint");
+            assert_eq!(tint(&app, p.icon), GREEN, "its own paint");
+            assert_eq!(glyphs(&app, s.painted), RED, "its own paint");
+            assert_eq!(glyphs(&app, s.raw), GOLD, "the ink, its own");
+            assert_eq!(glyphs(&app, violet_span), VIOLET, "the new widget's: none");
+            assert_eq!(glyphs(&app, green_span), BLUE, "the new widget's ink");
+            assert_eq!(tint(&app, p.raw_icon), GOLD, "still the widget's");
+            assert_eq!(border(&app, p.raw_mark), VIOLET, "still the widget's");
+            assert_eq!(glyphs(&app, s.boxed_raw), GOLD, "still the widget's");
+
+            let world = app.world_mut();
             world
-                .entity_mut(part)
-                .insert((ContentInk::default(), Unlooked));
-        }
-        let new = ContentInk(Some(ink(BLUE)));
-        world.entity_mut(s.raw).insert((new, Unlooked));
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        let world = app.world();
-        assert!(world.get::<Inked<BorderColor>>(p.mark).is_none(), "mark");
-        assert!(world.get::<Inked<ImageTint>>(p.icon).is_none(), "icon");
-        for text in [s.painted, s.raw, violet_span] {
-            assert!(world.get::<Inked<TextColor>>(text).is_none(), "{text}");
-        }
-        assert_eq!(border(&app, p.mark), RED, "its own paint");
-        assert_eq!(tint(&app, p.icon), GREEN, "its own paint");
-        assert_eq!(glyphs(&app, s.painted), RED, "its own paint");
-        assert_eq!(glyphs(&app, s.raw), GOLD, "the ink, its own");
-        assert_eq!(glyphs(&app, violet_span), VIOLET, "the new widget's: none");
-        assert_eq!(glyphs(&app, green_span), BLUE, "the new widget's ink");
-        assert_eq!(tint(&app, p.raw_icon), GOLD, "still the widget's");
-        assert_eq!(border(&app, p.raw_mark), VIOLET, "still the widget's");
-        assert_eq!(glyphs(&app, s.boxed_raw), GOLD, "still the widget's");
-
-        let world = app.world_mut();
-        world
-            .entity_mut(p.mark)
-            .insert(Paint(BorderColor::all(BLUE)));
-        world.get_mut::<TextColor>(s.raw).unwrap().0 = VIOLET;
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        assert_eq!(border(&app, p.mark), BLUE, "the game's paint, drawn");
-        assert_eq!(glyphs(&app, s.raw), VIOLET, "the game's to write");
+                .entity_mut(p.mark)
+                .insert(Paint(BorderColor::all(BLUE)));
+            world.get_mut::<TextColor>(s.raw).unwrap().0 = VIOLET;
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            assert_eq!(border(&app, p.mark), BLUE, "the game's paint, drawn");
+            assert_eq!(glyphs(&app, s.raw), VIOLET, "the game's to write");
+        });
     }
 
     /// A text in a widget that stops being a widget itself, its
@@ -1818,70 +1848,72 @@ mod tests {
     /// `OwnTextColor` is (ruled out by its text in its own red).
     #[test]
     fn a_widget_that_stops_being_one_takes_the_ink_of_the_widget_around_it() {
-        let (mut app, warnings) = look_app();
-        let s = scene(&mut app);
-        let world = app.world_mut();
-        let inner = world
-            .spawn((
-                Text::new("inner"),
-                TextColor(Color::WHITE),
-                ContentInk::default(),
-                Unlooked,
-                ChildOf(s.widget),
-            ))
-            .id();
-        let span = world
-            .spawn((
-                TextSpan::new("span"),
-                Paint(TextColor(GREEN)),
-                ChildOf(inner),
-            ))
-            .id();
-        let nested = world
-            .spawn((
-                Node::default(),
-                ContentInk::default(),
-                Unlooked,
-                ChildOf(inner),
-            ))
-            .id();
-        let nested_text = world
-            .spawn((
-                Text::new("nested"),
-                Paint(TextColor(VIOLET)),
-                ChildOf(nested),
-            ))
-            .id();
-        let root = world.spawn((Node::default(), ContentInk::default())).id();
-        let root_text = world
-            .spawn((Text::new("root"), Paint(TextColor(RED)), ChildOf(root)))
-            .id();
-        app.insert_resource(Look(ink(GOLD)));
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        assert_eq!(glyphs(&app, inner), Color::WHITE, "a widget, uninked");
-        assert_eq!(glyphs(&app, span), GREEN, "its widget's: none yet");
-        assert_eq!(glyphs(&app, root_text), GOLD, "the root's ink");
+        alone(|| {
+            let (mut app, warnings) = look_app();
+            let s = scene(&mut app);
+            let world = app.world_mut();
+            let inner = world
+                .spawn((
+                    Text::new("inner"),
+                    TextColor(Color::WHITE),
+                    ContentInk::default(),
+                    Unlooked,
+                    ChildOf(s.widget),
+                ))
+                .id();
+            let span = world
+                .spawn((
+                    TextSpan::new("span"),
+                    Paint(TextColor(GREEN)),
+                    ChildOf(inner),
+                ))
+                .id();
+            let nested = world
+                .spawn((
+                    Node::default(),
+                    ContentInk::default(),
+                    Unlooked,
+                    ChildOf(inner),
+                ))
+                .id();
+            let nested_text = world
+                .spawn((
+                    Text::new("nested"),
+                    Paint(TextColor(VIOLET)),
+                    ChildOf(nested),
+                ))
+                .id();
+            let root = world.spawn((Node::default(), ContentInk::default())).id();
+            let root_text = world
+                .spawn((Text::new("root"), Paint(TextColor(RED)), ChildOf(root)))
+                .id();
+            app.insert_resource(Look(ink(GOLD)));
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            assert_eq!(glyphs(&app, inner), Color::WHITE, "a widget, uninked");
+            assert_eq!(glyphs(&app, span), GREEN, "its widget's: none yet");
+            assert_eq!(glyphs(&app, root_text), GOLD, "the root's ink");
 
-        app.world_mut().entity_mut(inner).remove::<ContentInk>();
-        app.world_mut().entity_mut(root).remove::<ContentInk>();
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        for text in [inner, span] {
-            let inked = app.world().get::<Inked<TextColor>>(text);
-            assert_eq!(inked.map(Inked::colour), Some(GOLD), "{text}");
-        }
-        assert_eq!(glyphs(&app, inner), GOLD, "the widget around's ink");
-        assert_eq!(glyphs(&app, span), GOLD, "over its green");
-        assert_eq!(glyphs(&app, nested_text), VIOLET, "its own widget's");
-        assert!(app.world().get::<Inked<TextColor>>(root_text).is_none());
-        assert_eq!(glyphs(&app, root_text), RED, "its own paint");
+            app.world_mut().entity_mut(inner).remove::<ContentInk>();
+            app.world_mut().entity_mut(root).remove::<ContentInk>();
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            for text in [inner, span] {
+                let inked = app.world().get::<Inked<TextColor>>(text);
+                assert_eq!(inked.map(Inked::colour), Some(GOLD), "{text}");
+            }
+            assert_eq!(glyphs(&app, inner), GOLD, "the widget around's ink");
+            assert_eq!(glyphs(&app, span), GOLD, "over its green");
+            assert_eq!(glyphs(&app, nested_text), VIOLET, "its own widget's");
+            assert!(app.world().get::<Inked<TextColor>>(root_text).is_none());
+            assert_eq!(glyphs(&app, root_text), RED, "its own paint");
 
-        app.insert_resource(Look(ink(BLUE)));
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        for text in [inner, span, s.raw] {
-            assert_eq!(glyphs(&app, text), BLUE, "the new ink");
-        }
-        assert_eq!(glyphs(&app, nested_text), VIOLET, "its own widget's");
-        assert_eq!(glyphs(&app, root_text), RED, "its own paint");
+            app.insert_resource(Look(ink(BLUE)));
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            for text in [inner, span, s.raw] {
+                assert_eq!(glyphs(&app, text), BLUE, "the new ink");
+            }
+            assert_eq!(glyphs(&app, nested_text), VIOLET, "its own widget's");
+            assert_eq!(glyphs(&app, root_text), RED, "its own paint");
+        });
     }
 
     /// What [`strip`] does to the newcomers it names, as a game's system
@@ -1927,82 +1959,84 @@ mod tests {
     /// the text in the box made a widget, uninked).
     #[test]
     fn a_part_taken_out_as_it_comes_into_a_widget_is_left_uninked() {
-        let (mut app, warnings) = look_app();
-        app.add_systems(Update, strip.before_ignore_deferred(paint_newcomers));
-        // Every command of `Update` lands at its end, in the order of the
-        // systems: `strip`'s before the painter's.
-        app.edit_schedule(Update, |schedule| {
-            schedule.set_build_settings(bevy::ecs::schedule::ScheduleBuildSettings {
-                auto_insert_apply_deferred: false,
-                ..default()
+        alone(|| {
+            let (mut app, warnings) = look_app();
+            app.add_systems(Update, strip.before_ignore_deferred(paint_newcomers));
+            // Every command of `Update` lands at its end, in the order of the
+            // systems: `strip`'s before the painter's.
+            app.edit_schedule(Update, |schedule| {
+                schedule.set_build_settings(bevy::ecs::schedule::ScheduleBuildSettings {
+                    auto_insert_apply_deferred: false,
+                    ..default()
+                });
             });
-        });
-        let p = parts(&mut app);
-        app.insert_resource(Look(part_ink()));
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            let p = parts(&mut app);
+            app.insert_resource(Look(part_ink()));
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
 
-        let world = app.world_mut();
-        let text = |world: &mut World, parent| {
-            world
-                .spawn((Text::new("new"), Paint(TextColor(RED)), ChildOf(parent)))
-                .id()
-        };
-        let (plain, made, kept) = (
-            text(world, p.widget),
-            text(world, p.widget),
-            text(world, p.widget),
-        );
-        let label = text(world, p.widget);
-        let span = world
-            .spawn((
-                TextSpan::new("new"),
-                Paint(TextColor(GREEN)),
-                ChildOf(label),
-            ))
-            .id();
-        let boxed = world.spawn((Node::default(), ChildOf(p.widget))).id();
-        let boxed_text = text(world, boxed);
-        let icon = world
-            .spawn((
-                ImageNode::default(),
-                InkIcon,
-                Paint(ImageTint(GREEN)),
-                ChildOf(p.widget),
-            ))
-            .id();
-        let mark = world
-            .spawn((
-                Node::default(),
-                InkMark,
-                Paint(BorderColor::all(BLUE)),
-                ChildOf(p.widget),
-            ))
-            .id();
-        let control = text(world, p.widget);
-        app.insert_resource(Strip {
-            text: plain,
-            span,
-            icon,
-            mark,
-            made,
-            kept,
-            boxed,
+            let world = app.world_mut();
+            let text = |world: &mut World, parent| {
+                world
+                    .spawn((Text::new("new"), Paint(TextColor(RED)), ChildOf(parent)))
+                    .id()
+            };
+            let (plain, made, kept) = (
+                text(world, p.widget),
+                text(world, p.widget),
+                text(world, p.widget),
+            );
+            let label = text(world, p.widget);
+            let span = world
+                .spawn((
+                    TextSpan::new("new"),
+                    Paint(TextColor(GREEN)),
+                    ChildOf(label),
+                ))
+                .id();
+            let boxed = world.spawn((Node::default(), ChildOf(p.widget))).id();
+            let boxed_text = text(world, boxed);
+            let icon = world
+                .spawn((
+                    ImageNode::default(),
+                    InkIcon,
+                    Paint(ImageTint(GREEN)),
+                    ChildOf(p.widget),
+                ))
+                .id();
+            let mark = world
+                .spawn((
+                    Node::default(),
+                    InkMark,
+                    Paint(BorderColor::all(BLUE)),
+                    ChildOf(p.widget),
+                ))
+                .id();
+            let control = text(world, p.widget);
+            app.insert_resource(Strip {
+                text: plain,
+                span,
+                icon,
+                mark,
+                made,
+                kept,
+                boxed,
+            });
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            let world = app.world();
+            for text in [plain, span, made, kept, boxed_text] {
+                assert!(world.get::<Inked<TextColor>>(text).is_none(), "{text}");
+            }
+            assert!(world.get::<Inked<ImageTint>>(icon).is_none(), "the icon");
+            assert!(world.get::<Inked<BorderColor>>(mark).is_none(), "the mark");
+            for text in [plain, made, kept, boxed_text] {
+                assert_eq!(glyphs(&app, text), RED, "its own paint");
+            }
+            assert_eq!(glyphs(&app, span), GREEN, "its own paint");
+            assert_eq!(tint(&app, icon), GREEN, "its own paint");
+            assert_eq!(border(&app, mark), BLUE, "its own paint");
+            assert_eq!(glyphs(&app, label), GOLD, "a text still, inked");
+            assert_eq!(glyphs(&app, control), GOLD, "inked");
         });
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        let world = app.world();
-        for text in [plain, span, made, kept, boxed_text] {
-            assert!(world.get::<Inked<TextColor>>(text).is_none(), "{text}");
-        }
-        assert!(world.get::<Inked<ImageTint>>(icon).is_none(), "the icon");
-        assert!(world.get::<Inked<BorderColor>>(mark).is_none(), "the mark");
-        for text in [plain, made, kept, boxed_text] {
-            assert_eq!(glyphs(&app, text), RED, "its own paint");
-        }
-        assert_eq!(glyphs(&app, span), GREEN, "its own paint");
-        assert_eq!(tint(&app, icon), GREEN, "its own paint");
-        assert_eq!(border(&app, mark), BLUE, "its own paint");
-        assert_eq!(glyphs(&app, label), GOLD, "a text still, inked");
-        assert_eq!(glyphs(&app, control), GOLD, "inked");
     }
 
     /// The first look [`first_look`] gives a widget the [`look`] leaves
@@ -2039,35 +2073,37 @@ mod tests {
     /// own green).
     #[test]
     fn a_text_moved_into_a_widget_as_its_look_is_first_drawn_is_inked() {
-        let (mut app, warnings) = look_app();
-        app.add_systems(Update, first_look.after_ignore_deferred(paint_newcomers));
-        let s = scene(&mut app);
-        let world = app.world_mut();
-        let new = world
-            .spawn((
-                Node::default(),
-                ContentInk::default(),
-                Unlooked,
-                ChildOf(s.root),
-            ))
-            .id();
-        let plain = world.spawn((Node::default(), ChildOf(s.root))).id();
-        app.insert_resource(Look(ink(GOLD)));
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        alone(|| {
+            let (mut app, warnings) = look_app();
+            app.add_systems(Update, first_look.after_ignore_deferred(paint_newcomers));
+            let s = scene(&mut app);
+            let world = app.world_mut();
+            let new = world
+                .spawn((
+                    Node::default(),
+                    ContentInk::default(),
+                    Unlooked,
+                    ChildOf(s.root),
+                ))
+                .id();
+            let plain = world.spawn((Node::default(), ChildOf(s.root))).id();
+            app.insert_resource(Look(ink(GOLD)));
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
 
-        let world = app.world_mut();
-        for text in [s.raw, s.painted] {
-            world.entity_mut(text).insert(ChildOf(new));
-        }
-        world.entity_mut(s.boxed).insert(ChildOf(plain));
-        app.insert_resource(FirstLook(new, ink(BLUE)));
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        for text in [s.raw, s.painted] {
-            let inked = app.world().get::<Inked<TextColor>>(text);
-            assert_eq!(inked.map(Inked::colour), Some(BLUE), "{text}");
-        }
-        assert_eq!(glyphs(&app, s.painted), BLUE, "over its red");
-        assert_eq!(glyphs(&app, s.boxed_painted), GREEN, "its own paint");
+            let world = app.world_mut();
+            for text in [s.raw, s.painted] {
+                world.entity_mut(text).insert(ChildOf(new));
+            }
+            world.entity_mut(s.boxed).insert(ChildOf(plain));
+            app.insert_resource(FirstLook(new, ink(BLUE)));
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            for text in [s.raw, s.painted] {
+                let inked = app.world().get::<Inked<TextColor>>(text);
+                assert_eq!(inked.map(Inked::colour), Some(BLUE), "{text}");
+            }
+            assert_eq!(glyphs(&app, s.painted), BLUE, "over its red");
+            assert_eq!(glyphs(&app, s.boxed_painted), GREEN, "its own paint");
+        });
     }
 
     /// Where [`move_into`] moves the parts it names: into `to`.
@@ -2102,60 +2138,62 @@ mod tests {
     /// (ruled out by the mark in the mark ink).
     #[test]
     fn a_part_moved_into_another_widget_as_its_cover_lands_takes_that_widgets_ink() {
-        let (mut app, warnings) = look_app();
-        app.add_systems(Update, move_into.before_ignore_deferred(paint_newcomers));
-        // Every command of `Update` lands at its end, in the order of the
-        // systems: `move_into`'s before the painter's.
-        app.edit_schedule(Update, |schedule| {
-            schedule.set_build_settings(bevy::ecs::schedule::ScheduleBuildSettings {
-                auto_insert_apply_deferred: false,
-                ..default()
+        alone(|| {
+            let (mut app, warnings) = look_app();
+            app.add_systems(Update, move_into.before_ignore_deferred(paint_newcomers));
+            // Every command of `Update` lands at its end, in the order of the
+            // systems: `move_into`'s before the painter's.
+            app.edit_schedule(Update, |schedule| {
+                schedule.set_build_settings(bevy::ecs::schedule::ScheduleBuildSettings {
+                    auto_insert_apply_deferred: false,
+                    ..default()
+                });
             });
-        });
-        let s = scene(&mut app);
-        let world = app.world_mut();
-        let other_ink = Ink {
-            text: VIOLET,
-            mark: BLUE,
-        };
-        let other = world
-            .spawn((
-                Node::default(),
-                ContentInk(Some(other_ink)),
-                Unlooked,
-                ChildOf(s.root),
-            ))
-            .id();
-        let plain = world.spawn((Node::default(), ChildOf(s.root))).id();
-        app.insert_resource(Look(part_ink()));
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        assert_eq!(glyphs(&app, s.painted), GOLD, "inked by its widget");
+            let s = scene(&mut app);
+            let world = app.world_mut();
+            let other_ink = Ink {
+                text: VIOLET,
+                mark: BLUE,
+            };
+            let other = world
+                .spawn((
+                    Node::default(),
+                    ContentInk(Some(other_ink)),
+                    Unlooked,
+                    ChildOf(s.root),
+                ))
+                .id();
+            let plain = world.spawn((Node::default(), ChildOf(s.root))).id();
+            app.insert_resource(Look(part_ink()));
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            assert_eq!(glyphs(&app, s.painted), GOLD, "inked by its widget");
 
-        let world = app.world_mut();
-        let text = world
-            .spawn((Text::new("new"), Paint(TextColor(RED)), ChildOf(s.widget)))
-            .id();
-        let mark = world
-            .spawn((
-                Node::default(),
-                InkMark,
-                Paint(BorderColor::all(RED)),
-                ChildOf(s.widget),
-            ))
-            .id();
-        world.entity_mut(s.painted).insert(ChildOf(plain));
-        app.insert_resource(MoveInto {
-            parts: vec![text, mark, s.painted],
-            to: other,
+            let world = app.world_mut();
+            let text = world
+                .spawn((Text::new("new"), Paint(TextColor(RED)), ChildOf(s.widget)))
+                .id();
+            let mark = world
+                .spawn((
+                    Node::default(),
+                    InkMark,
+                    Paint(BorderColor::all(RED)),
+                    ChildOf(s.widget),
+                ))
+                .id();
+            world.entity_mut(s.painted).insert(ChildOf(plain));
+            app.insert_resource(MoveInto {
+                parts: vec![text, mark, s.painted],
+                to: other,
+            });
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            for text in [text, s.painted] {
+                let inked = app.world().get::<Inked<TextColor>>(text);
+                assert_eq!(inked.map(Inked::colour), Some(VIOLET), "{text}");
+                assert_eq!(glyphs(&app, text), VIOLET, "the second widget's ink");
+            }
+            let inked = app.world().get::<Inked<BorderColor>>(mark);
+            assert_eq!(inked.map(Inked::colour), Some(BLUE), "the mark ink");
+            assert_eq!(border(&app, mark), BLUE, "the second widget's mark ink");
         });
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        for text in [text, s.painted] {
-            let inked = app.world().get::<Inked<TextColor>>(text);
-            assert_eq!(inked.map(Inked::colour), Some(VIOLET), "{text}");
-            assert_eq!(glyphs(&app, text), VIOLET, "the second widget's ink");
-        }
-        let inked = app.world().get::<Inked<BorderColor>>(mark);
-        assert_eq!(inked.map(Inked::colour), Some(BLUE), "the mark ink");
-        assert_eq!(border(&app, mark), BLUE, "the second widget's mark ink");
     }
 }

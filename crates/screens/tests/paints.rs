@@ -27,7 +27,7 @@ use neon_ui::{
     theme::Tint as NeonTint,
 };
 use pastel_ui::{containers::PastelModal, controls::PastelCheckbox};
-use ui_testkit::{Warnings, frames, layout_app, load_faces, one, rect, showing, touch};
+use ui_testkit::{Warnings, alone, frames, layout_app, load_faces, one, rect, showing, touch};
 
 /// Frames for a screen to be in place: a chart draws its parts a frame after
 /// it is laid out.
@@ -206,8 +206,8 @@ fn restyle(app: &mut App) {
 /// A screen in `kit`, its window `height` dp tall, listened to before
 /// `scene` is spawned on it, so that every write its kit warns of is heard.
 fn listened(height: u32, kit: fn(u32) -> App, scene: impl Scene) -> (App, Warnings) {
-    let mut app = kit(height);
-    let warnings = Warnings::listen(&mut app);
+    let app = kit(height);
+    let warnings = Warnings::listen();
     (showing(app, scene, IN_PLACE), warnings)
 }
 
@@ -228,38 +228,40 @@ fn listened(height: u32, kit: fn(u32) -> App, scene: impl Scene) -> (App, Warnin
 /// image's tint, Bevy's white text), warned of as each screen fades.
 #[test]
 fn every_colour_a_kit_draws_on_a_screen_is_a_paint() {
-    let neon_extras = bsn! {
-        Node Children [
-            @NeonCallout { @color: {NeonTint::FORWARD} }
-            --
-            @NeonLegend { @entries: vec![LegendEntry::new("YOU", NeonTint::POINTER)] }
-            --
-            @NeonModal
-        ]
-    };
-    let pastel_extras = bsn! {
-        Node Children [ @PastelModal ]
-    };
-    let pastel = |_| pastel();
-    check(
-        "neon tea party",
-        listened(900, neon, screens::neon::tea_party()),
-    );
-    check(
-        "neon gallery",
-        listened(500, neon, screens::neon::gallery()),
-    );
-    check("neon list", listened(900, neon, screens::neon::list(3)));
-    check("neon extras", listened(900, neon, neon_extras));
-    check(
-        "pastel tea party",
-        listened(900, pastel, screens::pastel::tea_party()),
-    );
-    check(
-        "pastel list",
-        listened(900, pastel, screens::pastel::list(3)),
-    );
-    check("pastel extras", listened(900, pastel, pastel_extras));
+    alone(|| {
+        let neon_extras = bsn! {
+            Node Children [
+                @NeonCallout { @color: {NeonTint::FORWARD} }
+                --
+                @NeonLegend { @entries: vec![LegendEntry::new("YOU", NeonTint::POINTER)] }
+                --
+                @NeonModal
+            ]
+        };
+        let pastel_extras = bsn! {
+            Node Children [ @PastelModal ]
+        };
+        let pastel = |_| pastel();
+        check(
+            "neon tea party",
+            listened(900, neon, screens::neon::tea_party()),
+        );
+        check(
+            "neon gallery",
+            listened(500, neon, screens::neon::gallery()),
+        );
+        check("neon list", listened(900, neon, screens::neon::list(3)));
+        check("neon extras", listened(900, neon, neon_extras));
+        check(
+            "pastel tea party",
+            listened(900, pastel, screens::pastel::tea_party()),
+        );
+        check(
+            "pastel list",
+            listened(900, pastel, screens::pastel::list(3)),
+        );
+        check("pastel extras", listened(900, pastel, pastel_extras));
+    });
 }
 
 /// Checks the screen `name` as it spawned, restyled, and, for the

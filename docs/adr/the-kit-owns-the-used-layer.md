@@ -938,6 +938,13 @@ code follows them:
   (`ui_testkit::Warnings`): tracing's callsite interest is one cache for
   every thread, so a subscriber of the test's thread alone could be left
   out of it, and miss warnings once they came from two phases.
+- **A test that listens runs alone, in a process of its own**
+  (`ui_testkit::alone`), and hears every thread of it. With Bevy's
+  `multi_threaded`, a game's most likely, an app's systems and tasks run
+  on a pool all the process's apps share, and a thread waiting in a
+  scope runs other apps' tasks: neither a thread nor a span is one
+  test's, and a listener of the test's thread would miss its app's
+  warnings from the pool, and hear another test's.
 
 ## Consequences
 

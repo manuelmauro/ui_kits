@@ -1355,7 +1355,7 @@ pub(crate) mod tests {
         },
     };
     use std::time::Duration;
-    pub(crate) use ui_testkit::Warnings;
+    pub(crate) use ui_testkit::{Warnings, alone};
 
     use super::*;
     use crate::{
@@ -2038,13 +2038,13 @@ pub(crate) mod tests {
     /// out by none for the painted node and the root).
     #[test]
     fn a_raw_coloured_node_under_a_fade_is_not_faded_and_is_warned_of_once() {
-        each_fixture!(raw_under_a_fade);
+        alone(|| each_fixture!(raw_under_a_fade));
     }
 
     fn raw_under_a_fade<C: Fixture>() {
         let name = ShortName::of::<C>();
         let mut app = app();
-        let warnings = Warnings::listen(&mut app);
+        let warnings = Warnings::listen();
         let root = root(&mut app);
         let painted = painted::<C>(&mut app, RED, Some(root));
         // A text's own colour painted too, on the painted node alone.
@@ -2106,39 +2106,41 @@ pub(crate) mod tests {
     /// comes under a fade looked at (ruled out by the write).
     #[test]
     fn a_raw_colour_is_warned_of_once_for_each_stay_under_a_fade() {
-        let mut app = app();
-        let warnings = Warnings::listen(&mut app);
-        let root = root(&mut app);
-        let raw = app
-            .world_mut()
-            .spawn((Node::default(), BackgroundColor(BLUE), ChildOf(root)))
-            .id();
-        let later = app.world_mut().spawn((Node::default(), ChildOf(root))).id();
-        app.update();
-        let expected = |entity: Entity| {
-            if cfg!(debug_assertions) {
-                vec![format!(
-                    "{entity}: it is under a fade, but has colours of its own, \
-                     which no fade dims: give it Paint<BackgroundColor> instead"
-                )]
-            } else {
-                Vec::new()
-            }
-        };
-        let fade = FadeOut::new(1.0, AfterFade::Stay);
-        app.world_mut().entity_mut(root).insert(fade);
-        assert_eq!(warnings.in_a_frame(&mut app), expected(raw), "first");
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        app.world_mut().get_mut::<BackgroundColor>(later).unwrap().0 = GREEN;
-        assert_eq!(warnings.in_a_frame(&mut app), expected(later), "written");
-        app.world_mut().entity_mut(root).remove::<FadeOut>();
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        app.world_mut().entity_mut(root).insert(fade);
-        let mut again = warnings.in_a_frame(&mut app);
-        again.sort();
-        let mut both = [expected(raw), expected(later)].concat();
-        both.sort();
-        assert_eq!(again, both, "again");
+        alone(|| {
+            let mut app = app();
+            let warnings = Warnings::listen();
+            let root = root(&mut app);
+            let raw = app
+                .world_mut()
+                .spawn((Node::default(), BackgroundColor(BLUE), ChildOf(root)))
+                .id();
+            let later = app.world_mut().spawn((Node::default(), ChildOf(root))).id();
+            app.update();
+            let expected = |entity: Entity| {
+                if cfg!(debug_assertions) {
+                    vec![format!(
+                        "{entity}: it is under a fade, but has colours of its own, \
+                         which no fade dims: give it Paint<BackgroundColor> instead"
+                    )]
+                } else {
+                    Vec::new()
+                }
+            };
+            let fade = FadeOut::new(1.0, AfterFade::Stay);
+            app.world_mut().entity_mut(root).insert(fade);
+            assert_eq!(warnings.in_a_frame(&mut app), expected(raw), "first");
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            app.world_mut().get_mut::<BackgroundColor>(later).unwrap().0 = GREEN;
+            assert_eq!(warnings.in_a_frame(&mut app), expected(later), "written");
+            app.world_mut().entity_mut(root).remove::<FadeOut>();
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            app.world_mut().entity_mut(root).insert(fade);
+            let mut again = warnings.in_a_frame(&mut app);
+            again.sort();
+            let mut both = [expected(raw), expected(later)].concat();
+            both.sort();
+            assert_eq!(again, both, "again");
+        });
     }
 
     /// A raw colour that is clear under a fade is not warned of, for every
@@ -2150,13 +2152,13 @@ pub(crate) mod tests {
     /// node, and one of the blue).
     #[test]
     fn a_clear_raw_colour_under_a_fade_is_not_warned_of() {
-        each_fixture!(clear_raw_under_a_fade);
+        alone(|| each_fixture!(clear_raw_under_a_fade));
     }
 
     fn clear_raw_under_a_fade<C: Fixture>() {
         let name = ShortName::of::<C>();
         let mut app = app();
-        let warnings = Warnings::listen(&mut app);
+        let warnings = Warnings::listen();
         let root = root(&mut app);
         let clear = raw::<C>(&mut app, Color::NONE, Some(root));
         let shows = raw::<C>(&mut app, BLUE, Some(root));
@@ -2188,37 +2190,40 @@ pub(crate) mod tests {
     /// it is new under the fade (ruled out by the warning).
     #[test]
     fn a_raw_colour_spawned_under_a_fade_in_last_is_warned_of() {
-        let mut app = app();
-        let warnings = Warnings::listen(&mut app);
-        let root = root(&mut app);
-        app.world_mut()
-            .entity_mut(root)
-            .insert(FadeOut::new(1.0, AfterFade::Stay));
-        app.update();
-        let mut once = true;
-        app.add_systems(Last, move |mut commands: Commands| {
-            if std::mem::take(&mut once) {
-                commands.spawn((Node::default(), BackgroundColor(BLUE), ChildOf(root)));
+        alone(|| {
+            let mut app = app();
+            let warnings = Warnings::listen();
+            let root = root(&mut app);
+            app.world_mut()
+                .entity_mut(root)
+                .insert(FadeOut::new(1.0, AfterFade::Stay));
+            app.update();
+            let mut once = true;
+            app.add_systems(Last, move |mut commands: Commands| {
+                if std::mem::take(&mut once) {
+                    commands.spawn((Node::default(), BackgroundColor(BLUE), ChildOf(root)));
+                }
+            });
+            let mut heard = Vec::new();
+            for _ in 0..3 {
+                heard.extend(warnings.in_a_frame(&mut app));
             }
+            let raw = app
+                .world_mut()
+                .query_filtered::<Entity, (With<BackgroundColor>, Without<Paint<BackgroundColor>>)>(
+                )
+                .single(app.world())
+                .unwrap();
+            let expected = if cfg!(debug_assertions) {
+                vec![format!(
+                    "{raw}: it is under a fade, but has colours of its own, \
+                     which no fade dims: give it Paint<BackgroundColor> instead"
+                )]
+            } else {
+                Vec::new()
+            };
+            assert_eq!(heard, expected);
         });
-        let mut heard = Vec::new();
-        for _ in 0..3 {
-            heard.extend(warnings.in_a_frame(&mut app));
-        }
-        let raw = app
-            .world_mut()
-            .query_filtered::<Entity, (With<BackgroundColor>, Without<Paint<BackgroundColor>>)>()
-            .single(app.world())
-            .unwrap();
-        let expected = if cfg!(debug_assertions) {
-            vec![format!(
-                "{raw}: it is under a fade, but has colours of its own, \
-                 which no fade dims: give it Paint<BackgroundColor> instead"
-            )]
-        } else {
-            Vec::new()
-        };
-        assert_eq!(heard, expected);
     }
 
     /// Every derivation draws a faded node with the share of each fade it
@@ -2352,7 +2357,7 @@ pub(crate) mod tests {
     /// in the first).
     #[test]
     fn a_write_to_a_painted_colour_is_undone_in_its_frame() {
-        each_fixture!(write_undone);
+        alone(|| each_fixture!(write_undone));
     }
 
     fn write_undone<C: Fixture>() {
@@ -2361,7 +2366,7 @@ pub(crate) mod tests {
         app.init_resource::<Overwrite>()
             .add_systems(Update, overwrite_each::<C, false>)
             .add_systems(Last, overwrite_each::<C, true>.before(UiPhase::FinalPaint));
-        let warnings = Warnings::listen(&mut app);
+        let warnings = Warnings::listen();
         let painted = painted::<C>(&mut app, RED, None);
         let raw = raw::<C>(&mut app, BLUE, None);
         assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
@@ -2416,7 +2421,7 @@ pub(crate) mod tests {
     /// drawn whole in the frame, and the warning).
     #[test]
     fn a_write_to_the_rest_of_a_painted_component_is_undone_in_its_frame() {
-        each_fixture!(rest_undone);
+        alone(|| each_fixture!(rest_undone));
     }
 
     fn rest_undone<C: Fixture>() {
@@ -2434,7 +2439,7 @@ pub(crate) mod tests {
         let mut app = app();
         app.init_resource::<Overwrite>()
             .add_systems(Update, overwrite_each::<C, false>);
-        let warnings = Warnings::listen(&mut app);
+        let warnings = Warnings::listen();
         let painted = painted::<C>(&mut app, RED, None);
         assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
         app.insert_resource(Overwrite {
@@ -2584,13 +2589,13 @@ pub(crate) mod tests {
     /// warning).
     #[test]
     fn a_keep_clone_leaves_a_node_its_own_colours_paint_and_draws_the_one_it_gives() {
-        each_fixture!(keep_clone);
+        alone(|| each_fixture!(keep_clone));
     }
 
     fn keep_clone<C: Fixture>() {
         let name = ShortName::of::<C>();
         let mut app = app();
-        let warnings = Warnings::listen(&mut app);
+        let warnings = Warnings::listen();
         let source = painted::<C>(&mut app, GREEN, None);
         let painted = painted::<C>(&mut app, BLUE, None);
         let raw = raw::<C>(&mut app, RED, None);
@@ -2747,37 +2752,39 @@ pub(crate) mod tests {
     /// by no warning in the frame each paint comes).
     #[test]
     fn a_paint_put_on_a_raw_colour_is_drawn_without_a_warning() {
-        let mut app = app();
-        let warnings = Warnings::listen(&mut app);
-        let (root, _) = painted_under_a_root(&mut app, GREEN);
-        let under = app
-            .world_mut()
-            .spawn((Node::default(), BackgroundColor(BLUE), ChildOf(root)))
-            .id();
-        let after = app
-            .world_mut()
-            .spawn((Node::default(), BackgroundColor(BLUE), ChildOf(root)))
-            .id();
-        app.world_mut()
-            .entity_mut(root)
-            .insert(FadeOut::new(1.0, AfterFade::Stay));
-        let raw = if cfg!(debug_assertions) { 2 } else { 0 };
-        assert_eq!(warnings.in_a_frame(&mut app).len(), raw, "the raw two");
-        for _ in 0..2 {
+        alone(|| {
+            let mut app = app();
+            let warnings = Warnings::listen();
+            let (root, _) = painted_under_a_root(&mut app, GREEN);
+            let under = app
+                .world_mut()
+                .spawn((Node::default(), BackgroundColor(BLUE), ChildOf(root)))
+                .id();
+            let after = app
+                .world_mut()
+                .spawn((Node::default(), BackgroundColor(BLUE), ChildOf(root)))
+                .id();
+            app.world_mut()
+                .entity_mut(root)
+                .insert(FadeOut::new(1.0, AfterFade::Stay));
+            let raw = if cfg!(debug_assertions) { 2 } else { 0 };
+            assert_eq!(warnings.in_a_frame(&mut app).len(), raw, "the raw two");
+            for _ in 0..2 {
+                assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            }
+            app.world_mut().entity_mut(under).insert(paint(RED));
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new(), "under");
+            let left = drawn(&app, root).alpha();
+            assert!(0.0 < left && left < 1.0, "fading: {left}");
+            assert_eq!(drawn(&app, under), faded(RED, left));
+            assert_eq!(drawn(&app, after), BLUE, "raw, not dimmed");
+            app.world_mut().entity_mut(root).remove::<FadeOut>();
             assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        }
-        app.world_mut().entity_mut(under).insert(paint(RED));
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new(), "under");
-        let left = drawn(&app, root).alpha();
-        assert!(0.0 < left && left < 1.0, "fading: {left}");
-        assert_eq!(drawn(&app, under), faded(RED, left));
-        assert_eq!(drawn(&app, after), BLUE, "raw, not dimmed");
-        app.world_mut().entity_mut(root).remove::<FadeOut>();
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        assert_eq!(drawn(&app, under), RED);
-        app.world_mut().entity_mut(after).insert(paint(RED));
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new(), "after");
-        assert_eq!(drawn(&app, after), RED);
+            assert_eq!(drawn(&app, under), RED);
+            app.world_mut().entity_mut(after).insert(paint(RED));
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new(), "after");
+            assert_eq!(drawn(&app, after), RED);
+        });
     }
 
     /// A write to a node's colour after its paint came, in the frame it
@@ -2787,27 +2794,29 @@ pub(crate) mod tests {
     /// made before it (ruled out by the warning).
     #[test]
     fn a_write_after_the_paint_came_in_its_frame_is_warned_of() {
-        let mut app = app();
-        app.init_resource::<Overwrite>()
-            .add_systems(Update, overwrite::<false>);
-        let warnings = Warnings::listen(&mut app);
-        let node = app
-            .world_mut()
-            .spawn((Node::default(), BackgroundColor(BLUE)))
-            .id();
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        app.world_mut().entity_mut(node).insert(paint(RED));
-        app.insert_resource(Overwrite {
-            update: Some(GREEN),
-            last: None,
-            ..default()
+        alone(|| {
+            let mut app = app();
+            app.init_resource::<Overwrite>()
+                .add_systems(Update, overwrite::<false>);
+            let warnings = Warnings::listen();
+            let node = app
+                .world_mut()
+                .spawn((Node::default(), BackgroundColor(BLUE)))
+                .id();
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            app.world_mut().entity_mut(node).insert(paint(RED));
+            app.insert_resource(Overwrite {
+                update: Some(GREEN),
+                last: None,
+                ..default()
+            });
+            let found = warnings.in_a_frame(&mut app);
+            assert_eq!(drawn(&app, node), RED, "undone");
+            #[cfg(debug_assertions)]
+            assert_eq!(found.len(), 1, "{found:?}");
+            #[cfg(not(debug_assertions))]
+            assert_eq!(found, Vec::<String>::new());
         });
-        let found = warnings.in_a_frame(&mut app);
-        assert_eq!(drawn(&app, node), RED, "undone");
-        #[cfg(debug_assertions)]
-        assert_eq!(found.len(), 1, "{found:?}");
-        #[cfg(not(debug_assertions))]
-        assert_eq!(found, Vec::<String>::new());
     }
 
     /// A write to a painted `C` made in `Last` after the paint is drawn
@@ -2817,7 +2826,7 @@ pub(crate) mod tests {
     /// paint changed (ruled out by the paint in the next frame).
     #[test]
     fn a_write_after_the_paint_is_drawn_is_undone_in_the_next_frame() {
-        each_fixture!(written_after);
+        alone(|| each_fixture!(written_after));
     }
 
     fn written_after<C: Fixture>() {
@@ -2825,7 +2834,7 @@ pub(crate) mod tests {
         let mut app = app();
         app.init_resource::<Overwrite>()
             .add_systems(Last, overwrite_each::<C, true>.after(UiPhase::FinalPaint));
-        let warnings = Warnings::listen(&mut app);
+        let warnings = Warnings::listen();
         let node = painted::<C>(&mut app, RED, None);
         app.update();
         app.insert_resource(Overwrite {
@@ -2907,34 +2916,36 @@ pub(crate) mod tests {
     /// two writes).
     #[test]
     fn a_node_painted_again_is_warned_of_again() {
-        let mut app = app();
-        app.init_resource::<Overwrite>()
-            .add_systems(Update, overwrite::<false>);
-        let warnings = Warnings::listen(&mut app);
-        let node = app.world_mut().spawn((Node::default(), paint(RED))).id();
-        app.update();
-        let write = Overwrite {
-            update: Some(GREEN),
-            last: None,
-            ..default()
-        };
-        let count = |app: &mut App| {
-            app.insert_resource(write);
-            let n = warnings.in_a_frame(app).len();
-            app.insert_resource(Overwrite::default());
+        alone(|| {
+            let mut app = app();
+            app.init_resource::<Overwrite>()
+                .add_systems(Update, overwrite::<false>);
+            let warnings = Warnings::listen();
+            let node = app.world_mut().spawn((Node::default(), paint(RED))).id();
             app.update();
-            n
-        };
-        let expected = if cfg!(debug_assertions) { 1 } else { 0 };
-        assert_eq!(count(&mut app), expected, "the first");
-        assert_eq!(count(&mut app), 0, "once");
-        app.world_mut()
-            .entity_mut(node)
-            .remove::<Paint<BackgroundColor>>();
-        app.update();
-        app.world_mut().entity_mut(node).insert(paint(RED));
-        app.update();
-        assert_eq!(count(&mut app), expected, "painted again");
+            let write = Overwrite {
+                update: Some(GREEN),
+                last: None,
+                ..default()
+            };
+            let count = |app: &mut App| {
+                app.insert_resource(write);
+                let n = warnings.in_a_frame(app).len();
+                app.insert_resource(Overwrite::default());
+                app.update();
+                n
+            };
+            let expected = if cfg!(debug_assertions) { 1 } else { 0 };
+            assert_eq!(count(&mut app), expected, "the first");
+            assert_eq!(count(&mut app), 0, "once");
+            app.world_mut()
+                .entity_mut(node)
+                .remove::<Paint<BackgroundColor>>();
+            app.update();
+            app.world_mut().entity_mut(node).insert(paint(RED));
+            app.update();
+            assert_eq!(count(&mut app), expected, "painted again");
+        });
     }
 
     /// An app that lays its nodes out, with fades and focus rings.
@@ -3050,50 +3061,52 @@ pub(crate) mod tests {
     /// of the plain node's raw outline).
     #[test]
     fn a_paint_taken_away_under_a_fade_leaves_a_plain_node_its_outline_and_an_indicator_none() {
-        let mut app = outline_app();
-        let warnings = Warnings::listen(&mut app);
-        let root = app
-            .world_mut()
-            .spawn((Node::default(), paint(Color::WHITE)))
-            .id();
-        let plain = app
-            .world_mut()
-            .spawn((Node::default(), Paint(gold()), ChildOf(root)))
-            .id();
-        let indicator = app
-            .world_mut()
-            .spawn((
-                Node::default(),
-                Paint(gold()),
-                crate::focus::FocusIndicator,
-                ChildOf(root),
-            ))
-            .id();
-        app.update();
-        app.world_mut()
-            .entity_mut(root)
-            .insert(FadeOut::new(1.0, AfterFade::Stay));
-        ui_testkit::frames(&mut app, 10);
-        for node in [plain, indicator] {
-            app.world_mut().entity_mut(node).remove::<Paint<Outline>>();
-        }
-        let mut warned = warnings.in_a_frame(&mut app);
-        let left = drawn(&app, root).alpha();
-        assert!(0.0 < left && left < 1.0, "fading: {left}");
-        assert_eq!(outline(&app, plain), Some(gold()), "in full");
-        assert_eq!(outline(&app, indicator), None, "the indicator");
-        app.world_mut().entity_mut(root).remove::<FadeOut>();
-        warned.extend(warnings.in_a_frame(&mut app));
-        assert_eq!(outline(&app, plain), Some(gold()), "after");
-        assert_eq!(outline(&app, indicator), None, "the indicator, after");
-        #[cfg(debug_assertions)]
-        {
-            assert_eq!(warned.len(), 1, "{warned:?}");
-            assert!(warned[0].contains(&format!("{plain}:")), "{warned:?}");
-            assert!(warned[0].contains("Paint<Outline>"), "{warned:?}");
-        }
-        #[cfg(not(debug_assertions))]
-        assert_eq!(warned, Vec::<String>::new());
+        alone(|| {
+            let mut app = outline_app();
+            let warnings = Warnings::listen();
+            let root = app
+                .world_mut()
+                .spawn((Node::default(), paint(Color::WHITE)))
+                .id();
+            let plain = app
+                .world_mut()
+                .spawn((Node::default(), Paint(gold()), ChildOf(root)))
+                .id();
+            let indicator = app
+                .world_mut()
+                .spawn((
+                    Node::default(),
+                    Paint(gold()),
+                    crate::focus::FocusIndicator,
+                    ChildOf(root),
+                ))
+                .id();
+            app.update();
+            app.world_mut()
+                .entity_mut(root)
+                .insert(FadeOut::new(1.0, AfterFade::Stay));
+            ui_testkit::frames(&mut app, 10);
+            for node in [plain, indicator] {
+                app.world_mut().entity_mut(node).remove::<Paint<Outline>>();
+            }
+            let mut warned = warnings.in_a_frame(&mut app);
+            let left = drawn(&app, root).alpha();
+            assert!(0.0 < left && left < 1.0, "fading: {left}");
+            assert_eq!(outline(&app, plain), Some(gold()), "in full");
+            assert_eq!(outline(&app, indicator), None, "the indicator");
+            app.world_mut().entity_mut(root).remove::<FadeOut>();
+            warned.extend(warnings.in_a_frame(&mut app));
+            assert_eq!(outline(&app, plain), Some(gold()), "after");
+            assert_eq!(outline(&app, indicator), None, "the indicator, after");
+            #[cfg(debug_assertions)]
+            {
+                assert_eq!(warned.len(), 1, "{warned:?}");
+                assert!(warned[0].contains(&format!("{plain}:")), "{warned:?}");
+                assert!(warned[0].contains("Paint<Outline>"), "{warned:?}");
+            }
+            #[cfg(not(debug_assertions))]
+            assert_eq!(warned, Vec::<String>::new());
+        });
     }
 
     /// A game's raw `Outline` on a node the kit draws an outline on is
@@ -3109,37 +3122,39 @@ pub(crate) mod tests {
     /// one for each node, over two frames of writes).
     #[test]
     fn a_raw_outline_where_the_kit_draws_one_is_undone_and_warned_of() {
-        let mut app = outline_app();
-        let warnings = Warnings::listen(&mut app);
-        let painted = app.world_mut().spawn((Node::default(), Paint(gold()))).id();
-        let indicator = app
-            .world_mut()
-            .spawn((Node::default(), crate::focus::FocusIndicator))
-            .id();
-        let plain = app.world_mut().spawn((Node::default(), gold())).id();
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        let mut warned = Vec::new();
-        for _ in 0..2 {
-            for node in [painted, indicator, plain] {
-                app.world_mut().entity_mut(node).insert(blue());
+        alone(|| {
+            let mut app = outline_app();
+            let warnings = Warnings::listen();
+            let painted = app.world_mut().spawn((Node::default(), Paint(gold()))).id();
+            let indicator = app
+                .world_mut()
+                .spawn((Node::default(), crate::focus::FocusIndicator))
+                .id();
+            let plain = app.world_mut().spawn((Node::default(), gold())).id();
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            let mut warned = Vec::new();
+            for _ in 0..2 {
+                for node in [painted, indicator, plain] {
+                    app.world_mut().entity_mut(node).insert(blue());
+                }
+                warned.extend(warnings.in_a_frame(&mut app));
+                assert_eq!(outline(&app, painted), Some(gold()), "the paint");
+                assert_eq!(laid_out(&app, painted), (6.0, 4.0), "laid out so");
+                assert_eq!(outline(&app, indicator), None, "none");
+                assert_eq!(outline(&app, plain), Some(blue()), "its own");
             }
-            warned.extend(warnings.in_a_frame(&mut app));
-            assert_eq!(outline(&app, painted), Some(gold()), "the paint");
-            assert_eq!(laid_out(&app, painted), (6.0, 4.0), "laid out so");
-            assert_eq!(outline(&app, indicator), None, "none");
-            assert_eq!(outline(&app, plain), Some(blue()), "its own");
-        }
-        #[cfg(debug_assertions)]
-        {
-            assert_eq!(warned.len(), 2, "{warned:?}");
-            for node in [painted, indicator] {
-                let named = format!("{node}");
-                assert!(warned.iter().any(|w| w.contains(&named)), "{warned:?}");
+            #[cfg(debug_assertions)]
+            {
+                assert_eq!(warned.len(), 2, "{warned:?}");
+                for node in [painted, indicator] {
+                    let named = format!("{node}");
+                    assert!(warned.iter().any(|w| w.contains(&named)), "{warned:?}");
+                }
+                assert!(warned.iter().all(|w| w.contains("Paint<Outline>")));
             }
-            assert!(warned.iter().all(|w| w.contains("Paint<Outline>")));
-        }
-        #[cfg(not(debug_assertions))]
-        assert_eq!(warned, Vec::<String>::new());
+            #[cfg(not(debug_assertions))]
+            assert_eq!(warned, Vec::<String>::new());
+        });
     }
 
     /// Whether the game writes a painted outline's colour, in `Last` before
@@ -3178,35 +3193,37 @@ pub(crate) mod tests {
     /// the outline is next laid out).
     #[test]
     fn a_write_to_one_field_of_a_painted_outline_is_warned_of() {
-        for colour in [true, false] {
-            let mut app = outline_app();
-            app.insert_resource(FieldWrite(None))
-                .add_systems(Last, write_a_field::<true>.before(UiPhase::FinalPaint));
-            app.add_systems(
-                PostUpdate,
-                write_a_field::<false>.in_set(UiPhase::AfterLayout),
-            );
-            let warnings = Warnings::listen(&mut app);
-            let node = app.world_mut().spawn((Node::default(), Paint(gold()))).id();
-            app.update();
-            app.insert_resource(FieldWrite(Some(colour)));
-            let mut warned = Vec::new();
-            for frame in 0..3 {
-                warned.extend(warnings.in_a_frame(&mut app));
-                if colour || frame > 0 {
-                    assert_eq!(outline(&app, node), Some(gold()), "{colour} {frame}");
-                } else {
-                    let written = Outline {
-                        width: px(9),
-                        ..gold()
-                    };
-                    assert_eq!(outline(&app, node), Some(written), "until laid out");
+        alone(|| {
+            for colour in [true, false] {
+                let mut app = outline_app();
+                app.insert_resource(FieldWrite(None))
+                    .add_systems(Last, write_a_field::<true>.before(UiPhase::FinalPaint));
+                app.add_systems(
+                    PostUpdate,
+                    write_a_field::<false>.in_set(UiPhase::AfterLayout),
+                );
+                let warnings = Warnings::listen();
+                let node = app.world_mut().spawn((Node::default(), Paint(gold()))).id();
+                app.update();
+                app.insert_resource(FieldWrite(Some(colour)));
+                let mut warned = Vec::new();
+                for frame in 0..3 {
+                    warned.extend(warnings.in_a_frame(&mut app));
+                    if colour || frame > 0 {
+                        assert_eq!(outline(&app, node), Some(gold()), "{colour} {frame}");
+                    } else {
+                        let written = Outline {
+                            width: px(9),
+                            ..gold()
+                        };
+                        assert_eq!(outline(&app, node), Some(written), "until laid out");
+                    }
                 }
+                assert_eq!(laid_out(&app, node), (6.0, 4.0), "{colour}");
+                let expected = if cfg!(debug_assertions) { 1 } else { 0 };
+                assert_eq!(warned.len(), expected, "{colour}: {warned:?}");
             }
-            assert_eq!(laid_out(&app, node), (6.0, 4.0), "{colour}");
-            let expected = if cfg!(debug_assertions) { 1 } else { 0 };
-            assert_eq!(warned.len(), expected, "{colour}: {warned:?}");
-        }
+        });
     }
 
     /// A clone that denies a node's `Paint<Outline>` copies its outline
@@ -3269,33 +3286,35 @@ pub(crate) mod tests {
     /// out).
     #[test]
     fn a_keep_clone_leaves_a_node_its_own_paint_and_draws_the_one_it_gives() {
-        let mut app = outline_app();
-        let warnings = Warnings::listen(&mut app);
-        let node = app.world_mut().spawn((Node::default(), Paint(gold()))).id();
-        let painted = app.world_mut().spawn((Node::default(), Paint(blue()))).id();
-        let raw = app.world_mut().spawn((Node::default(), blue())).id();
-        let ringed = app
-            .world_mut()
-            .spawn((Node::default(), crate::focus::FocusIndicator))
-            .id();
-        app.world_mut()
-            .resource_mut::<bevy::input_focus::InputFocusVisible>()
-            .0 = true;
-        app.world_mut()
-            .resource_mut::<bevy::input_focus::InputFocus>()
-            .set(ringed, bevy::input_focus::FocusCause::Navigated);
-        app.update();
-        let ring = app.world().resource::<crate::focus::FocusRing>().outline();
-        assert_eq!(outline(&app, ringed), Some(ring), "ringed");
-        for target in [painted, raw, ringed] {
-            crate::hold::How::Keep.clone::<()>(app.world_mut(), node, target);
-        }
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        assert_eq!(outline(&app, painted), Some(blue()), "its own paint");
-        assert_eq!(outline(&app, raw), Some(gold()), "the paint given");
-        assert_eq!(laid_out(&app, raw), (6.0, 4.0), "laid out so");
-        assert_eq!(outline(&app, ringed), Some(ring), "still ringed");
-        assert_eq!(laid_out(&app, ringed), (4.0, 6.0), "laid out as the ring");
+        alone(|| {
+            let mut app = outline_app();
+            let warnings = Warnings::listen();
+            let node = app.world_mut().spawn((Node::default(), Paint(gold()))).id();
+            let painted = app.world_mut().spawn((Node::default(), Paint(blue()))).id();
+            let raw = app.world_mut().spawn((Node::default(), blue())).id();
+            let ringed = app
+                .world_mut()
+                .spawn((Node::default(), crate::focus::FocusIndicator))
+                .id();
+            app.world_mut()
+                .resource_mut::<bevy::input_focus::InputFocusVisible>()
+                .0 = true;
+            app.world_mut()
+                .resource_mut::<bevy::input_focus::InputFocus>()
+                .set(ringed, bevy::input_focus::FocusCause::Navigated);
+            app.update();
+            let ring = app.world().resource::<crate::focus::FocusRing>().outline();
+            assert_eq!(outline(&app, ringed), Some(ring), "ringed");
+            for target in [painted, raw, ringed] {
+                crate::hold::How::Keep.clone::<()>(app.world_mut(), node, target);
+            }
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            assert_eq!(outline(&app, painted), Some(blue()), "its own paint");
+            assert_eq!(outline(&app, raw), Some(gold()), "the paint given");
+            assert_eq!(laid_out(&app, raw), (6.0, 4.0), "laid out so");
+            assert_eq!(outline(&app, ringed), Some(ring), "still ringed");
+            assert_eq!(laid_out(&app, ringed), (4.0, 6.0), "laid out as the ring");
+        });
     }
 
     /// A paint taken away from an indicator together with its marker, in
@@ -3350,54 +3369,56 @@ pub(crate) mod tests {
     /// such warning of the indicator).
     #[test]
     fn a_bare_indicators_outline_is_no_raw_colour_under_a_fade() {
-        let mut app = outline_app();
-        let warnings = Warnings::listen(&mut app);
-        let root = app
-            .world_mut()
-            .spawn((Node::default(), paint(Color::WHITE)))
-            .id();
-        let indicator = app
-            .world_mut()
-            .spawn((Node::default(), crate::focus::FocusIndicator, ChildOf(root)))
-            .id();
-        let plain = app
-            .world_mut()
-            .spawn((Node::default(), blue(), ChildOf(root)))
-            .id();
-        app.update();
-        app.world_mut()
-            .entity_mut(root)
-            .insert(FadeOut::new(1.0, AfterFade::Stay));
-        let mut heard = Vec::new();
-        for _ in 0..3 {
-            heard.extend(warnings.in_a_frame(&mut app));
-        }
-        app.add_systems(
-            Last,
-            (move |mut commands: Commands, mut once: Local<bool>| {
-                if !*once {
-                    *once = true;
-                    commands.entity(indicator).insert(blue());
-                }
-            })
-            .before(UiPhase::FinalPaint),
-        );
-        for _ in 0..2 {
-            heard.extend(warnings.in_a_frame(&mut app));
-        }
-        assert_eq!(outline(&app, indicator), None, "taken off");
-        assert_eq!(outline(&app, plain), Some(blue()), "the control, undimmed");
-        let under_a_fade: Vec<_> = heard
-            .iter()
-            .filter(|w| w.contains("under a fade"))
-            .collect();
-        #[cfg(debug_assertions)]
-        {
-            assert_eq!(under_a_fade.len(), 1, "{heard:?}");
-            assert!(under_a_fade[0].contains(&format!("{plain}:")), "{heard:?}");
-        }
-        #[cfg(not(debug_assertions))]
-        assert_eq!(under_a_fade, Vec::<&String>::new());
+        alone(|| {
+            let mut app = outline_app();
+            let warnings = Warnings::listen();
+            let root = app
+                .world_mut()
+                .spawn((Node::default(), paint(Color::WHITE)))
+                .id();
+            let indicator = app
+                .world_mut()
+                .spawn((Node::default(), crate::focus::FocusIndicator, ChildOf(root)))
+                .id();
+            let plain = app
+                .world_mut()
+                .spawn((Node::default(), blue(), ChildOf(root)))
+                .id();
+            app.update();
+            app.world_mut()
+                .entity_mut(root)
+                .insert(FadeOut::new(1.0, AfterFade::Stay));
+            let mut heard = Vec::new();
+            for _ in 0..3 {
+                heard.extend(warnings.in_a_frame(&mut app));
+            }
+            app.add_systems(
+                Last,
+                (move |mut commands: Commands, mut once: Local<bool>| {
+                    if !*once {
+                        *once = true;
+                        commands.entity(indicator).insert(blue());
+                    }
+                })
+                .before(UiPhase::FinalPaint),
+            );
+            for _ in 0..2 {
+                heard.extend(warnings.in_a_frame(&mut app));
+            }
+            assert_eq!(outline(&app, indicator), None, "taken off");
+            assert_eq!(outline(&app, plain), Some(blue()), "the control, undimmed");
+            let under_a_fade: Vec<_> = heard
+                .iter()
+                .filter(|w| w.contains("under a fade"))
+                .collect();
+            #[cfg(debug_assertions)]
+            {
+                assert_eq!(under_a_fade.len(), 1, "{heard:?}");
+                assert!(under_a_fade[0].contains(&format!("{plain}:")), "{heard:?}");
+            }
+            #[cfg(not(debug_assertions))]
+            assert_eq!(under_a_fade, Vec::<&String>::new());
+        });
     }
 
     /// Takes `C` off `nodes` once, in `Last` before the colours are drawn.
@@ -3431,13 +3452,13 @@ pub(crate) mod tests {
     /// none).
     #[test]
     fn a_colour_taken_off_a_painted_node_is_given_back_in_its_frame() {
-        each_fixture!(taken_off);
+        alone(|| each_fixture!(taken_off));
     }
 
     fn taken_off<C: Fixture>() {
         let name = ShortName::of::<C>();
         let mut app = app();
-        let warnings = Warnings::listen(&mut app);
+        let warnings = Warnings::listen();
         let root = root(&mut app);
         let under = painted::<C>(&mut app, RED, Some(root));
         let off = painted::<C>(&mut app, GREEN, None);
@@ -3475,17 +3496,19 @@ pub(crate) mod tests {
     /// out (ruled out by the outline back in the frame).
     #[test]
     fn an_outline_taken_off_a_painted_node_is_given_back_in_its_frame() {
-        let mut app = outline_app();
-        let warnings = Warnings::listen(&mut app);
-        let node = app.world_mut().spawn((Node::default(), Paint(gold()))).id();
-        app.update();
-        take_off::<Outline>(&mut app, vec![node]);
-        let warned = warnings.in_a_frame(&mut app);
-        assert_eq!(outline(&app, node), Some(gold()));
-        #[cfg(debug_assertions)]
-        assert_eq!(warned.len(), 1, "{warned:?}");
-        #[cfg(not(debug_assertions))]
-        assert_eq!(warned, Vec::<String>::new());
+        alone(|| {
+            let mut app = outline_app();
+            let warnings = Warnings::listen();
+            let node = app.world_mut().spawn((Node::default(), Paint(gold()))).id();
+            app.update();
+            take_off::<Outline>(&mut app, vec![node]);
+            let warned = warnings.in_a_frame(&mut app);
+            assert_eq!(outline(&app, node), Some(gold()));
+            #[cfg(debug_assertions)]
+            assert_eq!(warned.len(), 1, "{warned:?}");
+            #[cfg(not(debug_assertions))]
+            assert_eq!(warned, Vec::<String>::new());
+        });
     }
 
     /// A text drawn in `colour`, as its paint, under `parent`.
@@ -3577,75 +3600,77 @@ pub(crate) mod tests {
     /// the crop does, left unwarned (ruled out by the one warning).
     #[test]
     fn a_painted_tint_is_drawn_without_laying_its_image_out() {
-        let mut app = app();
-        let warnings = Warnings::listen(&mut app);
-        let root = root(&mut app);
-        let painted = app
-            .world_mut()
-            .spawn((image(Color::WHITE), Paint(ImageTint(RED)), ChildOf(root)))
-            .id();
-        let raw = app.world_mut().spawn((image(BLUE), ChildOf(root))).id();
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        let ticks = |app: &App| {
-            let image = app.world().entity(painted);
-            [
-                image.get_ref::<ImageNode>().unwrap().last_changed(),
-                image.get_ref::<ImageNodeSize>().unwrap().last_changed(),
-            ]
-        };
-        let tint = |app: &App, e: Entity| app.world().get::<ImageNode>(e).unwrap().color;
-        assert_eq!(tint(&app, painted), RED, "drawn");
-        let [laid, _] = ticks(&app);
-        app.world_mut()
-            .entity_mut(root)
-            .insert(FadeOut::new(1.0, AfterFade::Stay));
-        let mut warned = Vec::new();
-        for frame in 0..4 {
-            let [_, size] = ticks(&app);
-            warned.extend(warnings.in_a_frame(&mut app));
-            let [now, redrawn] = ticks(&app);
-            assert_eq!(now, laid, "not laid out, frame {frame}");
-            assert_ne!(redrawn, size, "drawn again, frame {frame}");
-        }
-        let left = drawn(&app, root).alpha();
-        assert!(0.0 < left && left < 1.0, "fading: {left}");
-        assert_eq!(tint(&app, painted), faded(RED, left), "dimmed once");
-        assert_eq!(tint(&app, raw), BLUE, "the raw one, not dimmed");
-        // The game's crop, in place, in every frame of the fade.
-        let crop = Rect::new(0.0, 0.0, 8.0, 8.0);
-        for _ in 0..3 {
-            app.world_mut().get_mut::<ImageNode>(painted).unwrap().rect = Some(crop);
-            warned.extend(warnings.in_a_frame(&mut app));
-        }
-        // The raw image is warned of, once, as a colour no fade dims.
-        let (under_a_fade, mut warned): (Vec<_>, Vec<_>) =
-            warned.into_iter().partition(|w| w.contains("under a fade"));
-        let raw_warned = if cfg!(debug_assertions) { 1 } else { 0 };
-        assert_eq!(under_a_fade.len(), raw_warned, "{under_a_fade:?}");
-        assert_eq!(warned, Vec::<String>::new(), "no write over the tint");
-        let left = drawn(&app, root).alpha();
-        assert_eq!(tint(&app, painted), faded(RED, left), "dimmed still");
-        let shown = app.world().get::<ImageNode>(painted).unwrap();
-        assert_eq!(shown.rect, Some(crop), "the game's crop");
-        // The game's tint, twice.
-        for _ in 0..2 {
-            app.world_mut().get_mut::<ImageNode>(painted).unwrap().color = GREEN;
-            warned.extend(warnings.in_a_frame(&mut app));
+        alone(|| {
+            let mut app = app();
+            let warnings = Warnings::listen();
+            let root = root(&mut app);
+            let painted = app
+                .world_mut()
+                .spawn((image(Color::WHITE), Paint(ImageTint(RED)), ChildOf(root)))
+                .id();
+            let raw = app.world_mut().spawn((image(BLUE), ChildOf(root))).id();
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            let ticks = |app: &App| {
+                let image = app.world().entity(painted);
+                [
+                    image.get_ref::<ImageNode>().unwrap().last_changed(),
+                    image.get_ref::<ImageNodeSize>().unwrap().last_changed(),
+                ]
+            };
+            let tint = |app: &App, e: Entity| app.world().get::<ImageNode>(e).unwrap().color;
+            assert_eq!(tint(&app, painted), RED, "drawn");
+            let [laid, _] = ticks(&app);
+            app.world_mut()
+                .entity_mut(root)
+                .insert(FadeOut::new(1.0, AfterFade::Stay));
+            let mut warned = Vec::new();
+            for frame in 0..4 {
+                let [_, size] = ticks(&app);
+                warned.extend(warnings.in_a_frame(&mut app));
+                let [now, redrawn] = ticks(&app);
+                assert_eq!(now, laid, "not laid out, frame {frame}");
+                assert_ne!(redrawn, size, "drawn again, frame {frame}");
+            }
             let left = drawn(&app, root).alpha();
-            assert_eq!(tint(&app, painted), faded(RED, left), "undone");
-        }
-        #[cfg(debug_assertions)]
-        {
-            assert_eq!(warned.len(), 1, "{warned:?}");
-            assert!(warned[0].contains(&format!("{painted}")), "{warned:?}");
-            assert!(warned[0].contains("Paint<ImageTint>"), "{warned:?}");
-        }
-        #[cfg(not(debug_assertions))]
-        assert_eq!(warned, Vec::<String>::new());
-        app.world_mut().entity_mut(root).remove::<FadeOut>();
-        app.update();
-        assert_eq!(tint(&app, painted), RED, "back in full");
-        assert_eq!(tint(&app, raw), BLUE, "the raw one, after");
+            assert!(0.0 < left && left < 1.0, "fading: {left}");
+            assert_eq!(tint(&app, painted), faded(RED, left), "dimmed once");
+            assert_eq!(tint(&app, raw), BLUE, "the raw one, not dimmed");
+            // The game's crop, in place, in every frame of the fade.
+            let crop = Rect::new(0.0, 0.0, 8.0, 8.0);
+            for _ in 0..3 {
+                app.world_mut().get_mut::<ImageNode>(painted).unwrap().rect = Some(crop);
+                warned.extend(warnings.in_a_frame(&mut app));
+            }
+            // The raw image is warned of, once, as a colour no fade dims.
+            let (under_a_fade, mut warned): (Vec<_>, Vec<_>) =
+                warned.into_iter().partition(|w| w.contains("under a fade"));
+            let raw_warned = if cfg!(debug_assertions) { 1 } else { 0 };
+            assert_eq!(under_a_fade.len(), raw_warned, "{under_a_fade:?}");
+            assert_eq!(warned, Vec::<String>::new(), "no write over the tint");
+            let left = drawn(&app, root).alpha();
+            assert_eq!(tint(&app, painted), faded(RED, left), "dimmed still");
+            let shown = app.world().get::<ImageNode>(painted).unwrap();
+            assert_eq!(shown.rect, Some(crop), "the game's crop");
+            // The game's tint, twice.
+            for _ in 0..2 {
+                app.world_mut().get_mut::<ImageNode>(painted).unwrap().color = GREEN;
+                warned.extend(warnings.in_a_frame(&mut app));
+                let left = drawn(&app, root).alpha();
+                assert_eq!(tint(&app, painted), faded(RED, left), "undone");
+            }
+            #[cfg(debug_assertions)]
+            {
+                assert_eq!(warned.len(), 1, "{warned:?}");
+                assert!(warned[0].contains(&format!("{painted}")), "{warned:?}");
+                assert!(warned[0].contains("Paint<ImageTint>"), "{warned:?}");
+            }
+            #[cfg(not(debug_assertions))]
+            assert_eq!(warned, Vec::<String>::new());
+            app.world_mut().entity_mut(root).remove::<FadeOut>();
+            app.update();
+            assert_eq!(tint(&app, painted), RED, "back in full");
+            assert_eq!(tint(&app, raw), BLUE, "the raw one, after");
+        });
     }
 
     /// A painted inline image's size, written by the game in place, is
@@ -3660,54 +3685,56 @@ pub(crate) mod tests {
     /// game's size under a fade is warned of (ruled out by no warning).
     #[test]
     fn an_inline_images_size_beside_a_painted_tint_is_laid_out_in_its_frame() {
-        let mut app = ui_testkit::layout_app(400, 400, AnimPlugin);
-        let warnings = Warnings::listen(&mut app);
-        let texture = app
-            .world_mut()
-            .resource_mut::<Assets<Image>>()
-            .add(Image::default());
-        let root = app
-            .world_mut()
-            .spawn((Node::default(), paint(Color::WHITE)))
-            .id();
-        let text = app.world_mut().spawn((Text::new("x"), ChildOf(root))).id();
-        let image = app
-            .world_mut()
-            .spawn((
-                InlineImage {
-                    image: texture,
-                    ..inline(Color::WHITE)
-                },
-                Paint(InlineImageTint(RED)),
-                ChildOf(text),
-            ))
-            .id();
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        let size = |app: &App| {
-            app.world()
-                .get::<bevy::text::InlineBox>(image)
-                .unwrap()
-                .size
-        };
-        let tint = |app: &App| app.world().get::<InlineImage>(image).unwrap().color;
-        assert_eq!(size(&app), Vec2::new(12.0, 7.0), "laid out");
-        assert_eq!(tint(&app), RED, "drawn");
-        app.world_mut()
-            .entity_mut(root)
-            .insert(FadeOut::new(1.0, AfterFade::Stay));
-        ui_testkit::frames(&mut app, 3);
-        let mut warned = Vec::new();
-        for width in [20.0, 26.0] {
-            app.world_mut().get_mut::<InlineImage>(image).unwrap().width = Some(width);
-            warned.extend(warnings.in_a_frame(&mut app));
-            assert_eq!(size(&app), Vec2::new(width, 7.0), "laid out in its frame");
-            let left = drawn(&app, root).alpha();
-            assert!(0.0 < left && left < 1.0, "fading: {left}");
-            assert_eq!(tint(&app), faded(RED, left), "dimmed once");
-        }
-        assert_eq!(warned, Vec::<String>::new());
-        let shown = app.world().get::<InlineImage>(image).unwrap();
-        assert_eq!(shown.width, Some(26.0), "the game's");
+        alone(|| {
+            let mut app = ui_testkit::layout_app(400, 400, AnimPlugin);
+            let warnings = Warnings::listen();
+            let texture = app
+                .world_mut()
+                .resource_mut::<Assets<Image>>()
+                .add(Image::default());
+            let root = app
+                .world_mut()
+                .spawn((Node::default(), paint(Color::WHITE)))
+                .id();
+            let text = app.world_mut().spawn((Text::new("x"), ChildOf(root))).id();
+            let image = app
+                .world_mut()
+                .spawn((
+                    InlineImage {
+                        image: texture,
+                        ..inline(Color::WHITE)
+                    },
+                    Paint(InlineImageTint(RED)),
+                    ChildOf(text),
+                ))
+                .id();
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            let size = |app: &App| {
+                app.world()
+                    .get::<bevy::text::InlineBox>(image)
+                    .unwrap()
+                    .size
+            };
+            let tint = |app: &App| app.world().get::<InlineImage>(image).unwrap().color;
+            assert_eq!(size(&app), Vec2::new(12.0, 7.0), "laid out");
+            assert_eq!(tint(&app), RED, "drawn");
+            app.world_mut()
+                .entity_mut(root)
+                .insert(FadeOut::new(1.0, AfterFade::Stay));
+            ui_testkit::frames(&mut app, 3);
+            let mut warned = Vec::new();
+            for width in [20.0, 26.0] {
+                app.world_mut().get_mut::<InlineImage>(image).unwrap().width = Some(width);
+                warned.extend(warnings.in_a_frame(&mut app));
+                assert_eq!(size(&app), Vec2::new(width, 7.0), "laid out in its frame");
+                let left = drawn(&app, root).alpha();
+                assert!(0.0 < left && left < 1.0, "fading: {left}");
+                assert_eq!(tint(&app), faded(RED, left), "dimmed once");
+            }
+            assert_eq!(warned, Vec::<String>::new());
+            let shown = app.world().get::<InlineImage>(image).unwrap();
+            assert_eq!(shown.width, Some(26.0), "the game's");
+        });
     }
 
     /// A tint written through [`ImageRedraw`] on a painted image, which
@@ -3721,32 +3748,34 @@ pub(crate) mod tests {
     /// red in the frame of the write).
     #[test]
     fn a_tint_written_through_image_redraw_over_a_paint_is_undone_in_its_frame() {
-        let mut app = app();
-        let warnings = Warnings::listen(&mut app);
-        let painted = app
-            .world_mut()
-            .spawn((image(Color::WHITE), Paint(ImageTint(RED))))
-            .id();
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        app.add_systems(
-            Update,
-            move |mut images: Query<ImageRedraw>, mut once: Local<bool>| {
-                if !*once {
-                    *once = true;
-                    images.get_mut(painted).unwrap().tint(GREEN);
-                }
-            },
-        );
-        let warned = warnings.in_a_frame(&mut app);
-        assert_eq!(
-            app.world().get::<ImageNode>(painted).unwrap().color,
-            RED,
-            "undone"
-        );
-        #[cfg(debug_assertions)]
-        assert_eq!(warned.len(), 1, "{warned:?}");
-        #[cfg(not(debug_assertions))]
-        assert_eq!(warned, Vec::<String>::new());
+        alone(|| {
+            let mut app = app();
+            let warnings = Warnings::listen();
+            let painted = app
+                .world_mut()
+                .spawn((image(Color::WHITE), Paint(ImageTint(RED))))
+                .id();
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            app.add_systems(
+                Update,
+                move |mut images: Query<ImageRedraw>, mut once: Local<bool>| {
+                    if !*once {
+                        *once = true;
+                        images.get_mut(painted).unwrap().tint(GREEN);
+                    }
+                },
+            );
+            let warned = warnings.in_a_frame(&mut app);
+            assert_eq!(
+                app.world().get::<ImageNode>(painted).unwrap().color,
+                RED,
+                "undone"
+            );
+            #[cfg(debug_assertions)]
+            assert_eq!(warned.len(), 1, "{warned:?}");
+            #[cfg(not(debug_assertions))]
+            assert_eq!(warned, Vec::<String>::new());
+        });
     }
 
     /// An image taken off a painted node and another put in its place, in
@@ -3763,40 +3792,42 @@ pub(crate) mod tests {
     /// its tint is not told (ruled out by one warning for each).
     #[test]
     fn an_image_put_in_place_of_a_painted_ones_is_drawn_over_without_a_warning() {
-        let mut app = app();
-        let warnings = Warnings::listen(&mut app);
-        let [now, later] = [(); 2].map(|_| {
-            app.world_mut()
-                .spawn((image(Color::WHITE), Paint(ImageTint(RED))))
-                .id()
-        });
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        let tint = |app: &App, e: Entity| app.world().get::<ImageNode>(e).unwrap().color;
-        for node in [now, later] {
-            app.world_mut().entity_mut(node).remove::<ImageNode>();
-        }
-        app.world_mut().entity_mut(now).insert(image(BLUE));
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new(), "now");
-        assert_eq!(tint(&app, now), RED, "drawn over in its frame");
-        app.world_mut().entity_mut(later).insert(image(GREEN));
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new(), "later");
-        assert_eq!(tint(&app, later), RED, "drawn over");
-        let mut warned = Vec::new();
-        for node in [now, later] {
-            app.world_mut().get_mut::<ImageNode>(node).unwrap().color = BLUE;
-            warned.extend(warnings.in_a_frame(&mut app));
-            assert_eq!(tint(&app, node), RED, "undone");
-        }
-        #[cfg(debug_assertions)]
-        {
-            assert_eq!(warned.len(), 2, "{warned:?}");
+        alone(|| {
+            let mut app = app();
+            let warnings = Warnings::listen();
+            let [now, later] = [(); 2].map(|_| {
+                app.world_mut()
+                    .spawn((image(Color::WHITE), Paint(ImageTint(RED))))
+                    .id()
+            });
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            let tint = |app: &App, e: Entity| app.world().get::<ImageNode>(e).unwrap().color;
             for node in [now, later] {
-                let named = format!("{node}");
-                assert!(warned.iter().any(|w| w.contains(&named)), "{warned:?}");
+                app.world_mut().entity_mut(node).remove::<ImageNode>();
             }
-        }
-        #[cfg(not(debug_assertions))]
-        assert_eq!(warned, Vec::<String>::new());
+            app.world_mut().entity_mut(now).insert(image(BLUE));
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new(), "now");
+            assert_eq!(tint(&app, now), RED, "drawn over in its frame");
+            app.world_mut().entity_mut(later).insert(image(GREEN));
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new(), "later");
+            assert_eq!(tint(&app, later), RED, "drawn over");
+            let mut warned = Vec::new();
+            for node in [now, later] {
+                app.world_mut().get_mut::<ImageNode>(node).unwrap().color = BLUE;
+                warned.extend(warnings.in_a_frame(&mut app));
+                assert_eq!(tint(&app, node), RED, "undone");
+            }
+            #[cfg(debug_assertions)]
+            {
+                assert_eq!(warned.len(), 2, "{warned:?}");
+                for node in [now, later] {
+                    let named = format!("{node}");
+                    assert!(warned.iter().any(|w| w.contains(&named)), "{warned:?}");
+                }
+            }
+            #[cfg(not(debug_assertions))]
+            assert_eq!(warned, Vec::<String>::new());
+        });
     }
 
     /// A paint of a tint taken away leaves the image the game's: a tint it
@@ -3808,26 +3839,28 @@ pub(crate) mod tests {
     /// it as the paint comes back (ruled out by no warning).
     #[test]
     fn a_tint_written_while_the_paint_was_away_is_drawn_over_without_a_warning() {
-        let mut app = app();
-        let warnings = Warnings::listen(&mut app);
-        let node = app
-            .world_mut()
-            .spawn((image(Color::WHITE), Paint(ImageTint(RED))))
-            .id();
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        let tint = |app: &App| app.world().get::<ImageNode>(node).unwrap().color;
-        app.world_mut()
-            .entity_mut(node)
-            .remove::<Paint<ImageTint>>();
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        app.world_mut().get_mut::<ImageNode>(node).unwrap().color = GREEN;
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        assert_eq!(tint(&app), GREEN, "the game's");
-        app.world_mut()
-            .entity_mut(node)
-            .insert(Paint(ImageTint(BLUE)));
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        assert_eq!(tint(&app), BLUE, "the paint's");
+        alone(|| {
+            let mut app = app();
+            let warnings = Warnings::listen();
+            let node = app
+                .world_mut()
+                .spawn((image(Color::WHITE), Paint(ImageTint(RED))))
+                .id();
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            let tint = |app: &App| app.world().get::<ImageNode>(node).unwrap().color;
+            app.world_mut()
+                .entity_mut(node)
+                .remove::<Paint<ImageTint>>();
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            app.world_mut().get_mut::<ImageNode>(node).unwrap().color = GREEN;
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            assert_eq!(tint(&app), GREEN, "the game's");
+            app.world_mut()
+                .entity_mut(node)
+                .insert(Paint(ImageTint(BLUE)));
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            assert_eq!(tint(&app), BLUE, "the paint's");
+        });
     }
 
     /// A text cursor's paint is drawn into Bevy's `TextCursorStyle` field
@@ -3908,81 +3941,83 @@ pub(crate) mod tests {
     /// the fade is over).
     #[test]
     fn a_painted_text_background_is_drawn_again_by_its_layout() {
-        let mut app = app();
-        let warnings = Warnings::listen(&mut app);
-        let root = root(&mut app);
-        let clear = GREEN.with_alpha(0.0);
-        let text = app
-            .world_mut()
-            .spawn((
-                Text::new("x"),
-                TextColor(clear),
-                Paint(TextBackgroundColor(RED)),
-                ChildOf(root),
-            ))
-            .id();
-        let span = app
-            .world_mut()
-            .spawn((
-                TextSpan::new("y"),
-                TextColor(clear),
-                Paint(TextBackgroundColor(BLUE)),
-                ChildOf(text),
-            ))
-            .id();
-        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
-        let tick = |app: &App, entity: Entity, layout: bool| {
-            let entity = app.world().entity(entity);
-            if layout {
-                entity
-                    .get_ref::<bevy::text::TextLayoutInfo>()
-                    .unwrap()
-                    .last_changed()
-            } else {
-                entity
-                    .get_ref::<TextBackgroundColor>()
-                    .unwrap()
-                    .last_changed()
-            }
-        };
-        let glyphs_at = |app: &App| {
-            let at = |e: Entity| {
-                app.world()
-                    .entity(e)
-                    .get_ref::<TextColor>()
-                    .unwrap()
-                    .last_changed()
+        alone(|| {
+            let mut app = app();
+            let warnings = Warnings::listen();
+            let root = root(&mut app);
+            let clear = GREEN.with_alpha(0.0);
+            let text = app
+                .world_mut()
+                .spawn((
+                    Text::new("x"),
+                    TextColor(clear),
+                    Paint(TextBackgroundColor(RED)),
+                    ChildOf(root),
+                ))
+                .id();
+            let span = app
+                .world_mut()
+                .spawn((
+                    TextSpan::new("y"),
+                    TextColor(clear),
+                    Paint(TextBackgroundColor(BLUE)),
+                    ChildOf(text),
+                ))
+                .id();
+            assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+            let tick = |app: &App, entity: Entity, layout: bool| {
+                let entity = app.world().entity(entity);
+                if layout {
+                    entity
+                        .get_ref::<bevy::text::TextLayoutInfo>()
+                        .unwrap()
+                        .last_changed()
+                } else {
+                    entity
+                        .get_ref::<TextBackgroundColor>()
+                        .unwrap()
+                        .last_changed()
+                }
             };
-            [at(text), at(span)]
-        };
-        let glyphs = glyphs_at(&app);
-        // Whether a frame marked the text's layout and the span's
-        // background, warning of nothing.
-        let marked = |app: &mut App| {
-            let before = [tick(app, text, true), tick(app, span, false)];
-            assert_eq!(warnings.in_a_frame(app), Vec::<String>::new());
-            let after = [tick(app, text, true), tick(app, span, false)];
-            [after[0] != before[0], after[1] != before[1]]
-        };
-        app.world_mut()
-            .entity_mut(root)
-            .insert(FadeOut::new(0.3, AfterFade::Stay));
-        for frame in 0..3 {
-            assert_eq!(marked(&mut app), [true, true], "as it fades, {frame}");
-        }
-        let left = drawn(&app, root).alpha();
-        assert!(0.0 < left && left < 1.0, "fading: {left}");
-        let background =
-            |app: &App, e: Entity| app.world().get::<TextBackgroundColor>(e).unwrap().0;
-        assert_eq!(background(&app, text), faded(RED, left), "dimmed once");
-        assert_eq!(background(&app, span), faded(BLUE, left), "dimmed once");
-        ui_testkit::frames(&mut app, 3);
-        assert_eq!(background(&app, text), faded(RED, 0.0), "faded out");
-        assert_eq!(marked(&mut app), [false, false], "over");
-        app.world_mut().entity_mut(root).remove::<FadeOut>();
-        assert_eq!(marked(&mut app), [true, true], "as the fade goes");
-        assert_eq!(background(&app, text), RED);
-        assert_eq!(background(&app, span), BLUE);
-        assert_eq!(glyphs_at(&app), glyphs, "the glyphs unmarked");
+            let glyphs_at = |app: &App| {
+                let at = |e: Entity| {
+                    app.world()
+                        .entity(e)
+                        .get_ref::<TextColor>()
+                        .unwrap()
+                        .last_changed()
+                };
+                [at(text), at(span)]
+            };
+            let glyphs = glyphs_at(&app);
+            // Whether a frame marked the text's layout and the span's
+            // background, warning of nothing.
+            let marked = |app: &mut App| {
+                let before = [tick(app, text, true), tick(app, span, false)];
+                assert_eq!(warnings.in_a_frame(app), Vec::<String>::new());
+                let after = [tick(app, text, true), tick(app, span, false)];
+                [after[0] != before[0], after[1] != before[1]]
+            };
+            app.world_mut()
+                .entity_mut(root)
+                .insert(FadeOut::new(0.3, AfterFade::Stay));
+            for frame in 0..3 {
+                assert_eq!(marked(&mut app), [true, true], "as it fades, {frame}");
+            }
+            let left = drawn(&app, root).alpha();
+            assert!(0.0 < left && left < 1.0, "fading: {left}");
+            let background =
+                |app: &App, e: Entity| app.world().get::<TextBackgroundColor>(e).unwrap().0;
+            assert_eq!(background(&app, text), faded(RED, left), "dimmed once");
+            assert_eq!(background(&app, span), faded(BLUE, left), "dimmed once");
+            ui_testkit::frames(&mut app, 3);
+            assert_eq!(background(&app, text), faded(RED, 0.0), "faded out");
+            assert_eq!(marked(&mut app), [false, false], "over");
+            app.world_mut().entity_mut(root).remove::<FadeOut>();
+            assert_eq!(marked(&mut app), [true, true], "as the fade goes");
+            assert_eq!(background(&app, text), RED);
+            assert_eq!(background(&app, span), BLUE);
+            assert_eq!(glyphs_at(&app), glyphs, "the glyphs unmarked");
+        });
     }
 }

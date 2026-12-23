@@ -20,24 +20,28 @@ fmt:
 # The kits must not lean on a Bevy feature a game may not turn on. The
 # first run builds them with only their own: the default members leave the
 # showcase out, and without `--all-targets` so are the dev-dependencies,
-# which turn on `debug`. The tests and the showcase are linted after.
+# which turn on `debug`. The tests and the showcase are linted after, and
+# with the showcase, ui_testkit's tests of Bevy's shared pool (see `test`).
 #
 # Run clippy on the kits alone, on their tests, and on the showcase
 clippy:
     cargo clippy -- -D warnings
     cargo clippy --all-targets -- -D warnings
-    cargo clippy -p showcase --all-targets -- -D warnings
+    cargo clippy -p showcase -p ui_testkit --all-targets --features ui_testkit/multi_threaded -- -D warnings
 
 # A snapshot that doesn't match fails, and nothing is written: `just
 # snapshots` to see and take the change. The showcase's tests play what
 # `just bench-render` times, with no window. They build Bevy again with all
 # of its features, as `just clippy` only checks it: a long first build.
 # They also check the book's includes and links (`just book-check`).
+# ui_testkit's tests run again in that build, whose Bevy has
+# `multi_threaded`, a game's most likely, and its pool every app of a
+# process shares: with its feature of that name, so do the tests of it.
 #
 # Run the tests of the kits, the benchmarks, the showcase and the book
 test:
     INSTA_UPDATE=no cargo test
-    cargo test -p showcase
+    cargo test -p showcase -p ui_testkit --features ui_testkit/multi_threaded
 
 # Run the tests, and review each changed snapshot (`tests/snapshots/`):
 # needs `cargo install cargo-insta`

@@ -4,16 +4,13 @@
 //!
 //! Development only. No kit depends on it outside its tests.
 
-use std::{cell::RefCell, collections::BTreeMap, time::Duration};
+use std::{collections::BTreeMap, process::Command, sync::Mutex, time::Duration};
 
 use bevy::{
     app::Plugins,
     asset::LoadState,
     camera::{CameraPlugin, NormalizedRenderTarget, RenderTargetInfo},
-    ecs::{
-        query::QueryFilter,
-        schedule::{ScheduleLabel, SingleThreadedExecutor},
-    },
+    ecs::query::QueryFilter,
     input::{
         InputPlugin,
         touch::{TouchInput, TouchPhase},
@@ -455,21 +452,65 @@ pub fn touch(app: &mut App, phase: TouchPhase, at: Vec2) {
     app.world_mut().write_message(WindowEvent::from(touch));
 }
 
-/// The messages logged at the warning level on this thread, while it
-/// listens: made by [`Warnings::listen`], which runs the app's frames on
-/// it. What the kits warn of (a write over what they draw, in a debug
-/// build) is heard this way.
+/// Names, in the environment of a process [`alone`] starts, the test the
+/// process runs alone.
+const ALONE: &str = "UI_TESTKIT_ALONE";
+
+/// Runs `test` in a process of its own: the test binary, started again to
+/// run this test alone, runs `test` in it. The test fails here if it
+/// fails there, with what it printed there. Whatever it does before it
+/// calls this runs in both.
+///
+/// What such a process does is the test's own. One running tests side by
+/// side is no test's: with Bevy's `multi_threaded`, every app's systems
+/// and tasks run on one pool its threads share, and a thread waiting in a
+/// scope (a schedule's, a parallel query's, transform propagation's)
+/// runs other apps' tasks as it waits, so no thread, the test's own
+/// included, runs one test alone.
+///
+/// A `#[should_panic]` test can't run alone: its panic would pass it in
+/// its process, and nothing would panic here.
+///
+/// # Panics
+///
+/// If the test fails in its process, or isn't run there: it is found by
+/// the name of the thread calling this, which the test harness gives it.
+pub fn alone(test: impl FnOnce()) {
+    let thread = std::thread::current();
+    let name = thread
+        .name()
+        .expect("the test is found by its thread's name, the test harness's");
+    if std::env::var_os(ALONE).is_some_and(|alone| alone == name) {
+        test();
+        return;
+    }
+    let run = Command::new(std::env::current_exe().expect("the test binary"))
+        .args([name, "--exact", "--include-ignored", "--test-threads=1"])
+        .env(ALONE, name)
+        .output()
+        .expect("the test binary runs");
+    let printed = String::from_utf8_lossy(&run.stdout) + String::from_utf8_lossy(&run.stderr);
+    assert!(
+        run.status.success() && printed.contains("test result: ok. 1 passed;"),
+        "{name}, run alone:\n{printed}"
+    );
+}
+
+/// The messages logged at the warning level in a test run [`alone`],
+/// while it listens: on any of its threads, so from all its app does,
+/// the tasks it leaves on Bevy's pools among them, and from nothing
+/// another test does. What the kits warn of (a write over what they draw,
+/// in a debug build) is heard this way.
 #[derive(Clone, Copy)]
 pub struct Warnings(());
 
-std::thread_local! {
-    static HEARD: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
-}
+/// What is heard, while [`Warnings`] listens.
+static HEARD: Mutex<Option<Vec<String>>> = Mutex::new(None);
 
-/// Hears every thread's warnings, for the one that logs each to keep if it
-/// listens: one subscriber for the whole run, so that what a callsite is
-/// listened for, which tracing keeps for every thread, is never worked out
-/// without it.
+/// Hears the warnings of every thread, for [`Warnings`] to keep: one
+/// subscriber for the whole process, so that what a callsite is listened
+/// for, which tracing keeps for every thread, is never worked out without
+/// it.
 struct Listener;
 
 impl<S: Subscriber> Layer<S> for Listener {
@@ -480,46 +521,53 @@ impl<S: Subscriber> Layer<S> for Listener {
                 self.0.push_str(&format!("{value:?}"));
             }
         }
-        if *event.metadata().level() == tracing::Level::WARN {
-            HEARD.with_borrow_mut(|heard| {
-                if let Some(heard) = heard {
-                    let mut message = String::new();
-                    event.record(&mut Message(&mut message));
-                    heard.push(message);
-                }
-            });
+        if *event.metadata().level() != tracing::Level::WARN {
+            return;
+        }
+        // Recorded before the lock is taken, so that a value logging as it
+        // is written out waits for nothing.
+        let mut message = String::new();
+        event.record(&mut Message(&mut message));
+        if let Some(heard) = HEARD.lock().unwrap().as_mut() {
+            heard.push(message);
         }
     }
 }
 
 impl Warnings {
-    /// Listens to `app`, whose `Update`, `PostUpdate` and `Last` it runs
-    /// on this thread from now on: a system run on another would warn
-    /// unheard. What is heard from then on is kept for
+    /// Listens to the test from now on: what is heard is kept for
     /// [`Warnings::heard`].
-    pub fn listen(app: &mut App) -> Self {
+    ///
+    /// # Panics
+    ///
+    /// If the test isn't run [`alone`], where what is heard would be any
+    /// test's.
+    pub fn listen() -> Self {
+        assert!(
+            std::env::var_os(ALONE).is_some(),
+            "a test listens to its warnings alone: run it in ui_testkit::alone"
+        );
         static LISTENING: std::sync::Once = std::sync::Once::new();
         LISTENING.call_once(|| {
             let subscriber = Registry::default().with(Listener);
             tracing::subscriber::set_global_default(subscriber)
                 .expect("no other subscriber in the tests");
         });
-        for label in [Update.intern(), PostUpdate.intern(), Last.intern()] {
-            app.edit_schedule(label, |schedule| {
-                schedule.set_executor(SingleThreadedExecutor::new());
-            });
-        }
-        HEARD.set(Some(Vec::new()));
+        *HEARD.lock().unwrap() = Some(Vec::new());
         Warnings(())
     }
 
-    /// What was warned of on this thread since it listened, or since this
-    /// or [`Warnings::in_a_frame`] last gave it.
+    /// What was warned of since the test listened, or since this or
+    /// [`Warnings::in_a_frame`] last gave it.
     pub fn heard(&self) -> Vec<String> {
-        HEARD.replace(Some(Vec::new())).unwrap_or_default()
+        HEARD
+            .lock()
+            .unwrap()
+            .replace(Vec::new())
+            .unwrap_or_default()
     }
 
-    /// Runs a frame, and gives what it warned of on this thread.
+    /// Runs a frame, and gives what was warned of in it.
     pub fn in_a_frame(&self, app: &mut App) -> Vec<String> {
         self.heard();
         app.update();
@@ -714,5 +762,127 @@ mod tests {
         }
         let changes = changes_in_a_frame(&mut app);
         assert_eq!(changes.get("BackgroundColor"), Some(&3));
+    }
+
+    /// A test that fails alone fails, with what it printed in its process.
+    ///
+    /// Wrong answer: an `alone` that runs nothing, or only reports that
+    /// its process ran, which every test run alone would pass. Ruled out
+    /// by: the failure, seen from the binary's process, with the
+    /// process's own message in it. In the test's process, the failure
+    /// caught is the closure's own panic, which this checks for no such
+    /// thing, so it fails there as it must.
+    #[test]
+    fn a_failure_alone_fails_the_test() {
+        let failed = std::panic::catch_unwind(|| alone(|| panic!("failed in its process")))
+            .expect_err("the test fails");
+        let message = failed.downcast_ref::<String>().map_or("", String::as_str);
+        assert!(
+            message.starts_with("tests::a_failure_alone_fails_the_test, run alone:")
+                && message.contains("failed in its process"),
+            "{message}"
+        );
+    }
+
+    /// A test listens to its warnings only alone.
+    ///
+    /// Wrong answer: a listener that hears its process's warnings in one
+    /// running tests side by side, which are any test's. Ruled out by:
+    /// the panic.
+    #[test]
+    #[should_panic(expected = "a test listens to its warnings alone")]
+    fn listening_outside_alone_is_refused() {
+        Warnings::listen();
+    }
+
+    /// With Bevy's `multi_threaded`, an app's systems and tasks run on one
+    /// pool all apps share.
+    #[cfg(feature = "multi_threaded")]
+    mod shared_pool {
+        use std::{
+            sync::{
+                Arc,
+                atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
+            },
+            time::Instant,
+        };
+
+        use bevy::tasks::{ComputeTaskPool, TaskPool};
+
+        use super::*;
+
+        /// While a test listens, another test warning, on its thread and
+        /// on the shared pool, is not heard.
+        ///
+        /// Wrong answer: a listener that hears a process running tests
+        /// side by side, every thread's. Ruled out by: the other test's
+        /// warnings, which the app waits for, a second at most, to be
+        /// logged twice while it listens (were the two tests in one
+        /// process, they would be, and heard). The app's own warning
+        /// beside them is heard, so the listener isn't deaf.
+        #[test]
+        fn another_tests_warnings_are_not_heard() {
+            let logged = Arc::new(AtomicUsize::new(0));
+            let stop = Arc::new(AtomicBool::new(false));
+            // The other test runs in the binary's process, beside this one
+            // and not in the process this one runs alone in.
+            let other = std::env::var_os(ALONE).is_none().then(|| {
+                let (logged, stop) = (logged.clone(), stop.clone());
+                std::thread::spawn(move || {
+                    let pool = ComputeTaskPool::get_or_init(TaskPool::default);
+                    while !stop.load(SeqCst) {
+                        warn!("another test's");
+                        pool.spawn(async { warn!("another test's, on the pool") })
+                            .detach();
+                        logged.fetch_add(1, SeqCst);
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                })
+            });
+            alone(|| {
+                let mut app = headless_app();
+                let warnings = Warnings::listen();
+                app.add_systems(Update, move || {
+                    warn!("the app's own");
+                    let (before, start) = (logged.load(SeqCst), Instant::now());
+                    while logged.load(SeqCst) < before + 2 && start.elapsed().as_secs() < 1 {
+                        std::thread::yield_now();
+                    }
+                });
+                assert_eq!(warnings.in_a_frame(&mut app), ["the app's own"]);
+            });
+            stop.store(true, SeqCst);
+            if let Some(other) = other {
+                other.join().unwrap();
+            }
+        }
+
+        /// The app's warnings are heard from every thread they are logged
+        /// on: a system's in a schedule run on the pool, and a task's the
+        /// app leaves on the pool.
+        ///
+        /// Wrong answer: a listener that hears its own thread, which runs
+        /// neither. Ruled out by: the two warnings beside the one the app
+        /// logs on it.
+        #[test]
+        fn the_apps_warnings_are_heard_from_every_thread() {
+            alone(|| {
+                let mut app = headless_app();
+                let warnings = Warnings::listen();
+                app.add_systems(PreUpdate, || warn!("in PreUpdate"))
+                    .add_systems(Update, || {
+                        warn!("in Update");
+                        let task =
+                            ComputeTaskPool::get().spawn(async { warn!("in a task on the pool") });
+                        while !task.is_finished() {
+                            std::thread::yield_now();
+                        }
+                    });
+                assert_eq!(
+                    warnings.in_a_frame(&mut app),
+                    ["in PreUpdate", "in Update", "in a task on the pool"]
+                );
+            });
+        }
     }
 }
