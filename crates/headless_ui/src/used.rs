@@ -191,11 +191,7 @@ macro_rules! drawn_as_itself {
             }
 
             fn shows(target: &Self) -> bool {
-                let mut shows = false;
-                target
-                    .clone()
-                    .each(None, |colour, _| shows |= colour.alpha() > 0.0);
-                shows
+                any_shows(target)
             }
         }
     };
@@ -248,6 +244,16 @@ pub(crate) trait UsedValue: Paintable {
     /// drawn in: one that isn't clear, which a fade would dim. For the
     /// warning of a raw colour under a fade ([`warn_of_raw_colours`]).
     fn shows(target: &Self::Target) -> bool;
+}
+
+/// Whether any colour of `target` shows: is not clear
+/// ([`UsedValue::shows`]).
+fn any_shows<T: Colours + Clone>(target: &T) -> bool {
+    let mut shows = false;
+    target
+        .clone()
+        .each(None, |colour, _| shows |= colour.alpha() > 0.0);
+    shows
 }
 
 /// A text's background is drawn whole, as a component of one colour, and
@@ -339,11 +345,7 @@ impl UsedValue for TextCursor {
     }
 
     fn shows(style: &TextCursorStyle) -> bool {
-        let mut shows = false;
-        style
-            .clone()
-            .each(None, |colour, _| shows |= colour.alpha() > 0.0);
-        shows
+        any_shows(style)
     }
 }
 
