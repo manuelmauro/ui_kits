@@ -248,6 +248,11 @@ pub(super) fn animate_skins(
             mut transform,
             pattern,
         ) = item;
+        if ink.0.is_none() && shown.0.is_some() {
+            // An ink taken away and given back, or given anew as none:
+            // what the widget showed is gone with it, so it is drawn again.
+            shown.0 = None;
+        }
         let look = skin.look(*state);
         let target = look.resolve(&palette);
         let shade = match shown.0 {

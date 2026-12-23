@@ -14,7 +14,7 @@ use headless_ui::{
     anim::{AfterFade, FadeOut},
     children::ReplaceChildrenExt,
     interaction::{Interactive, VisualState},
-    paint::{ImageTint, Paint},
+    paint::{ContentInk, ImageTint, Paint},
 };
 use pastel_ui::{
     PastelUiPlugin,
@@ -1114,4 +1114,40 @@ fn the_text_helpers_spawn_text_painted() {
         Some(&pastel_ui::paint::Paint(TextColor(muted)))
     );
     assert_eq!(world.get::<TextColor>(text).unwrap().0, muted);
+}
+
+/// A widget whose `ContentInk` a game takes away and gives back is drawn
+/// again as it comes back: its ink is its look's, and the text in it is
+/// drawn in that ink, over its own paint.
+///
+/// Wrong answer: the skin, settled on its look, drawing nothing new, so
+/// the ink given back stays none and the text in it in its own paint
+/// until the widget's state next changes (ruled out by the ink, and the
+/// text drawn in it, the frame after).
+#[test]
+fn a_widget_given_its_ink_back_is_drawn_again() {
+    let mut app = app();
+    let widget = skinned(&mut app, skin::BUTTON, ());
+    app.update();
+    let red = Color::srgb(1.0, 0.0, 0.0);
+    let text = app
+        .world_mut()
+        .spawn((Text::new("x"), Paint(TextColor(red)), ChildOf(widget)))
+        .id();
+    frames(&mut app, 3);
+    let ink = |app: &App| app.world().get::<ContentInk>(widget).unwrap().0;
+    let glyphs = |app: &App| app.world().get::<TextColor>(text).unwrap().0;
+    let drawn = ink(&app).expect("the look is drawn");
+    assert_eq!(glyphs(&app), drawn.text, "in the widget's ink");
+
+    app.world_mut().entity_mut(widget).remove::<ContentInk>();
+    app.update();
+    assert_eq!(glyphs(&app), red, "a widget no more: its own paint");
+
+    app.world_mut()
+        .entity_mut(widget)
+        .insert(ContentInk::default());
+    frames(&mut app, 2);
+    assert_eq!(ink(&app), Some(drawn), "its look's ink");
+    assert_eq!(glyphs(&app), drawn.text, "in the widget's ink again");
 }

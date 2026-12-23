@@ -55,8 +55,10 @@ pub struct Ink {
 }
 
 /// The [`Ink`] a widget paints its content with, as its look is now: none
-/// until the look is first drawn. Painting stops at an entity that has
-/// one: nested widgets paint their own content.
+/// until the look is first drawn, and a look that finds it none draws the
+/// widget whole, as one never drawn (so an ink a game takes away and
+/// gives back is drawn again). Painting stops at an entity that has one:
+/// nested widgets paint their own content.
 ///
 /// Given to a text, an icon or a mark inside another widget, as a kit's
 /// widget put on it brings it, it takes that widget's ink back off it as
