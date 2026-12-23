@@ -2125,6 +2125,48 @@ pub(crate) mod tests {
         assert_eq!(again, both, "again");
     }
 
+    /// A raw-coloured node a game spawns under a fade from `Last`, ordered
+    /// against none of the kit's systems, is warned of once, as one spawned
+    /// earlier in the frame is.
+    ///
+    /// Wrong answer: a node marked after the frame's shares are worked out
+    /// taken for one about to be let go, and passed over in the one frame
+    /// it is new under the fade (ruled out by the warning).
+    #[test]
+    fn a_raw_colour_spawned_under_a_fade_in_last_is_warned_of() {
+        let mut app = app();
+        let warnings = Warnings::listen(&mut app);
+        let root = root(&mut app);
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(1.0, AfterFade::Stay));
+        app.update();
+        let mut once = true;
+        app.add_systems(Last, move |mut commands: Commands| {
+            if std::mem::take(&mut once) {
+                commands.spawn((Node::default(), BackgroundColor(BLUE), ChildOf(root)));
+            }
+        });
+        let mut heard = Vec::new();
+        for _ in 0..3 {
+            heard.extend(warnings.in_a_frame(&mut app));
+        }
+        let raw = app
+            .world_mut()
+            .query_filtered::<Entity, (With<BackgroundColor>, Without<Paint<BackgroundColor>>)>()
+            .single(app.world())
+            .unwrap();
+        let expected = if cfg!(debug_assertions) {
+            vec![format!(
+                "{raw}: it is under a fade, but has colours of its own, \
+                 which no fade dims: give it Paint<BackgroundColor> instead"
+            )]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(heard, expected);
+    }
+
     /// Every derivation draws a faded node with the share of each fade it
     /// is under, worked out once in the frame: under two fades, both; moved
     /// from under one to under the other, in that frame, the share it is

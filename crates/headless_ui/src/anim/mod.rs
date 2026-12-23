@@ -168,10 +168,11 @@ struct Fading {
 /// hidden flag ([`HiddenFlag`]), set, by the rule of [`crate::hold`]. It
 /// carries the fades' share of the node's colours in this frame, which
 /// the derivation of each colour reads ([`crate::used`]).
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct Faded {
     /// How much of its alpha the fades around the node leave each of its
-    /// colours in this frame: the product of their shares, worked out by
+    /// colours in this frame: the product of their shares, worked out as
+    /// it is marked ([`mark_faded`]) and again in each frame by
     /// [`share_fades`]; none with no fade around it any more.
     left: Option<f32>,
 }
@@ -256,7 +257,10 @@ impl Plugin for AnimPlugin {
 
 /// Marks `entity` and everything under it as fading, and holds back what
 /// a fade holds: they are inert from then on. A node already
-/// under another fade keeps what it had.
+/// under another fade keeps what it had. Each is marked with the fades'
+/// share of it as it is marked, so one marked after [`share_fades`] in a
+/// frame, by a game's system in `Last`, is drawn and kept in that frame
+/// as the fades around it have it.
 fn mark_faded(
     entity: Entity,
     tree: &UiTree,
@@ -266,14 +270,28 @@ fn mark_faded(
     for entity in tree.down(entity) {
         if unfaded.contains(entity) {
             commands.queue(move |world: &mut World| {
+                let left = share_in(world, entity);
                 // Taken over already by a fade begun with this one, it
                 // keeps what it had.
                 if let Ok(mut node) = world.get_entity_mut(entity) {
-                    hold::hold::<Faded>(&mut node);
+                    hold::hold_with(&mut node, Faded { left });
                 }
             });
         }
     }
+}
+
+/// The fades' share of `entity`, read from `world` as it is now: the
+/// product of the shares of every fade it is under, its own included, or
+/// none if it is under none. A fade whose clock isn't on yet has gone
+/// nowhere.
+fn share_in(world: &World, entity: Entity) -> Option<f32> {
+    crate::popup::up_in(world, entity)
+        .filter_map(|e| {
+            let fade = world.get::<FadeOut>(e)?;
+            Some(fade.left(world.get::<Fading>(e).map_or(0.0, |f| f.elapsed)))
+        })
+        .reduce(|left, share| left * share)
 }
 
 fn start_fade(
@@ -378,8 +396,8 @@ fn tick_fades(
 /// for every derivation of its colours to read ([`Faded::left`]): from
 /// each fade down through what is under it, so a node under two fades
 /// takes both shares, one moved since takes those it is under now, and
-/// one no fade covers any more none. Written past change detection: the
-/// share is read in its frame, and a settled screen writes nothing.
+/// one no fade covers any more none. Written past change detection, so a
+/// settled screen writes nothing: nothing reads `Faded`'s change tick.
 fn share_fades(
     roots: Query<(Entity, &FadeOut, &Fading)>,
     tree: UiTree,
@@ -971,6 +989,95 @@ mod tests {
         assert!(faint < 1.0, "fading: {faint}");
         assert_eq!(alpha(&app, moved), faint);
         assert_eq!(app.world().get::<Pickable>(moved), Some(&Pickable::IGNORE));
+    }
+
+    /// Runs `once` in the next frame from a game's system in `Last`,
+    /// ordered against none of the kit's, so its commands may land after
+    /// the fades' shares are worked out in that frame.
+    fn in_last_once(app: &mut App, once: impl FnOnce(&mut Commands) + Send + Sync + 'static) {
+        let mut once = Some(once);
+        app.add_systems(Last, move |mut commands: Commands| {
+            if let Some(once) = once.take() {
+                once(&mut commands);
+            }
+        });
+    }
+
+    /// Whether `entity` is as faint as `root`, fading, and off the pointer.
+    fn faded_with(app: &App, entity: Entity, root: Entity, what: &str) {
+        let faint = alpha(app, root);
+        assert!(faint > 0.0 && faint < 1.0, "{what}: fading: {faint}");
+        assert_eq!(alpha(app, entity), faint, "{what}: as faint as its fade");
+        assert_eq!(
+            app.world().get::<Pickable>(entity),
+            Some(&Pickable::IGNORE),
+            "{what}: off the pointer"
+        );
+    }
+
+    /// A fade a game puts on from `Last`, ordered against none of the
+    /// kit's systems, fades the node and what is under it, which are inert
+    /// from then on: frame after frame.
+    ///
+    /// Wrong answer: a node no fade had covered when the shares were worked
+    /// out taken for one no fade covers, and let go in the frame it is
+    /// marked, never to be marked again (ruled out by the child, and the
+    /// root, still faded frames later).
+    #[test]
+    fn a_fade_put_on_in_last_fades() {
+        let mut app = app();
+        let root = app
+            .world_mut()
+            .spawn((Node::default(), Paint(BackgroundColor(Color::WHITE))))
+            .id();
+        let child = app
+            .world_mut()
+            .spawn((
+                Node::default(),
+                Paint(BackgroundColor(Color::WHITE)),
+                ChildOf(root),
+            ))
+            .id();
+        app.update();
+        in_last_once(&mut app, move |commands| {
+            commands
+                .entity(root)
+                .insert(FadeOut::new(1.0, AfterFade::Stay));
+        });
+        for frame in 1..=4 {
+            app.update();
+            assert!(app.world().get::<Faded>(root).is_some(), "{frame}: root");
+            if frame > 1 {
+                faded_with(&app, child, root, &format!("frame {frame}"));
+            }
+        }
+    }
+
+    /// What a game spawns under a fading node from `Last`, ordered against
+    /// none of the kit's systems, fades with it and is inert, frame after
+    /// frame.
+    ///
+    /// Wrong answer: the newcomer, marked after the shares were worked
+    /// out, let go in that frame (ruled out by it faded in the frames
+    /// after).
+    #[test]
+    fn what_is_spawned_under_a_fade_in_last_fades() {
+        let mut app = app();
+        let root = fading_white_node(&mut app);
+        in_last_once(&mut app, move |commands| {
+            commands.spawn((
+                Node::default(),
+                Paint(BackgroundColor(Color::WHITE)),
+                ChildOf(root),
+                Late,
+            ));
+        });
+        app.update();
+        let late = single::<Late>(&mut app);
+        for frame in 1..=2 {
+            app.update();
+            faded_with(&app, late, root, &format!("frame {frame}"));
+        }
     }
 
     /// A paint written under a fade late in a frame, as a kit's look or a
