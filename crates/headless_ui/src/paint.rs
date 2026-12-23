@@ -1106,6 +1106,57 @@ mod tests {
         assert_eq!(glyphs(&app, s.raw), VIOLET, "the game's to write");
     }
 
+    /// A node in a widget that becomes a text or a span again, its `Text`
+    /// or `TextSpan` given back, is inked again in that frame: in a later
+    /// frame than the one it lost it in, or in the same one.
+    ///
+    /// Wrong answer: newcomers found only by moving, so a node given its
+    /// `Text` or `TextSpan` where it already is (no `Added<Text>` or
+    /// `Added<TextSpan>` among them) is left uninked for good (ruled out
+    /// by each drawn in the gold ink, over the game's violet, and over
+    /// the painted one's red and the span's green paints).
+    #[test]
+    fn a_node_that_becomes_text_again_is_inked_again() {
+        let (mut app, warnings) = look_app();
+        let s = scene(&mut app);
+        let span = app
+            .world_mut()
+            .spawn((
+                TextSpan::new("span"),
+                Paint(TextColor(GREEN)),
+                ChildOf(s.painted),
+            ))
+            .id();
+        app.insert_resource(Look(ink(GOLD)));
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+
+        // In a later frame.
+        app.world_mut().entity_mut(s.raw).remove::<Text>();
+        app.world_mut().entity_mut(span).remove::<TextSpan>();
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        app.world_mut().get_mut::<TextColor>(s.raw).unwrap().0 = VIOLET;
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        assert_eq!(glyphs(&app, s.raw), VIOLET, "not text, the game's");
+        assert_eq!(glyphs(&app, span), GREEN, "not a span, its paint");
+        app.world_mut().entity_mut(s.raw).insert(Text::new("again"));
+        app.world_mut()
+            .entity_mut(span)
+            .insert(TextSpan::new("again"));
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        assert_eq!(glyphs(&app, s.raw), GOLD, "inked again");
+        assert_eq!(glyphs(&app, span), GOLD, "inked again");
+
+        // In the same frame.
+        let world = app.world_mut();
+        world.entity_mut(s.painted).remove::<Text>();
+        world.entity_mut(s.painted).insert(Text::new("back"));
+        world.entity_mut(span).remove::<TextSpan>();
+        world.entity_mut(span).insert(TextSpan::new("back"));
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        assert_eq!(glyphs(&app, s.painted), GOLD, "inked again, not red");
+        assert_eq!(glyphs(&app, span), GOLD, "inked again, not green");
+    }
+
     /// A box given `OwnTextColor` as it moves, with what it moved into,
     /// takes the ink off the text under it in that frame.
     ///
