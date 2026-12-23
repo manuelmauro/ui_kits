@@ -480,13 +480,17 @@ written.
   then on. A widget that stops being one, its `ContentInk` taken away,
   is settled with what it inked by `paint_newcomers`, in the ink of the
   widget around it or none, a root's too. The painter's commands land
-  as the part is then: a cover is inserted only on a part still a text,
-  a span, an icon or a mark, itself neither a widget nor kept, in a
-  widget that has an ink with no `OwnTextColor` between, and a cover
-  taken back is left on a part that is by then (a look that gave its
-  widget its first ink in that frame, after the kit settled the part,
-  wrote it). So a game's command that takes a part out as the painter
-  inks it, landing first, leaves no cover behind. Taken
+  as the part is then: a cover is inserted, or one taken back left, only
+  on a part still a text, a span, an icon or a mark, itself neither a
+  widget nor kept, in a widget that has an ink with no `OwnTextColor`
+  between, and in that widget's ink as the command lands (a look that
+  gave its widget its first ink in that frame, after the kit settled
+  the part, wrote it). So a game's command that takes a part out as the
+  painter inks it, landing first, leaves no cover behind, and one that
+  moves it into another widget leaves it in that widget's ink. A look
+  writes its widget's ink in the world before its painter's commands
+  land (`ContentPainter::paint`): a part given its first cover is given
+  the ink its widget has then. Taken
   back, a text with a paint is drawn from its paint in that frame; one
   without is left the ink, undimmed, as a raw colour of its own
   (`used::uncover::<C>`, which does the same for an icon's tint and a

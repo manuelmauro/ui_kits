@@ -156,7 +156,8 @@ type TextOrSpan = Or<(With<Text>, With<TextSpan>)>;
 /// do, in [`UiPhase::Looks`](crate::schedule::UiPhase::Looks)). A cover
 /// is given and taken back by command as the part is when the command
 /// lands: given only to a part still in a widget that has an ink, with
-/// nothing between that keeps its own, and left on one that is.
+/// nothing between that keeps its own, and left on one that is, in that
+/// widget's ink as it is then.
 #[derive(SystemParam)]
 pub struct ContentPainter<'w, 's> {
     children: Query<'w, 's, &'static Children>,
@@ -172,6 +173,13 @@ pub struct ContentPainter<'w, 's> {
 impl ContentPainter<'_, '_> {
     /// Colours the text, [`InkIcon`]s and [`InkMark`]s under `widget` with
     /// `ink`, down to nested painted widgets and [`OwnTextColor`].
+    ///
+    /// `widget` is a widget, and `ink` its [`ContentInk`], written in the
+    /// world before the painter's commands land (as a look does, writing
+    /// it in the same system): a part given its first cover is given it
+    /// by a command, in the ink of the widget it is in as the command
+    /// lands, and none if that widget has none. A cover a part has is
+    /// written at once.
     pub fn paint(&mut self, widget: Entity, ink: Ink) {
         self.fill(widget, Some(ink));
     }
@@ -219,9 +227,9 @@ impl ContentPainter<'_, '_> {
             take_back(&mut commands, &self.marks);
             return;
         };
-        give(&mut commands, &mut self.texts, ink.text);
-        give(&mut commands, &mut self.icons, ink.text);
-        give(&mut commands, &mut self.marks, ink.mark);
+        give(&mut commands, &mut self.texts, ink);
+        give(&mut commands, &mut self.icons, ink);
+        give(&mut commands, &mut self.marks, ink);
     }
 }
 
@@ -234,11 +242,18 @@ type Parts<'w, 's, C, F> = Query<'w, 's, Option<&'static mut Inked<C>>, F>;
 trait Part: Paintable {
     /// Whether `node` is such a part.
     fn is(node: &EntityWorldMut) -> bool;
+
+    /// The colour of a widget's `ink` the part's `C` is drawn in.
+    fn of(ink: Ink) -> Color;
 }
 
 impl Part for TextColor {
     fn is(node: &EntityWorldMut) -> bool {
         node.contains::<Text>() || node.contains::<TextSpan>()
+    }
+
+    fn of(ink: Ink) -> Color {
+        ink.text
     }
 }
 
@@ -246,69 +261,87 @@ impl Part for ImageTint {
     fn is(node: &EntityWorldMut) -> bool {
         node.contains::<InkIcon>()
     }
+
+    fn of(ink: Ink) -> Color {
+        ink.text
+    }
 }
 
 impl Part for BorderColor {
     fn is(node: &EntityWorldMut) -> bool {
         node.contains::<InkMark>()
     }
+
+    fn of(ink: Ink) -> Color {
+        ink.mark
+    }
 }
 
-/// Whether `node`, as the world is now, is a part a widget inks its `C`:
-/// one of them, not itself a widget or kept, and under a widget that has
-/// an ink, with no [`OwnTextColor`] between.
-fn reached<C: Part>(node: &EntityWorldMut) -> bool {
+/// The colour `node`, as the world is now, takes for its `C` from the
+/// widget it is in: that widget's ink, if `node` is one of the parts it
+/// inks, not itself a widget or kept, and under a widget that has an ink,
+/// with no [`OwnTextColor`] between; otherwise none.
+fn reached<C: Part>(node: &EntityWorldMut) -> Option<Color> {
     if !C::is(node) || node.contains::<ContentInk>() || node.contains::<OwnTextColor>() {
-        return false;
+        return None;
     }
     let world = node.world();
     let mut parent = node.get::<ChildOf>().map(ChildOf::parent);
     while let Some(above) = parent.and_then(|above| world.get_entity(above).ok()) {
         if let Some(widget) = above.get::<ContentInk>() {
-            return widget.0.is_some();
+            return widget.0.map(C::of);
         }
         if above.contains::<OwnTextColor>() {
-            return false;
+            return None;
         }
         parent = above.get::<ChildOf>().map(ChildOf::parent);
     }
-    false
+    None
 }
 
-/// Takes the ink back off the part `commands` names, if it is one of
-/// `parts` and inked: by a command, which leaves the ink if the part is
-/// inked where it is by the time it lands (a look that gave its widget
-/// an ink in that frame, after, wrote it).
-fn take_back<C: Part, F: QueryFilter>(commands: &mut EntityCommands, parts: &Parts<C, F>) {
-    if let Ok(Some(_)) = parts.get(commands.id()) {
-        commands.queue_silenced(|mut node: EntityWorldMut| {
-            if !reached::<C>(&node) {
-                node.remove::<Inked<C>>();
+/// Covers `node`'s `C` as the part is when the command lands, whatever the
+/// painter found: in the ink of the widget it is in then, written only if
+/// it differs, or, in none, with no cover. So a command of the game's that
+/// landed first, taking the part out or moving it into another widget,
+/// leaves no cover, or the other widget's ink; and a look that gave the
+/// part's widget its first ink after the painter took the cover back
+/// leaves it, in that ink.
+fn cover<C: Part>(mut node: EntityWorldMut) {
+    match reached::<C>(&node) {
+        Some(colour) => match node.get_mut::<Inked<C>>() {
+            Some(mut inked) => {
+                inked.set_if_neq(Inked::new(colour));
             }
-        });
+            None => {
+                node.insert(Inked::<C>::new(colour));
+            }
+        },
+        None => {
+            node.remove::<Inked<C>>();
+        }
     }
 }
 
-/// Gives the part `commands` names, if it is one of `parts`, the ink
-/// `colour`: written over the ink it has only if it differs, or inserted
-/// by a command where it has none, if it is still a part a widget inks
-/// by the time the command lands (a command of the game's that took it
-/// out, landing before, took no ink off).
-fn give<C: Part, F: QueryFilter>(
-    commands: &mut EntityCommands,
-    parts: &mut Parts<C, F>,
-    colour: Color,
-) {
+/// Takes the ink back off the part `commands` names, if it is one of
+/// `parts` and inked, by a command ([`cover`]) that lands as the part is
+/// then.
+fn take_back<C: Part, F: QueryFilter>(commands: &mut EntityCommands, parts: &Parts<C, F>) {
+    if let Ok(Some(_)) = parts.get(commands.id()) {
+        commands.queue_silenced(cover::<C>);
+    }
+}
+
+/// Gives the part `commands` names, if it is one of `parts`, its colour of
+/// `ink`: written over the ink it has only if it differs, or, where it has
+/// none, by a command ([`cover`]) that lands as the part is then, in the
+/// ink its widget has by then.
+fn give<C: Part, F: QueryFilter>(commands: &mut EntityCommands, parts: &mut Parts<C, F>, ink: Ink) {
     match parts.get_mut(commands.id()) {
         Ok(Some(mut inked)) => {
-            inked.set_if_neq(Inked::new(colour));
+            inked.set_if_neq(Inked::new(C::of(ink)));
         }
         Ok(None) => {
-            commands.queue_silenced(move |mut node: EntityWorldMut| {
-                if reached::<C>(&node) {
-                    node.insert(Inked::<C>::new(colour));
-                }
-            });
+            commands.queue_silenced(cover::<C>);
         }
         Err(_) => {}
     }
@@ -2015,5 +2048,94 @@ mod tests {
         }
         assert_eq!(glyphs(&app, s.painted), BLUE, "over its red");
         assert_eq!(glyphs(&app, s.boxed_painted), GREEN, "its own paint");
+    }
+
+    /// Where [`move_into`] moves the parts it names: into `to`.
+    #[derive(Resource)]
+    struct MoveInto {
+        parts: Vec<Entity>,
+        to: Entity,
+    }
+
+    /// A game's system that moves the parts [`MoveInto`] names into another
+    /// widget, by commands that land before the painter's in that frame:
+    /// run before the painter, with no sync point between.
+    fn move_into(moves: Option<Res<MoveInto>>, mut commands: Commands) {
+        let Some(moves) = moves else { return };
+        for &part in &moves.parts {
+            commands.entity(part).insert(ChildOf(moves.to));
+        }
+        commands.remove_resource::<MoveInto>();
+    }
+
+    /// A part a game's command moves into another widget that has an ink,
+    /// landing before the painter's command that gives or takes back its
+    /// cover, is drawn in that widget's ink in that frame: a text new in
+    /// the first widget, a mark new in it, and a text the kit found moved
+    /// out of every widget, each in the ink of the widget it is in when the
+    /// cover lands, text and mark each its own.
+    ///
+    /// Wrong answers: the cover inserted in the ink of the widget the
+    /// painter found the part in, or left in the ink it had, until the
+    /// next frame settles it (ruled out by each drawn in the second
+    /// widget's ink in that frame); and the text's ink given to the mark
+    /// (ruled out by the mark in the mark ink).
+    #[test]
+    fn a_part_moved_into_another_widget_as_its_cover_lands_takes_that_widgets_ink() {
+        let (mut app, warnings) = look_app();
+        app.add_systems(Update, move_into.before_ignore_deferred(paint_newcomers));
+        // Every command of `Update` lands at its end, in the order of the
+        // systems: `move_into`'s before the painter's.
+        app.edit_schedule(Update, |schedule| {
+            schedule.set_build_settings(bevy::ecs::schedule::ScheduleBuildSettings {
+                auto_insert_apply_deferred: false,
+                ..default()
+            });
+        });
+        let s = scene(&mut app);
+        let world = app.world_mut();
+        let other_ink = Ink {
+            text: VIOLET,
+            mark: BLUE,
+        };
+        let other = world
+            .spawn((
+                Node::default(),
+                ContentInk(Some(other_ink)),
+                Unlooked,
+                ChildOf(s.root),
+            ))
+            .id();
+        let plain = world.spawn((Node::default(), ChildOf(s.root))).id();
+        app.insert_resource(Look(part_ink()));
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        assert_eq!(glyphs(&app, s.painted), GOLD, "inked by its widget");
+
+        let world = app.world_mut();
+        let text = world
+            .spawn((Text::new("new"), Paint(TextColor(RED)), ChildOf(s.widget)))
+            .id();
+        let mark = world
+            .spawn((
+                Node::default(),
+                InkMark,
+                Paint(BorderColor::all(RED)),
+                ChildOf(s.widget),
+            ))
+            .id();
+        world.entity_mut(s.painted).insert(ChildOf(plain));
+        app.insert_resource(MoveInto {
+            parts: vec![text, mark, s.painted],
+            to: other,
+        });
+        assert_eq!(warnings.in_a_frame(&mut app), Vec::<String>::new());
+        for text in [text, s.painted] {
+            let inked = app.world().get::<Inked<TextColor>>(text);
+            assert_eq!(inked.map(Inked::colour), Some(VIOLET), "{text}");
+            assert_eq!(glyphs(&app, text), VIOLET, "the second widget's ink");
+        }
+        let inked = app.world().get::<Inked<BorderColor>>(mark);
+        assert_eq!(inked.map(Inked::colour), Some(BLUE), "the mark ink");
+        assert_eq!(border(&app, mark), BLUE, "the second widget's mark ink");
     }
 }
