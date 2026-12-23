@@ -177,6 +177,11 @@ pub(super) fn animate_skins(
             mut shadow,
             mut transform,
         ) = item;
+        if ink.0.is_none() && shown.0.is_some() {
+            // An ink taken away and given back, or given anew as none:
+            // what the widget showed is gone with it, so it is drawn again.
+            shown.0 = None;
+        }
         let target = skin.look(*state).resolve(&palette);
         // A skin swapped for one with a gradient, or without, takes or
         // drops the widget's gradient, even when the looks match.

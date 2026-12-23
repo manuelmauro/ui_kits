@@ -121,6 +121,7 @@ impl Plugin for HeadlessUiPlugin {
             .add_observer(paint::no_longer::<TextSpan, TextColor>)
             .add_observer(paint::no_longer::<paint::InkIcon, paint::ImageTint>)
             .add_observer(paint::no_longer::<paint::InkMark, BorderColor>)
+            .add_observer(paint::made_a_widget)
             .add_observer(interaction::lock_taken_off)
             .add_systems(
                 Update,

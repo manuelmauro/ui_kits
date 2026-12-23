@@ -149,12 +149,21 @@ takes it back as the text leaves. It never writes your paint: a text's
 own `Paint<TextColor>` is covered while the text is in the widget, and
 drawn again once it is out. The text leaves the widget by being moved
 out of it, or put under `OwnTextColor`; it comes back by being moved in,
-or by its `OwnTextColor` being taken away. The kit settles a text that
-moved, or whose `OwnTextColor` came or went, in `UiPhase::Looks`, so in
-that frame if you do it before. A raw text that leaves keeps the ink as
-its own raw colour, yours to write from then on. An `InkIcon` and an
+or by its `OwnTextColor` being taken away. A node whose `Text` or
+`TextSpan` you take away is no longer text, and has the ink taken back
+in that frame. A text made a widget itself, given `ContentInk` (as
+putting a kit's widget on it does), leaves the widget around it: the ink
+is taken back off it in that frame, and what is under it takes the new
+widget's ink. A widget that stops being one, its `ContentInk` taken
+away, is content again: it and what it inked take the ink of the widget
+around it. The kit settles a text that moved, whose `OwnTextColor` came
+or went, or whose `ContentInk` went, in `UiPhase::Looks`, so in that
+frame if you do it before. A raw text that leaves keeps the ink as its
+own raw colour, yours to write from then on. An `InkIcon` and an
 `InkMark` take the ink as a text does, as `Inked<ImageTint>` over a
-`Paint<ImageTint>` and `Inked<BorderColor>` over a `Paint<BorderColor>`.
+`Paint<ImageTint>` and `Inked<BorderColor>` over a `Paint<BorderColor>`,
+and have it taken back as a text does, and as they lose their `InkIcon`
+or `InkMark`.
 
 - Text of your own inside a kit widget gets `OwnTextColor` and a
   `Paint<TextColor>`: under `OwnTextColor` the ink never reaches it, and
