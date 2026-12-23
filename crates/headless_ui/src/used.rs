@@ -2141,6 +2141,44 @@ pub(crate) mod tests {
         assert_eq!(again, both, "again");
     }
 
+    /// A raw colour that is clear under a fade is not warned of, for every
+    /// paintable component: dimming it would change nothing. One beside it
+    /// that shows is.
+    ///
+    /// Wrong answer: a component's own test of whether it shows that
+    /// takes a clear colour for one (ruled out by no warning of the clear
+    /// node, and one of the blue).
+    #[test]
+    fn a_clear_raw_colour_under_a_fade_is_not_warned_of() {
+        each_fixture!(clear_raw_under_a_fade);
+    }
+
+    fn clear_raw_under_a_fade<C: Fixture>() {
+        let name = ShortName::of::<C>();
+        let mut app = app();
+        let warnings = Warnings::listen(&mut app);
+        let root = root(&mut app);
+        let clear = raw::<C>(&mut app, Color::NONE, Some(root));
+        let shows = raw::<C>(&mut app, BLUE, Some(root));
+        app.update();
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(1.0, AfterFade::Stay));
+        let mut heard = Vec::new();
+        for _ in 0..3 {
+            heard.extend(warnings.in_a_frame(&mut app));
+        }
+        // A text's own `TextColor`, white and raw, is warned of too.
+        let of = |node: Entity| {
+            let (named, paint) = (format!("{node}:"), format!("Paint<{name}>"));
+            let of_c = |w: &&String| w.starts_with(&named) && w.contains(&paint);
+            heard.iter().filter(of_c).count()
+        };
+        assert_eq!(of(clear), 0, "{name}: clear: {heard:?}");
+        let expected = if cfg!(debug_assertions) { 1 } else { 0 };
+        assert_eq!(of(shows), expected, "{name}: shows: {heard:?}");
+    }
+
     /// A raw-coloured node a game spawns under a fade from `Last`, ordered
     /// against none of the kit's systems, is warned of once, as one spawned
     /// earlier in the frame is.
